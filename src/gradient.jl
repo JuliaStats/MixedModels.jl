@@ -278,6 +278,12 @@ function GradientWorkspace(
     0 ≤ sparse_density ≤ 1 ||
         throw(ArgumentError("sparse_density must be in [0, 1], got $sparse_density"))
     (; A, L, reterms) = m
+    all(trm -> trm.covstruct isa Unstructured, reterms) || throw(
+        ArgumentError(
+            "the analytic gradient is not available for structured covariances: " *
+            "use `gradient=:forwarddiff` or a derivative-free optimizer",
+        ),
+    )
     k = length(reterms)
     nb = k + 1
     placeholder = Matrix{T}(undef, 0, 0)

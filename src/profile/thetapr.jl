@@ -46,15 +46,16 @@ function profileθj!(
     j = parsej(sym)
     θ = copy(final)
     osj = optsum
-    pmj = m.parmap[j]
-    lbj = pmj[2] == pmj[3] ? zero(T) : T(-Inf)
+    lbj = lowerbd(m)[j]
     if length(θ) > 1      # set up the conditional optimization problem
         notj = deleteat!(collect(axes(final, 1)), j)
         # With θ[j] held fixed, flipping the sign of a column of λ is no longer a symmetry
         # of the objective, so the usual unconstrained optimization followed by `rectify!`
         # could move to the mirror image of the model at -θ[j]. Constraining the diagonal
-        # elements to be non-negative through `abs` prevents this.
-        isdiagj = [(pm = m.parmap[i]; pm[2] == pm[3]) for i in notj]
+        # elements to be non-negative through `abs` prevents this. For structured covariances,
+        # the parameters with a lower bound of zero play the role of the diagonal elements.
+        lb = lowerbd(m)
+        isdiagj = [iszero(lb[i]) for i in notj]
         osj = optsumj(optsum, j)
         function obj(x, g=T[])
             isempty(g) ||
@@ -101,10 +102,18 @@ function profileθj!(
     copyto!(θ, final)
     θ[j] += δj
     while (ζold < threshold) && (length(tbl) < 120)
+        # a saturating objective (e.g. the correlation parameter of a
+        # heterogeneous compound-symmetric term as ρ → 1) drives θ[j] off to
+        # infinity via the growing steps below; stop cleanly at the asymptote
+        isfinite(θ[j]) || break
         ζ = _ζ(profileobj!(obj, m, θ, osj), fmin, false, sym, θ[j])
         push!(tbl, merge(pnm, mkrow!(tc, m, ζ)))
-        δj = _nextstep(δj, ζ - ζold, inv(T(2)))
+        Δζ = ζ - ζold
         ζold = ζ
+        # negligible change in ζ means the profile has flattened out; further
+        # steps would only inflate θ[j] without adding information
+        abs(Δζ) < (threshold * eps(T)^(1 // 4)) && break
+        δj = _nextstep(δj, Δζ, inv(T(2)))
         θ[j] += δj
     end
     append!(val.tbl, tbl)

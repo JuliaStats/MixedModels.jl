@@ -14,6 +14,7 @@ Object returned by `parametericbootstrap` with fields
 - `inds`: `Vector{Vector{Int}}` containing copies of the `inds` field from `ReMat` model terms
 - `lowerbd`: `Vector{T}` containing the vector of lower bounds (corresponds to the `lowerbd(model)` of the original model)
 - `fcnames`: NamedTuple whose keys are the grouping factor names and whose values are the column names
+- `covstructs`: `Vector{CovarianceStructure{T}}` containing copies of the `covstruct` field from `ReMat` model terms, used to reconstruct `λ` from `θ`
 
 The schema of `fits` is, by default,
 ```
@@ -36,6 +37,16 @@ struct MixedModelBootstrap{T<:AbstractFloat} <: MixedModelFitCollection{T}
     inds::Vector{Vector{Int}}
     lowerbd::Vector{T} # we need to store this explicitly because we no longer have access to the ReMats
     fcnames::NamedTuple
+    covstructs::Vector{CovarianceStructure{T}} # needed to reconstruct λ from θ for structured terms
+end
+
+# backwards-compatible constructor for callers (e.g. downstream packages) that
+# predate the covstructs field: default to Unstructured for every term
+function MixedModelBootstrap{T}(
+    fits, λ, inds, lowerbd, fcnames
+) where {T}
+    covstructs = CovarianceStructure{T}[Unstructured{T}() for _ in λ]
+    return MixedModelBootstrap{T}(fits, λ, inds, lowerbd, fcnames, covstructs)
 end
 
 Base.:(==)(a::MixedModelFitCollection{T}, b::MixedModelFitCollection{S}) where {T,S} = false
@@ -45,7 +56,8 @@ function Base.:(==)(a::MixedModelFitCollection{T}, b::MixedModelFitCollection{T}
            a.λ == b.λ &&
            a.inds == b.inds &&
            a.lowerbd == b.lowerbd &&
-           a.fcnames == b.fcnames
+           a.fcnames == b.fcnames &&
+           a.covstructs == b.covstructs
 end
 
 function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
@@ -65,7 +77,8 @@ function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
            # Vector{Vector{Int}} so no need for isapprox
            a.inds == b.inds &&
            isapprox(a.lowerbd, b.lowerbd; atol, rtol) &&
-           a.fcnames == b.fcnames
+           a.fcnames == b.fcnames &&
+           all(((x, y),) -> isapprox(x, y; atol, rtol), zip(a.covstructs, b.covstructs))
 end
 
 const _BOOTSTRAP_METADATA_MIN_VERSION = v"5.14"
@@ -82,8 +95,9 @@ Restore replicates from `f`, creating the desired subtype of [`MixedModelFitColl
 
 `f` can be any entity supported by `Arrow.Table`.
 
-Without a model, the structure of the collection (`λ`, `inds`, `lowerbd` and `fcnames`) is
-restored from the metadata written by [`savereplicates`](@ref). Files written by
+Without a model, the structure of the collection
+(`λ`, `inds`, `lowerbd`, `fcnames` and `covstructs`) is restored from the metadata
+written by [`savereplicates`](@ref). Files written by
 MixedModels.jl versions before $(_BOOTSTRAP_METADATA_MIN_VERSION) lack this metadata and require a model.
 The default eltype is the eltype of the saved collection.
 
@@ -126,6 +140,7 @@ function restorereplicates(
         getfield.(m.reterms, :inds),
         T.(lowerbd(m)),
         NamedTuple{Symbol.(fnames(m))}(map(t -> Tuple(t.cnames), m.reterms)),
+        _bootstrap_covstructs(m, T),
     )
 end
 
@@ -154,6 +169,13 @@ function restorereplicates(f, ctype::Type{<:MixedModelFitCollection})
     tbl = Arrow.Table(f)
     _check_saved_version(tbl)
     return _restorereplicates(tbl, _fitcollection_metadata(tbl), ctype)
+end
+
+# copies of the model's covariance structures, converted to element type T
+function _bootstrap_covstructs(m::MixedModel, ::Type{T}) where {T}
+    return CovarianceStructure{T}[
+        LinearAlgebra.copy_oftype(trm.covstruct, T) for trm in m.reterms
+    ]
 end
 
 """
@@ -215,7 +237,30 @@ function _restorereplicates(
     fcnames = NamedTuple{Tuple(Symbol(d["group"]) for d in dict["fcnames"])}(
         Tuple(Tuple(String.(d["cnames"])) for d in dict["fcnames"])
     )
-    return ctype(Tables.rowtable(tbl), λ, inds, lb, fcnames)
+    covstructs = if haskey(dict, "covstructs")
+        CovarianceStructure{T}[_covstruct_from_dict(d, T) for d in dict["covstructs"]]
+    else
+        # files written before structured covariances were supported
+        CovarianceStructure{T}[Unstructured{T}() for _ in λ]
+    end
+    return ctype(Tables.rowtable(tbl), λ, inds, lb, fcnames, covstructs)
+end
+
+_covstruct_to_dict(::Unstructured) = Dict{String,Any}("type" => "Unstructured")
+function _covstruct_to_dict(cs::ScaledIdentity)
+    return Dict{String,Any}("type" => "ScaledIdentity", "θ" => cs.θ)
+end
+_covstruct_to_dict(cs::HomCS) = Dict{String,Any}("type" => "HomCS", "θ" => cs.θ)
+_covstruct_to_dict(cs::HetCS) = Dict{String,Any}("type" => "HetCS", "θ" => cs.θ)
+
+function _covstruct_from_dict(d::AbstractDict, ::Type{T}) where {T}
+    type = d["type"]
+    type == "Unstructured" && return Unstructured{T}()
+    θ = convert(Vector{T}, d["θ"])
+    type == "ScaledIdentity" && return ScaledIdentity{T}(θ)
+    type == "HomCS" && return HomCS{T}(θ)
+    type == "HetCS" && return HetCS{T}(θ)
+    throw(ArgumentError("unsupported covariance structure $type in saved replicates"))
 end
 
 function _λ_to_dict(λ::Diagonal)
@@ -240,6 +285,7 @@ function _fitcollection_to_dict(b::MixedModelFitCollection{T}) where {T}
             Dict{String,Any}("group" => string(k), "cnames" => collect(v))
             for (k, v) in pairs(b.fcnames)
         ],
+        "covstructs" => [_covstruct_to_dict(cs) for cs in b.covstructs],
     )
 end
 
@@ -250,7 +296,7 @@ Save the replicates associated with a [`MixedModelFitCollection`](@ref),
 e.g. [`MixedModelBootstrap`](@ref) as an Arrow file.
 
 The replicates are stored as the table and the remaining structure of the collection
-(`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the file-level metadata, so that
+(`λ`, `inds`, `lowerbd`, `fcnames` and `covstructs`) as JSON in the file-level metadata, so that
 `restorereplicates(f)` can restore the collection without a model.
 The version of MixedModels.jl used to save the replicates is also stored in the metadata and
 is available via [`savedversion`](@ref).
@@ -269,7 +315,7 @@ end
 
 # TODO: write methods for GLMM
 function Base.vcat(b1::MixedModelBootstrap{T}, b2::MixedModelBootstrap{T}) where {T}
-    for field in [:λ, :inds, :lowerbd, :fcnames]
+    for field in [:λ, :inds, :lowerbd, :fcnames, :covstructs]
         getfield(b1, field) == getfield(b2, field) ||
             throw(ArgumentError("b1 and b2 must originate from the same model fit"))
     end
@@ -277,11 +323,12 @@ function Base.vcat(b1::MixedModelBootstrap{T}, b2::MixedModelBootstrap{T}) where
         deepcopy(b1.λ),
         deepcopy(b1.inds),
         deepcopy(b1.lowerbd),
-        deepcopy(b1.fcnames))
+        deepcopy(b1.fcnames),
+        deepcopy(b1.covstructs))
 end
 
 function Base.reduce(::typeof(vcat), v::AbstractVector{MixedModelBootstrap{T}}) where {T}
-    for field in [:λ, :inds, :lowerbd, :fcnames]
+    for field in [:λ, :inds, :lowerbd, :fcnames, :covstructs]
         all(==(getfield(first(v), field)), getfield.(v, field)) ||
             throw(ArgumentError("All bootstraps must originate from the same model fit"))
     end
@@ -292,7 +339,8 @@ function Base.reduce(::typeof(vcat), v::AbstractVector{MixedModelBootstrap{T}}) 
         deepcopy(b1.λ),
         deepcopy(b1.inds),
         deepcopy(b1.lowerbd),
-        deepcopy(b1.fcnames))
+        deepcopy(b1.fcnames),
+        deepcopy(b1.covstructs))
 end
 
 function Base.show(io::IO, mime::MIME"text/plain", x::MixedModelBootstrap)
@@ -392,6 +440,7 @@ function parametricbootstrap(
         getfield.(morig.reterms, :inds),
         ftype.(lowerbd(morig)),
         NamedTuple{Symbol.(fnames(morig))}(map(t -> Tuple(t.cnames), morig.reterms)),
+        _bootstrap_covstructs(morig, ftype),
     )
 end
 
@@ -569,6 +618,7 @@ function Base.propertynames(bsamp::MixedModelFitCollection)
         :λ,
         :inds,
         :lowerbd,
+        :covstructs,
         :fits,
         :fcnames,
         :tbl,
@@ -583,15 +633,25 @@ Install the values of the i'th θ value of `bsamp.fits` in `bsamp.λ`
 """
 function setθ!(bsamp::MixedModelFitCollection{T}, θ::AbstractVector{T}) where {T}
     offset = 0
-    for (λ, inds) in zip(bsamp.λ, bsamp.inds)
-        λdat = _getdata(λ)
-        fill!(λdat, false)
-        for j in eachindex(inds)
-            λdat[inds[j]] = θ[j + offset]
-        end
-        offset += length(inds)
+    for (λ, inds, cs) in zip(bsamp.λ, bsamp.inds, bsamp.covstructs)
+        offset = _bootstrap_setθ!(λ, inds, cs, θ, offset)
     end
     return bsamp
+end
+
+function _bootstrap_setθ!(λ, inds, ::Unstructured, θ, offset)
+    λdat = _getdata(λ)
+    fill!(λdat, false)
+    for j in eachindex(inds)
+        λdat[inds[j]] = θ[j + offset]
+    end
+    return offset + length(inds)
+end
+
+function _bootstrap_setθ!(λ, inds, cs::CovarianceStructure, θ, offset)
+    k = nθ(cs)
+    updateλ!(cs, λ, view(θ, (offset + 1):(offset + k)))
+    return offset + k
 end
 
 function setθ!(bsamp::MixedModelFitCollection, i::Integer)

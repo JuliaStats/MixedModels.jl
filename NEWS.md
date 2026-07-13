@@ -1,3 +1,9 @@
+MixedModels v5.16.0 Release Notes
+================================
+- Added support for constrained random-effects covariance structures via the formula wrappers `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry) and `cs` (heterogeneous compound symmetry), applied to individual `(lhs | grp)` terms like `zerocorr`. Each `ReMat` now carries a `CovarianceStructure` object that parameterizes its relative covariance factor `λ` in terms of `θ`; `Unstructured` (used for ordinary and `zerocorr` terms) reproduces the previous behavior. `ForwardDiff`/`FiniteDiff` gradients, the parametric bootstrap, profiling and GLMMs all support the new structures. [#905]
+- `ZeroCorr` is now an alias for `StructuredReTerm{ZeroCorrStruct}`; the `zerocorr` surface syntax and the `MixedModels.ZeroCorr` type are unchanged.
+- `MixedModelBootstrap` gained a `covstructs` field (needed to reconstruct `λ` from `θ` for structured terms). A backwards-compatible positional constructor defaulting to `Unstructured` is provided for downstream code.
+
 MixedModels v5.15.0 Release Notes
 ================================
 - A non-finite value of the GLMM objective during the optimization (e.g. `NaN` when a trial β makes the working weights vanish) is now treated like a failed evaluation, as `PosDefException` and `DomainError` already were, instead of being passed to the optimizer.
@@ -925,6 +931,7 @@ Package dependencies
 [#899]: https://github.com/JuliaStats/MixedModels.jl/issues/899
 [#903]: https://github.com/JuliaStats/MixedModels.jl/issues/903
 [#904]: https://github.com/JuliaStats/MixedModels.jl/issues/904
+[#905]: https://github.com/JuliaStats/MixedModels.jl/issues/905
 [#910]: https://github.com/JuliaStats/MixedModels.jl/issues/910
 [#911]: https://github.com/JuliaStats/MixedModels.jl/issues/911
 [#915]: https://github.com/JuliaStats/MixedModels.jl/issues/915
