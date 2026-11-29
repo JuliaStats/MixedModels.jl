@@ -26,19 +26,18 @@ fixed-effects/response block. Square brackets index blocks, e.g. $L[r,c]$.
 
 ## 1. The objective as a function of $\log L_{jj}$
 
-For all three fitting criteria the gradient has the form
+For both the ML and REML criteria, with $\sigma$ either profiled out or fixed, the gradient has the form
 
 $$
 \frac{\partial\,\text{obj}}{\partial\theta_p} \;=\; 2\sum_j w_j\, \frac{\partial \log L_{jj}}{\partial\theta_p},
 $$
 
-with weights $w_j$ that differ only by criterion. For ML and REML the objective itself is
-affine in $\log L_{jj}$, $\text{obj} = 2\sum_j w_j \log L_{jj} + \text{const}$, with
-constant weights; for fixed $\sigma$ only the gradient has this form, with an $\ell_{yy}$
-weight that depends on $\theta$. The gradient computation is identical across criteria;
-only the weight vector $w$ changes.
+with weights $w_j$ set by the criterion and by whether $\sigma$ is fixed.
+With $\sigma$ profiled out the objective itself is affine in $\log L_{jj}$, $\text{obj} = 2\sum_j w_j \log L_{jj} + \text{const}$, with constant weights.
+With $\sigma$ fixed only the gradient has this form, and the $\ell_{yy}$ weight depends on $\theta$.
+The gradient computation is the same in every case; only the weight vector $w$ changes.
 
-Let $r^2 = \text{pwrss}$ be the penalized residual sum of squares. In the augmented
+Let $r^2$ (`pwrss`) be the penalized residual sum of squares. In the augmented
 factorization $r^2 = \ell_{yy}^2$, where $\ell_{yy} = L_{nb,nb}[\text{last}]$ is the
 trailing diagonal entry of $L$. The log-determinant of the random-effects portion is
 $2\sum_{j\in\text{RE}} \log L_{jj}$, and of the fixed-effects portion (the $R_X$ block)
@@ -66,8 +65,7 @@ $$
 
 So $w_j = 1$ on RE **and** FE rows, $w = n-p$ on the $\ell_{yy}$ row.
 
-*Fixed $\sigma$* (not profiled): the residual term is $r^2/\sigma^2$ rather than a log,
-but its derivative is still expressible through $\log\ell_{yy}$:
+When $\sigma$ is fixed (not profiled), the residual term is $r^2/\sigma^2$ rather than a log, but its derivative is still expressible through $\log\ell_{yy}$:
 
 $$
 \frac{\partial}{\partial\theta_p}\!\left(\frac{r^2}{\sigma^2}\right)
@@ -76,12 +74,10 @@ $$
 = \frac{2\,r^2}{\sigma^2}\,\frac{\partial \log\ell_{yy}}{\partial\theta_p}.
 $$
 
-So the $\ell_{yy}$ weight is $w = r^2/\sigma^2 = \text{pwrss}/\sigma^2$, and the FE rows
-follow the ML or REML rule of the criterion that is combined with the fixed $\sigma$.
+So the $\ell_{yy}$ weight is $w = r^2/\sigma^2$, and the fixed-effects weights are unchanged: $0$ for ML, $1$ for REML.
 
-In code, `_yweight` returns the $\ell_{yy}$ weight (`ssqdenom` $= n$ or $n-p$, else
-$\text{pwrss}/\sigma^2$) and `wx` is the weight on the fixed-effects rows ($1$ for REML,
-$0$ for ML).
+In code, `_yweight` returns the $\ell_{yy}$ weight: `ssqdenom` ($n$ for ML, $n-p$ for REML) with $\sigma$ profiled out, and $\text{pwrss}/\sigma^2$ with $\sigma$ fixed.
+`wx` is the fixed-effects weight ($1$ for REML, $0$ for ML).
 
 ---
 
