@@ -202,14 +202,14 @@ function StatsAPI.fit(
     RFPthreshold=1000,
     sortlevels=true,
     densifythreshold=0.1,
-    kwargs...,
+    fit_kwargs...,
 )
     return fit!(
         GeneralizedLinearMixedModel(
             f, tbl, d, l; weights, wts, offset, contrasts, amalgamate, RFPthreshold,
             sortlevels, densifythreshold,
         );
-        kwargs...,
+        fit_kwargs...,
     )
 end
 
@@ -395,11 +395,7 @@ function GeneralizedLinearMixedModel(
     weights=[],
     wts=nothing,
     offset=[],
-    contrasts=Dict{Symbol,Any}(),
-    amalgamate=true,
-    RFPthreshold=1000,
-    sortlevels=true,
-    densifythreshold=0.1,
+    lmm_kwargs...,
 )
     if wts !== nothing
         Base.depwarn(
@@ -423,7 +419,7 @@ function GeneralizedLinearMixedModel(
     end
 
     LMM = LinearMixedModel(
-        f, tbl; contrasts, weights, amalgamate, RFPthreshold, sortlevels, densifythreshold
+        f, tbl; weights, lmm_kwargs...
     )
     y = copy(LMM.y)
     constresponse = all(==(first(y)), y)
