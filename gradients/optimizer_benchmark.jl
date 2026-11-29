@@ -47,7 +47,9 @@ using MixedModels
 using MixedModels: FormulaTerm, GradientWorkspace
 using MixedModelsDatasets: dataset
 using LinearAlgebra: BLAS
+using Tables
 using Printf: @sprintf
+using Logging: with_logger, NullLogger
 
 #####
 ##### the model suite
@@ -64,10 +66,50 @@ struct BenchModel
     # expensive rather than impossible; flip it to run those too.
     fd::Bool
     note::String  # the shape this model contributes to the suite
+    # transformation applied to the column table of the dataset before the model
+    # is constructed (derived columns, subsampling)
+    prep::Function
+end
+
+function BenchModel(name, tier, dsname, formula, contrasts, fd, note)
+    return BenchModel(name, tier, dsname, formula, contrasts, fd, note, identity)
 end
 
 grp(syms::Symbol...) = Dict{Symbol,Any}(s => Grouping() for s in syms)
 helm(syms::Symbol...) = Dict{Symbol,Any}(s => HelmertCoding() for s in syms)
+
+#####
+##### fggk21 (Emotikon) preprocessing, following SMLP2026
+#####
+# `zScore` in MixedModelsDatasets ≥ 0.2 is already standardized within `Test`; the
+# only derived column is the centered age `a1`.  The teaching subsample of
+# SMLP2026 (`fggk21_teaching_sample`) draws 1000 boys and 1000 girls with a
+# StableRNG, which is not a dependency of this environment; here the subsample
+# takes 1000 evenly spaced children of each sex from the sorted child ids instead,
+# which is deterministic and has the same size and structure (whole children,
+# n ≈ 9.7×10^3), though not the same children.
+
+function fggk21_full(tbl)
+    d = Tables.columntable(tbl)
+    return merge(d, (; a1=d.age .- 8.5))
+end
+
+function fggk21_sample(tbl; nboys=1000, ngirls=1000)
+    d = fggk21_full(tbl)
+    keep = Set{eltype(d.Child)}()
+    for (sex, n) in (("male", nboys), ("female", ngirls))
+        kids = sort!(unique(d.Child[d.Sex .== sex]))
+        idx = round.(Int, range(1, length(kids); length=n))
+        union!(keep, kids[idx])
+    end
+    rows = findall(in(keep), d.Child)
+    return map(v -> v[rows], d)
+end
+
+const FGGK21_CONTRASTS = Dict{Symbol,Any}(
+    :Test => SeqDiffCoding(; levels=["Run", "Star_r", "S20_r", "SLJ", "BPT"]),
+    :Sex => SeqDiffCoding(; levels=["male", "female"]),
+    :School => Grouping(), :Child => Grouping(), :Cohort => Grouping())
 
 const MODELS = BenchModel[
     BenchModel("sleepstudy1", :small, :sleepstudy,
@@ -140,6 +182,47 @@ const MODELS = BenchModel[
         grp(:subj, :item), false,
         "n = 2745952, 80962 items crossed with 814 subjects; a structurally small " *
         "`L` whose cost is entirely in the sweep over the observations"),
+    # fggk21 (Emotikon) models from SMLP2026, examples/emotikon/fggk21.qmd and
+    # contrasts/contrasts_fggk21.qmd
+    BenchModel("fggk21s_ovi", :medium, :fggk21,
+        @formula(zScore ~ 1 + Test * a1 * Sex + (1 | Child)),
+        FGGK21_CONTRASTS, false,
+        "teaching subsample, 2000 children, child intercepts only (m_ovi_SeqDiff)",
+        fggk21_sample),
+    BenchModel("fggk21s_child", :medium, :fggk21,
+        @formula(zScore ~ 1 + Test * a1 * Sex + (1 + Test | Child)),
+        FGGK21_CONTRASTS, false,
+        "teaching subsample, 5×5 faces for 2000 children, 15θ",
+        fggk21_sample),
+    BenchModel("fggk21s_cpx", :medium, :fggk21,
+        @formula(zScore ~ 1 + Test * a1 * Sex +
+            (1 + Test + Sex + a1 | School) + (1 + Test | Child)),
+        FGGK21_CONTRASTS, false,
+        "teaching subsample, nested Child-in-School, 43θ",
+        fggk21_sample),
+    BenchModel("fggk21_ovi", :large, :fggk21,
+        @formula(zScore ~ 1 + Test * Sex * a1 + (1 | School)),
+        FGGK21_CONTRASTS, false,
+        "full data (n = 525126), school intercepts only (m_ovi)",
+        fggk21_full),
+    BenchModel("fggk21_zcp", :large, :fggk21,
+        @formula(zScore ~ 1 + Test * Sex * a1 + zerocorr(1 + Test + Sex + a1 | School)),
+        FGGK21_CONTRASTS, false,
+        "full data, 7 school variance components (m_zcp)",
+        fggk21_full),
+    BenchModel("fggk21_cpx", :large, :fggk21,
+        @formula(zScore ~ 1 + Test * Sex * a1 + (1 + Test + Sex + a1 | School)),
+        FGGK21_CONTRASTS, false,
+        "full data, 7×7 faces for 515 schools, 28θ (m_cpx)",
+        fggk21_full),
+    BenchModel("fggk21_pub", :huge, :fggk21,
+        @formula(zScore ~ 1 + Test * a1 * Sex +
+            (1 + Test + a1 + Sex | School) + (1 + Test | Child) +
+            zerocorr(1 + Test | Cohort)),
+        FGGK21_CONTRASTS, false,
+        "the published model of Fühner et al. (2021): 108295 children × 5, " *
+        "nested in 515 schools, crossed with 9 cohorts; 48θ",
+        fggk21_full),
 ]
 
 modelnames() = [bm.name for bm in MODELS]
@@ -157,7 +240,7 @@ end
 Construct, but do not fit, the `LinearMixedModel` described by `bm`.
 """
 function buildmodel(bm::BenchModel, rfpthreshold::Int)
-    return LinearMixedModel(bm.formula, dataset(bm.dsname);
+    return LinearMixedModel(bm.formula, bm.prep(dataset(bm.dsname));
         contrasts=bm.contrasts, RFPthreshold=rfpthreshold)
 end
 
@@ -235,7 +318,8 @@ function worker_eval(name::AbstractString, rfpthreshold::Int, seconds::Float64)
     m = buildmodel(bm, rfpthreshold)
     # measure at the optimum: that is where an optimizer spends most of its
     # evaluations, and the fill-in pattern there is the one that matters
-    fit!(m; progress=false)
+    # LD_LBFGS is the cheapest way there on every model in the suite
+    fit!(m; progress=false, optimizer=:LD_LBFGS)
     θ = copy(m.θ)
     g = similar(θ)
     ws = GradientWorkspace(m)
@@ -275,8 +359,13 @@ function worker_fit(name::AbstractString, optimizer::AbstractString,
     m = buildmodel(bm, rfpthreshold)
     opt, grad = Symbol(optimizer), Symbol(gradient)
     m.optsum.maxtime = maxtime  # negative means no limit; applies to every fit below
-    # warm up: compiles the full fit path for this configuration
-    fit!(m; progress=false, optimizer=opt, gradient=grad)
+    # warm up: a few evaluations compile the full fit path for this configuration
+    # without paying for a complete (possibly hour-long) derivative-free fit twice
+    m.optsum.maxfeval = 5
+    with_logger(NullLogger()) do
+        fit!(m; progress=false, optimizer=opt, gradient=grad)
+    end
+    m.optsum.maxfeval = -1
     best = (time=Inf, bytes=0, allocs=0)
     for _ in 1:reps
         GC.gc()

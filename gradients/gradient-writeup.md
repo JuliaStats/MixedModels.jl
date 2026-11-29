@@ -271,6 +271,56 @@ LBFGS overshoots on large data sets. `fitlog`, the progress display and `fmin` s
 deviance scale. Profiling a model fitted with a gradient-based optimizer falls back to
 `:LN_BOBYQA`, as the profiling objectives do not evaluate gradients.
 
+### When the gradient pays off
+
+A gradient-based fit wins when it saves more evaluations than one gradient costs:
+
+$$
+\text{speed-up} \approx \frac{n_\text{eval}^\text{DF} / n_\text{eval}^\text{LBFGS}}{t_\nabla / t_\text{obj}} .
+$$
+
+The denominator is 2.4–3.5 on most models. LBFGS converges in 13–95 evaluations whatever
+the number of parameters. The derivative-free optimizers need roughly 2–10 evaluations
+per parameter with 1–7 θ, and 30–80 per parameter with 20–48 θ. The table compares
+`LD_LBFGS` with the faster of `LN_NEWUOA` and `LN_BOBYQA` on complete fits
+(`gradients/optimizer_benchmark.jl`; Julia 1.10 on Tiger Lake, OpenBLAS with 4 threads, commit
+848914ab). The fggk21 models follow SMLP2026: `fggk21s_*` are fitted to a subsample of
+2000 children (n = 9695), `fggk21_*` to the full data, and `fggk21_pub` is the published
+model of Fühner et al. (2021).
+
+| model | nθ | n | ∇/obj | evals DF / LBFGS | best DF (s) | LBFGS (s) | speed-up |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| fggk21_pub | 48 | 525126 | 3.5 | 3862 / 82 | 2191 | 168 | 13.1× |
+| fggk21s_cpx | 43 | 9695 | 3.0 | 1110 / 32 | 7.06 | 0.61 | 11.6× |
+| mrk17 | 36 | 16409 | 3.4 | 3241 / 91 | 23.96 | 2.08 | 11.5× |
+| fggk21_cpx | 28 | 525126 | 2.7 | 817 / 43 | 0.84 | 0.19 | 4.4× |
+| kwdyz11 | 20 | 28710 | 3.4 | 908 / 39 | 4.04 | 0.58 | 7.0× |
+| kb07 | 20 | 1789 | 2.4 | 798 / 49 | 0.39 | 0.07 | 5.9× |
+| fggk21s_child | 15 | 9695 | 2.9 | 290 / 17 | 0.75 | 0.15 | 5.1× |
+| kkl15 | 10 | 53765 | 2.4 | 256 / 28 | 0.03 | 0.02 | 1.4× |
+| d3 | 9 | 130418 | 3.1 | 715 / 95 | 4.21 | 1.58 | 2.7× |
+| fggk21_zcp | 7 | 525126 | 2.9 | 225 / 34 | 0.23 | 0.15 | 1.5× |
+| insteval_vec | 5 | 73421 | 5.8 | 217 / 41 | 3.47 | 3.69 | 0.9× |
+| insteval | 3 | 73421 | 6.0 | 86 / 31 | 1.34 | 2.63 | 0.5× |
+| ml1m | 2 | 1000209 | 2.9 | 49 / 13 | 44.10 | 35.34 | 1.2× |
+| elp_ldt | 2 | 2745952 | 14.8 | 61 / 27 | 7.74 | 52.01 | 0.1× |
+| fggk21_ovi | 1 | 525126 | 2.4 | 33 / 25 | 0.04 | 0.04 | 0.8× |
+
+- **Seven or more parameters:** LBFGS is 1.4–13× faster, and the gain grows with nθ.
+  It reaches the same optimum, or one within 1e-3 of it, and its gradient at the
+  estimate is about as small or smaller. On `fggk21_pub`, `LN_NEWUOA` stops with a
+  deviance 0.03 above the best fit found.
+- **Three or fewer parameters:** the derivative-free optimizers need too few evaluations
+  for the gradient to pay off. The exception is `ml1m`, where both are slow and LBFGS
+  needs a quarter of the evaluations. The small models (sleepstudy, pastes, penicillin,
+  oxide) run at 0.7–0.8×, but every fit there takes 20 ms or less.
+- **A costly gradient changes the threshold:** `insteval` (sparse crossed blocks, whose
+  contraction is BLAS-1 bound) has ∇/obj ≈ 6 and loses even at 5θ. `elp_ldt` has
+  ∇/obj ≈ 15, and its 512 MiB workspace is about the size of a dense 814 × 80962 block
+  of $L^{-1}$, which is the obvious target for further work.
+- **Memory:** the workspace raises peak RSS, for example 3.9 GB against 2.3 GB on
+  `fggk21_pub` and 2.1 GB against 1.2 GB on `elp_ldt`.
+
 ---
 
 ## 7. Validation
