@@ -472,7 +472,7 @@ function createAL(
     densifythreshold::Real=0.1,
 ) where {T}
     0 ≤ densifythreshold ≤ 1 || throw(
-        ArgumentError("densifythreshold must be in [0, 1], got $densifythreshold"),
+        ArgumentError("densifythreshold must be in [0, 1], got $densifythreshold")
     )
     k = length(reterms)
     vlen = kp1choose2(k + 1)
