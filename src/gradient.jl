@@ -30,28 +30,6 @@
 # sparsity of the A blocks are ever evaluated for such pairs, so the workspace memory is
 # of the same order as the storage for L itself.
 
-"""
-    GradientWorkspace(m::LinearMixedModel)
-
-Preallocated storage for evaluating the gradient of the objective of `m`.
-
-The workspace holds the lower blocks of `X = L⁻¹` (`X[r,c]`, `r ≥ c`), buffers for the
-blocks of `S = XᵀWX` that are contracted against the corresponding `A` blocks, scratch
-copies of off-diagonal `A` blocks premultiplied by `Λᵣᵀ` (`C1`) or postmultiplied by
-`Λ_b` (`C2`, dense pairs only), and one `k_b × k_b` accumulator `G_b` per
-random-effects term.
-
-The blocks of `X` mirror the structure of the corresponding blocks of `L`:
-block-diagonal diagonal blocks stay block-diagonal, a diagonal block stored in
-rectangular full packed format (`TriangularRFP`, see the `RFPthreshold` argument of
-[`LinearMixedModel`](@ref)) is inverted in the same packed storage, and `BlockedSparse`
-off-diagonal blocks (nested grouping factors) are stored as `SparseMatrixCSC` sharing
-the pattern of the `L` block.  For pairs whose `A` block is sparse, only the entries of
-`S` matching the sparsity pattern of `A` are evaluated: between two scalar terms they are
-accumulated directly without a buffer, otherwise into a `SparseMatrixCSC` buffer
-mirroring the pattern of `A`.  Dense `S`/`C1`/`C2` buffers are allocated only for pairs
-whose `A` block is dense.
-"""
 # column-panel width for the BLAS-3 evaluation of the cross term between two scalar
 # terms whose Cholesky fill block is dense (see `_crossacc_blas3!`)
 const GRAD_PANEL = 128
@@ -76,12 +54,47 @@ const GRAD_STATIC_K = 8
 # the resulting strided views never beats the unrolled accumulation.
 const GRAD_STATIC_ROWS = 32
 
-# density of a sparse block below which the BLAS-1 kernels exploiting its sparsity beat
-# BLAS-3 kernels on its densified form: the `nnz`-proportional work at BLAS-1 throughput
-# against the full dense work at BLAS-3 throughput (crossover ≈ rate_BLAS1 / rate_BLAS3,
-# lower with multithreaded BLAS)
+# default density of a sparse block below which the BLAS-1 kernels exploiting its sparsity
+# beat BLAS-3 kernels on its densified form: the `nnz`-proportional work at BLAS-1
+# throughput against the full dense work at BLAS-3 throughput (crossover ≈ rate_BLAS1 /
+# rate_BLAS3, lower with multithreaded BLAS).  The crossover also depends on whether the
+# diagonal block of X below the sparse block fits in cache, since the sparse kernels sweep
+# it once per nonzero: with 4 BLAS threads, raising the gate from 0.03 to 0.05 made
+# `elp_ldt` (density 0.042, 814 columns) 1.5x faster and `ml1m` (density 0.045, 3706
+# columns) 1.5x slower, irrespective of RFP or dense storage of that block.  The value
+# used is `optsum.gradient_sparse_density`, see `GradientWorkspace`.
 const GRAD_SPARSE_DENSITY = 0.03
 
+"""
+    GradientWorkspace(m::LinearMixedModel; sparse_density=m.optsum.gradient_sparse_density)
+
+Preallocated storage for evaluating the gradient of the objective of `m`.
+
+The workspace holds the lower blocks of `X = L⁻¹` (`X[r,c]`, `r ≥ c`), buffers for the
+blocks of `S = XᵀWX` that are contracted against the corresponding `A` blocks, scratch
+copies of off-diagonal `A` blocks premultiplied by `Λᵣᵀ` (`C1`) or postmultiplied by
+`Λ_b` (`C2`, dense pairs only), and one `k_b × k_b` accumulator `G_b` per
+random-effects term.
+
+The blocks of `X` mirror the structure of the corresponding blocks of `L`:
+block-diagonal diagonal blocks stay block-diagonal, a diagonal block stored in
+rectangular full packed format (`TriangularRFP`, see the `RFPthreshold` argument of
+[`LinearMixedModel`](@ref)) is inverted in the same packed storage, and `BlockedSparse`
+off-diagonal blocks (nested grouping factors) are stored as `SparseMatrixCSC` sharing
+the pattern of the `L` block.  For pairs whose `A` block is sparse, only the entries of
+`S` matching the sparsity pattern of `A` are evaluated: between two scalar terms they are
+accumulated directly without a buffer, otherwise into a `SparseMatrixCSC` buffer
+mirroring the pattern of `A`.  Dense `S`/`C1`/`C2` buffers are allocated only for pairs
+whose `A` block is dense.
+
+`sparse_density` is the density of a sparse block of `A` or `L` between two scalar
+random-effects terms below which kernels exploiting its sparsity are used instead of
+BLAS-3 kernels on dense intermediates.  It affects only speed and memory use, not the
+gradient beyond rounding.  The best value depends on the number of BLAS threads and on
+whether the dense diagonal block of `L⁻¹` for the second term fits in cache; the default
+of 0.03 is conservative for large diagonal blocks and multithreaded
+BLAS.
+"""
 struct GradientWorkspace{T<:AbstractFloat}
     X::Matrix{AbstractMatrix{T}}   # lower blocks of L⁻¹; upper cells are 0×0 placeholders
     S::Matrix{AbstractMatrix{T}}   # per-pair buffers for blocks of S = XᵀWX
@@ -220,7 +233,8 @@ end
 #               sparse buffer and contracted blockwise (`_selectedpair!`)
 #   :dense    - dense A block: dense S/C1/C2 buffers (`_densepair!`)
 function _pairpath(
-    Arb::AbstractMatrix{T}, X::Matrix{AbstractMatrix{T}}, reterms, r::Int, b::Int
+    Arb::AbstractMatrix{T}, X::Matrix{AbstractMatrix{T}}, reterms, r::Int, b::Int,
+    density::Real,
 ) where {T}
     isa(Arb, Union{SparseMatrixCSC{T},BlockedSparse{T}}) || return :dense
     kre = length(reterms)
@@ -229,7 +243,7 @@ function _pairpath(
         isa(X[r, b], Matrix{T}) &&
         all(isa(X[s, r], Matrix{T}) && isa(X[s, b], Matrix{T}) for s in (r + 1):kre)
         Acsc = _cscmat(Arb)
-        dense = nnz(Acsc) > GRAD_SPARSE_DENSITY * size(Acsc, 1) * size(Acsc, 2)
+        dense = nnz(Acsc) > density * size(Acsc, 1) * size(Acsc, 2)
         return dense && isa(X[r, r], Union{Matrix{T},TriangularRFP{T}}) ? :scalar3 : :scalar
     end
     if _blockaligned(_cscmat(Arb), _kdim(reterms[r]), _kdim(reterms[b]))
@@ -242,7 +256,9 @@ end
 # R = -L[c+1,c] X[c,c] (`_trimulsp!`) rather than as a triangular solve against the
 # densified R?  This needs a block-diagonal X[c,c] whose product with L[c+1,c] keeps the
 # pattern of L[c+1,c], and a sparse enough L[c+1,c] for the product to be the cheaper one
-function _sparserhsok(L, X::Matrix{AbstractMatrix{T}}, reterms, c::Int) where {T}
+function _sparserhsok(
+    L, X::Matrix{AbstractMatrix{T}}, reterms, c::Int, density::Real
+) where {T}
     r = c + 1
     r ≤ length(reterms) || return false
     isa(X[r, c], Matrix{T}) || return false
@@ -250,13 +266,17 @@ function _sparserhsok(L, X::Matrix{AbstractMatrix{T}}, reterms, c::Int) where {T
     Lrc = L[block(r, c)]
     isa(Lrc, Union{BlockedSparse{T},SparseMatrixCSC{T}}) || return false
     Lcsc = _cscmat(Lrc)
-    nnz(Lcsc) ≤ GRAD_SPARSE_DENSITY * size(Lcsc, 1) * size(Lcsc, 2) || return false
+    nnz(Lcsc) ≤ density * size(Lcsc, 1) * size(Lcsc, 2) || return false
     Xcc = X[c, c]
     isa(Xcc, Diagonal{T}) && return true
     return isa(Xcc, UniformBlockDiagonal{T}) && _blockaligned(Lcsc, 1, _kdim(reterms[c]))
 end
 
-function GradientWorkspace(m::LinearMixedModel{T}) where {T}
+function GradientWorkspace(
+    m::LinearMixedModel{T}; sparse_density::Real=m.optsum.gradient_sparse_density
+) where {T}
+    0 ≤ sparse_density ≤ 1 ||
+        throw(ArgumentError("sparse_density must be in [0, 1], got $sparse_density"))
     (; A, L, reterms) = m
     k = length(reterms)
     nb = k + 1
@@ -289,7 +309,7 @@ function GradientWorkspace(m::LinearMixedModel{T}) where {T}
     sparserhs = fill(false, nb)
     mt = 0
     for c in 1:k
-        _sparserhsok(L, X, reterms, c) || continue
+        _sparserhsok(L, X, reterms, c, sparse_density) || continue
         sparserhs[c] = true
         R[c] = _patternmirror(_cscmat(L[block(c + 1, c)]))
         Xr = X[c + 1, c + 1]
@@ -308,7 +328,7 @@ function GradientWorkspace(m::LinearMixedModel{T}) where {T}
         S[nb, b] = Matrix{T}(undef, size(A[block(nb, b)]))
         for r in (b + 1):k
             Arb = A[block(r, b)]
-            path[r, b] = _pairpath(Arb, X, reterms, r, b)
+            path[r, b] = _pairpath(Arb, X, reterms, r, b, sparse_density)
             # the scalar paths accumulate entries of S directly, with no buffer
             if path[r, b] === :scalar3
                 # the BLAS-3 kernel needs a q_r × GRAD_PANEL scratch

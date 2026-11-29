@@ -406,14 +406,26 @@ perturb(θ::AbstractVector) = θ .* 0.75 .+ 0.125
         updateL!(setθ!(m, θ))
         wb = GradientWorkspace(m)
         @test wb.path[2, 1] === :scalar3          # dense crossing → BLAS-3
-        ws = GradientWorkspace(m)
-        ws.path[2, 1] = :scalar                   # force the BLAS-1 path
+        ws = GradientWorkspace(m; sparse_density=1.0)
+        @test ws.path[2, 1] === :scalar           # gate raised → BLAS-1 path
         gb = zeros(2)
         gs = zeros(2)
         objective_gradient!(wb, gb, m)
         objective_gradient!(ws, gs, m)
         @test gb ≈ gs rtol = 1e-10                # same math up to BLAS-3 vs BLAS-1 reassociation
         @test gb ≈ ForwardDiff.gradient(m, θ) rtol = 1e-7
+
+        # the gate defaults to, and is read from, the OptSummary
+        @test m.optsum.gradient_sparse_density == MixedModels.GRAD_SPARSE_DENSITY
+        m.optsum.gradient_sparse_density = 1.0
+        @test GradientWorkspace(m).path[2, 1] === :scalar
+        m.optsum.gradient_sparse_density = MixedModels.GRAD_SPARSE_DENSITY
+        @test_throws ArgumentError GradientWorkspace(m; sparse_density=1.5)
+        @test_throws ArgumentError GradientWorkspace(m; sparse_density=-0.1)
+        # the same gate selects the sparse-RHS formation of X[2,1] (`_trimulsp!`), so the
+        # comparison above covers both paths
+        @test !wb.sparserhs[1]
+        @test ws.sparserhs[1]
     end
 
     @testset "triangular kernels n=$n" for n in (7, 8)

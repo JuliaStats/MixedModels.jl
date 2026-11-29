@@ -82,6 +82,7 @@ function restoreoptsum!(ops::OptSummary{T}, dict::AbstractDict) where {T}
         :pirls_ftol_abs,    # added in v5.6.0
         :pirls_maxhalfstep, # added in v5.6.0
         :gradient,          # added in v5.8.0
+        :gradient_sparse_density, # added in vX.Y.Z
     )
     dict_keys = Set(Symbol.(keys(dict)))
     nmdiff = setdiff(
@@ -116,6 +117,7 @@ function restoreoptsum!(ops::OptSummary{T}, dict::AbstractDict) where {T}
         :pirls_ftol_rel,
         :pirls_ftol_abs,
         :pirls_maxhalfstep,
+        :gradient_sparse_density,
     )
         fallback = getproperty(ops, prop)
         setproperty!(ops, prop, get(dict, string(prop), fallback))

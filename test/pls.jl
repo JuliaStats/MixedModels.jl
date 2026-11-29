@@ -680,6 +680,13 @@ end
         restoreoptsum!(m, seekstart(io))
         @test length(fm.optsum.fitlog) == length(m.optsum.fitlog)
 
+        # non-default gradient gate survives the round trip
+        fm.optsum.gradient_sparse_density = 0.07
+        saveoptsum(seekstart(io), fm)
+        restoreoptsum!(m, seekstart(io))
+        @test m.optsum.gradient_sparse_density == 0.07
+        fm.optsum.gradient_sparse_density = MixedModels.GRAD_SPARSE_DENSITY
+
         # try it out with an empty fitlog
         empty!(fm.optsum.fitlog)
         saveoptsum(seekstart(io), fm)
