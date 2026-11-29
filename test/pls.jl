@@ -403,6 +403,48 @@ end
     @test size(fm2) == (73421, 28, 4100, 2)
 end
 
+@testset "densifythreshold" begin
+    # crossed scalar terms with a sparse but not very sparse A[2,1] (density ≈ 0.15)
+    rng = StableRNG(1)
+    n, ng, nh = 1200, 150, 50
+    tbl = (; y=randn(rng, n), g=string.("g", rand(rng, 1:ng, n)),
+        h=string.("h", rand(rng, 1:nh, n)))
+    form = @formula(y ~ 1 + (1 | g) + (1 | h))
+    m0 = LinearMixedModel(form, tbl)                          # default 0.1
+    m1 = LinearMixedModel(form, tbl; densifythreshold=0.2)
+    m2 = LinearMixedModel(form, tbl; densifythreshold=0.0)
+    d = nnz(sparse(m1.A[2])) / length(m1.A[2])
+    @test 0.1 < d < 0.2
+    @test m0.L[2] isa Matrix
+    @test m0.A[2] isa Matrix
+    @test m1.L[2] isa SparseMatrixCSC
+    @test m1.A[2] isa SparseMatrixCSC
+    @test m2.L[2] isa Matrix
+    # storage does not change the model
+    θ = [0.7, 1.3]
+    obj0 = objective(updateL!(setθ!(m0, θ)))
+    @test objective(updateL!(setθ!(m1, θ))) ≈ obj0
+    @test objective(updateL!(setθ!(m2, θ))) ≈ obj0
+    @test fit(MixedModel, form, tbl; densifythreshold=0.2, progress=false).L[2] isa
+        SparseMatrixCSC
+    @test_throws ArgumentError LinearMixedModel(form, tbl; densifythreshold=1.5)
+    @test_throws ArgumentError LinearMixedModel(form, tbl; densifythreshold=-0.1)
+
+    # vector-valued term: the threshold also replaces the fixed 0.25 cut of `ReMat'ReMat`,
+    # so a block with density ≈ 0.55 can be kept sparse
+    ng, nh = 50, 30
+    tblv = (; y=randn(rng, n), x=randn(rng, n), g=string.("g", rand(rng, 1:ng, n)),
+        h=string.("h", rand(rng, 1:nh, n)))
+    formv = @formula(y ~ 1 + x + (1 + x | g) + (1 | h))
+    mv0 = LinearMixedModel(formv, tblv)
+    mv1 = LinearMixedModel(formv, tblv; densifythreshold=0.9)
+    @test 0.25 < nnz(sparse(mv1.A[2])) / length(mv1.A[2]) < 0.9
+    @test mv0.L[2] isa Matrix
+    @test mv1.L[2] isa MixedModels.BlockedSparse
+    θv = [0.7, 0.2, 0.5, 1.3]
+    @test objective(updateL!(setθ!(mv1, θv))) ≈ objective(updateL!(setθ!(mv0, θv)))
+end
+
 @testset "sortlevels" begin
     insteval = MixedModels.dataset(:insteval)
     form = @formula(y ~ 1 + service + (1 | s) + (1 | d))
