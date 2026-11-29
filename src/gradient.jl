@@ -60,10 +60,12 @@ const GRAD_PANEL = 128
 # sized kernels instead of `mul!` on `k_r × k_b` temporaries.  Those products are far too
 # small to amortize a BLAS call - the dispatch and setup dominate the handful of flops -
 # so unrolling them into register arithmetic is worth roughly 30x on the block loop of
-# `_selcontract!`.  Every term dimension seen in practice is at most 4 (the maximal `kb07`
-# model), and the generic `mul!` implementations remain as fallbacks past the cutoff so
+# `_selcontract!`.  Term dimensions of 5-7 occur in practice (mrk17: 6; fggk21: 5 for
+# `Child`, 7 for `School`), and there the static kernels are still 2-5x faster per face
+# than `mul!`, which makes a whole gradient evaluation 1.2-1.3x faster on the fggk21
+# models.  The generic `mul!` implementations remain as fallbacks past the cutoff so
 # that compile time and register pressure stay bounded for unusually wide terms.
-const GRAD_STATIC_K = 4
+const GRAD_STATIC_K = 8
 
 # `_facecontract!` is the one face loop whose per-face row count is not a term dimension,
 # so its faces are not always tiny.  They are contiguous column slices, so one `gemm` per

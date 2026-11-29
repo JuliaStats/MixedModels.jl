@@ -242,10 +242,36 @@ of $S$ that §4 reads. Both follow the block structure of $L$ and $A$.
      entries of $S$ on the pattern of $A$ go into a sparse buffer that is contracted
      blockwise against $A$.
    - `:dense` (`_densepair!`): dense $A[r,b]$; dense $S$, $C_1$ and $C_2$ blocks.
-5. **Statically sized kernels.** The face and block products are $k\times k$ with
-   $k \le 4$ in practice, far too small for a BLAS call to pay off; `SMatrix` register
-   kernels replace the per-face `mul!` calls up to `GRAD_STATIC_K` (and, for
-   `_facecontract!`, `GRAD_STATIC_ROWS`).
+5. **Statically sized kernels.** The face and block products are $k\times k$ for the
+   term dimension $k$, far too small for a BLAS call to pay off; `SMatrix` register
+   kernels replace the per-face `mul!` calls up to `GRAD_STATIC_K` $= 8$ (and, for
+   `_facecontract!`, `GRAD_STATIC_ROWS`). The cutoff was originally 4, on the
+   assumption that wider terms do not occur in practice. They do: mrk17 has $k = 6$, and
+   the fggk21 models have $k = 5$ (`Child`) and $k = 7$ (`School`). Raising the cutoff
+   to 8 speeds up a gradient evaluation on those models (Julia 1.10, 1 BLAS thread,
+   evaluation at the LBFGS optimum):
+
+   | model | term dimensions | ∇, cutoff 4 (ms) | ∇, cutoff 8 (ms) | speed-up |
+   |---|---|--:|--:|--:|
+   | kb07 | 4, 4 | 1.12 | 1.12 | 1.00× |
+   | mrk17 | 5, 6 | 41.0 | 40.8 | 1.01× |
+   | fggk21s_child | 5 | 6.32 | 5.23 | 1.21× |
+   | fggk21s_cpx | 5, 7 | 14.78 | 11.61 | 1.27× |
+   | fggk21_zcp | 7 | 1.64 | 1.53 | 1.07× |
+   | fggk21_cpx | 7 | 2.06 | 1.71 | 1.20× |
+
+   On mrk17 the face loops are evidently a negligible share of an evaluation.
+
+   FixedSizeArrays.jl is not a substitute for these kernels. In isolated
+   kernels (1 BLAS thread, Julia 1.10 and 1.12):
+   - storing the operands as `FixedSizeArray` instead of `Array` changes nothing beyond
+     noise (±3%);
+   - `FixedSizeArrayDims` with a static $k$ is at most 7% faster for the Gram of dense
+     rows, and 1.8–2.2× slower than `SMatrix` for the per-face products at $k \ge 4$;
+   - a heap-allocated `FixedSizeMatrix` accumulator per face is 7× slower.
+
+   The arrays are mutable and live on the heap, and LinearAlgebra has no unrolled small
+   products for them.
 6. **Preallocated workspace.** All of these buffers are allocated once in
    `GradientWorkspace(m)` and reused for every evaluation. Function barriers
    (`_sparseacc`, `_selacc!`, `_gram*`) keep the hot loops type-stable despite the
