@@ -354,9 +354,9 @@ end
         h=string.("h", rand(rng, 1:nh, n)))
     form = @formula(y ~ 1 + (1 | g) + (1 | h))
     gm0 = GeneralizedLinearMixedModel(form, tbl, Bernoulli())
-    @test gm0.L[2] isa Matrix
-    gm1 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); densifythreshold=0.2)
-    @test gm1.L[2] isa MixedModels.SparseMatrixCSC
+    @test gm0.L[2] isa MixedModels.SparseMatrixCSC
+    gm1 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); densifythreshold=0.1)
+    @test gm1.L[2] isa Matrix
     # the second diagonal block has nh = 50 columns and incurs fill-in
     @test gm0.L[3] isa MixedModels.LowerTriangular
     gm2 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); RFPthreshold=10)
@@ -370,9 +370,9 @@ end
     for gm in (gm1, gm2, gm3)
         @test deviance(pirls!(setθ!(gm, θ), false)) ≈ dev0 rtol = 1e-8
     end
-    gmf = fit(MixedModel, form, tbl, Bernoulli(); densifythreshold=0.2, RFPthreshold=10,
+    gmf = fit(MixedModel, form, tbl, Bernoulli(); densifythreshold=0.1, RFPthreshold=10,
         progress=false)
-    @test gmf.L[2] isa MixedModels.SparseMatrixCSC
+    @test gmf.L[2] isa Matrix
     @test gmf.L[3] isa MixedModels.TriangularRFP
     @test deviance(gmf) ≈ deviance(fit!(gm0; progress=false)) rtol = 1e-6
 end

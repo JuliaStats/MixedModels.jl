@@ -410,23 +410,23 @@ end
     tbl = (; y=randn(rng, n), g=string.("g", rand(rng, 1:ng, n)),
         h=string.("h", rand(rng, 1:nh, n)))
     form = @formula(y ~ 1 + (1 | g) + (1 | h))
-    m0 = LinearMixedModel(form, tbl)                          # default 0.1
-    m1 = LinearMixedModel(form, tbl; densifythreshold=0.2)
+    m0 = LinearMixedModel(form, tbl)                          # default 0.25
+    m1 = LinearMixedModel(form, tbl; densifythreshold=0.1)
     m2 = LinearMixedModel(form, tbl; densifythreshold=0.0)
-    d = nnz(sparse(m1.A[2])) / length(m1.A[2])
-    @test 0.1 < d < 0.2
-    @test m0.L[2] isa Matrix
-    @test m0.A[2] isa Matrix
-    @test m1.L[2] isa SparseMatrixCSC
-    @test m1.A[2] isa SparseMatrixCSC
+    d = nnz(sparse(m0.A[2])) / length(m0.A[2])
+    @test 0.1 < d < 0.25
+    @test m0.L[2] isa SparseMatrixCSC
+    @test m0.A[2] isa SparseMatrixCSC
+    @test m1.L[2] isa Matrix
+    @test m1.A[2] isa Matrix
     @test m2.L[2] isa Matrix
     # storage does not change the model
     θ = [0.7, 1.3]
     obj0 = objective(updateL!(setθ!(m0, θ)))
     @test objective(updateL!(setθ!(m1, θ))) ≈ obj0
     @test objective(updateL!(setθ!(m2, θ))) ≈ obj0
-    @test fit(MixedModel, form, tbl; densifythreshold=0.2, progress=false).L[2] isa
-        SparseMatrixCSC
+    @test fit(MixedModel, form, tbl; densifythreshold=0.1, progress=false).L[2] isa
+        Matrix
     @test_throws ArgumentError LinearMixedModel(form, tbl; densifythreshold=1.5)
     @test_throws ArgumentError LinearMixedModel(form, tbl; densifythreshold=-0.1)
 

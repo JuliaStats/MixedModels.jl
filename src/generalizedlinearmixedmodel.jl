@@ -201,7 +201,7 @@ function StatsAPI.fit(
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
-    densifythreshold=0.1,
+    densifythreshold=0.25,
     fit_kwargs...,
 )
     return fit!(

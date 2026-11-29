@@ -42,7 +42,7 @@ accept the following keyword arguments:
   (`TriangularRFP`) rather than as a dense `LowerTriangular` (default `1000`). RFP roughly halves
   the storage of such a block, but slows computation slightly (i.e. trades speed for memory); it does not change the fitted model.
 * `densifythreshold`: the proportion of nonzeros above which an off-diagonal block of `A` and
-  `L` is stored densely rather than as a sparse matrix (default `0.1`). Lower values store more
+  `L` is stored densely rather than as a sparse matrix (default `0.25`). Lower values store more
   blocks densely, higher values keep more blocks sparse. This affects only speed and memory use,
   not the fitted model; the best value depends on the sizes of the blocks and the number of BLAS
   threads. Diagonal blocks of `L` that incur fill-in, and the blocks below them, are always dense.
@@ -77,7 +77,7 @@ const _MISSING_RE_ERROR = ArgumentError(
 function LinearMixedModel(
     f::FormulaTerm, tbl::Tables.ColumnTable; contrasts=Dict{Symbol,Any}(), wts=nothing,
     weights=[],
-    σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densifythreshold=0.1,
+    σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densifythreshold=0.25,
 )
     fvars = StatsModels.termvars(f)
     tvars = Tables.columnnames(tbl)
@@ -133,7 +133,7 @@ function LinearMixedModel(
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
-    densifythreshold=0.1,
+    densifythreshold=0.25,
 )
     T = promote_type(Float64, float(eltype(y)))  # ensure eltype of model matrices is at least Float64
 
@@ -178,7 +178,7 @@ function _split_re_fe_terms(Xs::Tuple, form::FormulaTerm, ::Type{T}) where {T}
 end
 
 """
-    LinearMixedModel(y, feterm, reterms, form, weights=[], σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densifythreshold=0.1)
+    LinearMixedModel(y, feterm, reterms, form, weights=[], σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densifythreshold=0.25)
 
 Private constructor for a `LinearMixedModel` given already assembled fixed and random effects.
 
@@ -210,7 +210,7 @@ function LinearMixedModel(
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
-    densifythreshold=0.1,
+    densifythreshold=0.25,
 ) where {T}
     # detect and combine RE terms with the same grouping var
     if length(reterms) > 1 && amalgamate
@@ -287,7 +287,7 @@ function StatsAPI.fit(::Type{LinearMixedModel},
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
-    densifythreshold=0.1,
+    densifythreshold=0.25,
     kwargs...)
     lmod = LinearMixedModel(
         f, tbl; contrasts, weights, wts, σ, amalgamate, RFPthreshold, sortlevels,
@@ -469,7 +469,7 @@ function createAL(
     reterms::Vector{<:AbstractReMat{T}},
     Xy::FeMat{T};
     RFPthreshold::Int=1000,
-    densifythreshold::Real=0.1,
+    densifythreshold::Real=0.25,
 ) where {T}
     0 ≤ densifythreshold ≤ 1 || throw(
         ArgumentError("densifythreshold must be in [0, 1], got $densifythreshold")
