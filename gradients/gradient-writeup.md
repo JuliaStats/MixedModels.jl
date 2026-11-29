@@ -272,6 +272,31 @@ of $S$ that §4 reads. Both follow the block structure of $L$ and $A$.
 
    The arrays are mutable and live on the heap, and LinearAlgebra has no unrolled small
    products for them.
+
+   `@simd` does not help either. Adding it to the eight floating-point reductions in
+   these kernels left every gradient bitwise identical on 13 models, so the compiler
+   vectorized nothing new. The loops that carry an `SMatrix` accumulator over rows are
+   already vectorized within the $k\times k$ block, and LLVM does not vectorize them
+   across rows. The fixed-effects correction loops run over at most $p$ rows. The
+   sparse `_selacc!` loops read through an index vector. Rewriting the three row-wise
+   `SMatrix` kernels (`_gramfaces_acc!` for dense and sparse $X$, `_facecontract!`) as
+   column-order dot products with `@simd` does vectorize. In isolation the dense Gram
+   kernel becomes 1.5–2.4× faster for $k = 2$–$7$, but a whole gradient evaluation gains only 1–3%, and 10% on
+   fggk21s_child (fastest of two runs, Julia 1.10, 1 BLAS thread):
+
+   | model | baseline (ms) | `@simd` + column order (ms) | speed-up |
+   |---|--:|--:|--:|
+   | kb07 | 1.07 | 1.04 | 1.03× |
+   | kwdyz11 | 22.62 | 22.16 | 1.02× |
+   | mrk17 | 39.46 | 39.05 | 1.01× |
+   | d3 | 14.80 | 14.47 | 1.02× |
+   | fggk21s_child | 5.08 | 4.62 | 1.10× |
+   | fggk21s_cpx | 11.80 | 11.74 | 1.01× |
+   | fggk21_zcp | 1.56 | 1.51 | 1.03× |
+   | fggk21_cpx | 1.75 | 1.70 | 1.03× |
+
+   That is too little to adopt, so the `SMatrix` kernels stay. An evaluation spends
+   most of its time in BLAS calls and in the sparse loops, not in these kernels.
 6. **Preallocated workspace.** All of these buffers are allocated once in
    `GradientWorkspace(m)` and reused for every evaluation. Function barriers
    (`_sparseacc`, `_selacc!`, `_gram*`) keep the hot loops type-stable despite the
