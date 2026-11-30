@@ -916,6 +916,7 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
     rhs1 = zeros(T, r1sz)   # for the first block only the nonzeros are stored
     nrhs2 = size(B2, 1)
     rhs2 = Matrix{T}(undef, nrhs2, min(length(value), _LEVERAGE_CHUNKSIZE))
+    xrows = (nrhs2 - size(Xy, 2)) .+ Base.OneTo(size(Xy, 2))
     for chunk in Iterators.partition(eachindex(value), size(rhs2, 2))
         fill!(rhs2, zero(T))
         for (k, i) in enumerate(chunk)
@@ -938,10 +939,12 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
                 )
                 rhsoffset += length(trm.levels) * stride
             end
-            copyto!(view(col, rhsoffset .+ Base.OneTo(size(Xy, 2))), view(Xy, i, :))
-            mul!(col, view(B2, :, off .+ Base.OneTo(r1sz)), rhs1, 1, -1)
+            mul!(col, view(B2, :, off .+ Base.OneTo(r1sz)), rhs1, one(T), -one(T))
         end
-        ldiv!(B3, view(rhs2, :, Base.OneTo(length(chunk))))
+        # the fixed-effects rows of the right-hand sides, copied as one block
+        rhs2chunk = view(rhs2, :, Base.OneTo(length(chunk)))
+        view(rhs2chunk, xrows, :) .-= transpose(view(Xy.xy, chunk, :))
+        ldiv!(B3, rhs2chunk)
         for (k, i) in enumerate(chunk)
             # the last row corresponds to the response and is excluded
             value[i] += sum(abs2, view(rhs2, Base.OneTo(nrhs2 - 1), k))
