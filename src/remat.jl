@@ -384,18 +384,55 @@ function LinearAlgebra.mul!(
     Br = B.refs
     Az = A.wtz
     Bz = B.wtz
-    nz = nonzeros(C)
     rv = rowvals(C)
-    fill!(nz, zero(T))
-    for k in 1:m       # iterate over rows of A and B
-        i = Ar[k]      # [i,j] are Cartesian indices in C - find and verify corresponding position K in rv and nz
-        j = Br[k]
-        coljlast = Int(C.colptr[j + 1] - 1)
-        K = searchsortedfirst(rv, i, Int(C.colptr[j]), coljlast, Base.Order.Forward)
-        if K ≤ coljlast && rv[K] == i
-            nz[K] = muladd(Az[k], Bz[k], nz[K])
-        else
-            throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+    nz = nonzeros(C)
+    if nnz(C) ≤ 8 * n    # few nonzeros per column: searching each column is cheap
+        fill!(nz, zero(T))
+        for k in 1:m       # iterate over rows of A and B
+            i = Ar[k]      # [i,j] are Cartesian indices in C - find and verify corresponding position K in rv and nz
+            j = Br[k]
+            coljlast = Int(C.colptr[j + 1] - 1)
+            K = searchsortedfirst(rv, i, Int(C.colptr[j]), coljlast, Base.Order.Forward)
+            if K ≤ coljlast && rv[K] == i
+                nz[K] = muladd(Az[k], Bz[k], nz[K])
+            else
+                throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+            end
+        end
+        return C
+    end
+    # Group the observations by column of C (a counting sort on `Br`), then accumulate
+    # each column in a dense vector, `w`, and gather it into the nonzeros of C. This avoids
+    # a search for the position in `nz` of each observation.
+    bptr = zeros(Int, n + 1)
+    for j in Br
+        bptr[j + 1] += 1
+    end
+    bptr[1] = 1
+    cumsum!(bptr, bptr)
+    next = bptr[1:n]
+    perm = Vector{Int}(undef, m)
+    for (k, j) in enumerate(Br)
+        perm[next[j]] = k
+        next[j] += 1
+    end
+    w = zeros(T, size(C, 1))
+    mark = zeros(Int, size(C, 1))      # mark[i] == j when C[i, j] is a structural nonzero
+    @inbounds for j in 1:n
+        for p in nzrange(C, j)
+            mark[rv[p]] = j
+        end
+        for p in bptr[j]:(bptr[j + 1] - 1)
+            k = perm[p]
+            i = Ar[k]
+            mark[i] == j ||
+                throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+            w[i] = muladd(Az[k], Bz[k], w[i])
+        end
+        for p in nzrange(C, j)
+            i = rv[p]
+            nz[p] = w[i]
+            w[i] = zero(T)
         end
     end
     return C
