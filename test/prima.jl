@@ -18,7 +18,9 @@ include("modelcache.jl")
     @testset "profile" begin
         profile_prima = @suppress profile(prmodel)
         profile_nlopt = @suppress profile(model)
-        @test isapprox(profile_prima.tbl.ζ, profile_nlopt.tbl.ζ; rtol=0.0001)
+        # the optima are flat, so the profiles depend on the rounding in the optimizers'
+        # paths, e.g. with or without fused multiply-add (macOS on Apple silicon)
+        @test isapprox(profile_prima.tbl.ζ, profile_nlopt.tbl.ζ; rtol=0.001)
     end
 end
 
