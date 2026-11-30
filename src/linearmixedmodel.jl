@@ -932,7 +932,8 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
                 stride = size(z, 1)
                 mul!(
                     view(
-                        col, muladd((trm.refs[i] - 1), stride, rhsoffset) .+ Base.OneTo(stride)
+                        col,
+                        muladd((trm.refs[i] - 1), stride, rhsoffset) .+ Base.OneTo(stride)
                     ),
                     adjoint(trm.λ),
                     view(z, :, i),
