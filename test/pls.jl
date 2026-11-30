@@ -1336,6 +1336,26 @@ end
         # profiling must not modify the weighted model matrices of the original model
         @test first(m.reterms).wtz == wtz
     end
+
+    @testset "leverage and cooksdistance" begin
+        # reference values from lme4:
+        # d$w <- 0.5 + ((seq_len(nrow(d)) * 7) %% 11) / 10
+        # m <- lmer(Reaction ~ 1 + Days + (1 + Days | Subject), d, weights = w, REML = FALSE)
+        # hatvalues(m); cooks.distance(m)
+        slp = MixedModels.dataset(:sleepstudy)
+        w = 0.5 .+ ((1:length(slp.days)) .* 7 .% 11) ./ 10
+        m = fit(MixedModel, @formula(reaction ~ 1 + days + (1 + days | subj)), slp;
+            weights=w, progress=false)
+        @test objective(m) ≈ 1744.32139379417 rtol = 1.e-8
+        h = leverage(m)
+        @test sum(h) ≈ 29.7495437501734 rtol = 1.e-4
+        @test h[1:5] ≈ [0.2716018717201762, 0.1329331622809750, 0.1846415232751050,
+            0.1068304392063707, 0.0617674047137773] rtol = 1.e-4
+        cd = cooksdistance(m)
+        @test sum(cd) ≈ 19.8785073952605 rtol = 1.e-4
+        @test cd[1:5] ≈ [0.000236883391735134, 0.020574273700725010, 0.645714502544788238,
+            0.006098242374950058, 0.018574095137197114] rtol = 1.e-4
+    end
 end
 
 @testset "unifying ReMat eltypes" begin
