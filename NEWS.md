@@ -4,6 +4,7 @@ MixedModels v5.13.1 Release Notes
 - `leverage` and `cooksdistance` for weighted `LinearMixedModel`s are now correct and agree with `hatvalues` and `cooks.distance` in lme4.
   Previously `leverage` combined the unweighted model matrices with the weighted Cholesky factor, and `cooksdistance` used unweighted residuals instead of Pearson residuals.
   Unweighted models are unaffected. [#932]
+- `condVar` for `LinearMixedModel` no longer forms a dense copy of the lower Cholesky factor. It exploits the block-diagonal structure of the diagonal block of `L` for the requested term, when present, and batches the triangular solves over levels, e.g. 0.96 s to 2.7 ms for `(1 + Test | Child)` on a 2000-child subsample of `fggk21` and 2.7 s to 87 ms for `(1|s)` in the `insteval` model above. [#928]
 
 MixedModels v5.13.0 Release Notes
 ================================
@@ -887,4 +888,5 @@ Package dependencies
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
+[#928]: https://github.com/JuliaStats/MixedModels.jl/issues/928
 [#932]: https://github.com/JuliaStats/MixedModels.jl/issues/932
