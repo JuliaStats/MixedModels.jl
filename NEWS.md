@@ -1,3 +1,7 @@
+MixedModels v5.14.2 Release Notes
+================================
+- `leverage` (and hence `cooksdistance`) for `LinearMixedModel` is substantially faster for models with several random-effects terms: the triangular solves for blocks of observations are now done together, e.g. 14.1 s to 1.8 s for `y ~ 1 + service + (1|s) + (1|d) + (1|dept)` on the `insteval` data. [#927]
+
 MixedModels v5.14.1 Release Notes
 ================================
 - Fits with `optimizer=:LD_LBFGS` now limit the number of previous updates that NLopt stores to 256, instead of NLopt's default, which allocates several megabytes for every fit. This default may change in the future without being considered a breaking release.
@@ -899,6 +903,7 @@ Package dependencies
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
