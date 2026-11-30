@@ -416,15 +416,7 @@ function condVar(m::LinearMixedModel{T}, fname) where {T}
     ℓ = length(m.reterms[blk].levels)
     val = Array{T}(undef, (vsz, vsz, ℓ))
     nlev = max(1, _RHS_CHUNKSIZE ÷ vsz)   # number of levels whose solves are batched
-    B1 = L[kp1choose2(blk)]
-    if isa(B1, Union{Diagonal,LowerTriangular{T,UniformBlockDiagonal{T}}})
-        B2 = _denseLcol(L, blk, k, T)
-        B3 = _denseLtri(L, blk + 1, k, T)
-        _condVarblkdiag!(val, B1, B2, B3, λt, nlev)
-    else
-        _condVardense!(val, _denseLtri(L, blk, k, T), λt, nlev)
-    end
-    return val
+    return _condVar!(val, L[kp1choose2(blk)], L, blk, k, λt, nlev)
 end
 
 # The conditional covariance of the random effects for level `b` is `X'X`, where
@@ -433,7 +425,17 @@ end
 # When the diagonal block, `B1`, is block diagonal, `Lₛ = [B1 0; B2 B3]` and
 # `X = [B1ᵦ⁻¹λ'σ; -B3⁻¹B2ᵦB1ᵦ⁻¹λ'σ]`, so only the solves with the dense `B3` are expensive.
 # These are batched over `nlev` levels at a time.
-function _condVarblkdiag!(val::Array{T,3}, B1, B2, B3, λt, nlev) where {T}
+function _condVar!(
+    val::Array{T,3},
+    B1::Union{Diagonal{T},LowerTriangular{T,UniformBlockDiagonal{T}}},
+    L,
+    blk,
+    nblk,
+    λt,
+    nlev,
+) where {T}
+    B2 = _denseLcol(L, blk, nblk, T)
+    B3 = _denseLtri(L, blk + 1, nblk, T)
     vsz = size(λt, 1)
     ℓ = size(val, 3)
     x1 = Matrix{T}(undef, vsz, vsz)
@@ -457,13 +459,14 @@ function _condVarblkdiag!(val::Array{T,3}, B1, B2, B3, λt, nlev) where {T}
     return val
 end
 
-# Fallback for a dense diagonal block.  The right-hand sides for a level are zero above the
-# rows for that level, so each batch of levels is solved with the trailing submatrix of `D`
-# starting at the first level in the batch.
-function _condVardense!(val::Array{T,3}, D::LowerTriangular, λt, nlev) where {T}
+# Fallback for any other diagonal block, `B1`, e.g. a dense one.  `D` is the dense lower
+# triangle of `Lₛ`.  The right-hand sides for a level are zero above the rows for that
+# level, so each batch of levels is solved with the trailing submatrix of `D` starting at
+# the first level in the batch.
+function _condVar!(val::Array{T,3}, B1, L, blk, nblk, λt, nlev) where {T}
     vsz = size(λt, 1)
     ℓ = size(val, 3)
-    Dd = D.data
+    Dd = _denseLtri(L, blk, nblk, T).data
     q = size(Dd, 1)
     buf = Matrix{T}(undef, q, vsz * min(ℓ, nlev))
     for chunk in Iterators.partition(1:ℓ, nlev)
