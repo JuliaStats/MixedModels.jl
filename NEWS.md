@@ -909,6 +909,8 @@ Package dependencies
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
 [#928]: https://github.com/JuliaStats/MixedModels.jl/issues/928
+[#930]: https://github.com/JuliaStats/MixedModels.jl/issues/930
+[#931]: https://github.com/JuliaStats/MixedModels.jl/issues/931
 [#932]: https://github.com/JuliaStats/MixedModels.jl/issues/932
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
