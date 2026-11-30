@@ -68,11 +68,10 @@ function LinearAlgebra.rdiv!(
     Bdd = Bd.data
     r, s, blk = size(Bdd)
     n == size(Bd, 1) && r == s || throw(DimensionMismatch())
-    for b in axes(Bd.data, 3)
+    for b in axes(Bdd, 3)
         coloffset = (b - 1) * s
-        rdiv!(
-            view(A, :, (coloffset + 1):(coloffset + s)),
-            UpperTriangular(adjoint(view(Bdd, :, :, b))),
+        _rdiv_lowertri_adj!(
+            view(A, :, (coloffset + 1):(coloffset + s)), view(Bdd, :, :, b)
         )
     end
     return A
@@ -89,9 +88,8 @@ function LinearAlgebra.rdiv!(
     nzv = A.cscmat.nzval
     P == j == k && length(cbpt) == (l + 1) || throw(DimensionMismatch(""))
     for j in axes(Bdat, 3)
-        rdiv!(
-            reshape(view(nzv, cbpt[j]:(cbpt[j + 1] - 1)), :, P),
-            UpperTriangular(adjoint(view(Bdat, :, :, j))),
+        _rdiv_lowertri_adj!(
+            reshape(view(nzv, cbpt[j]:(cbpt[j + 1] - 1)), :, P), view(Bdat, :, :, j)
         )
     end
     return A

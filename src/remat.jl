@@ -636,7 +636,7 @@ function rmulΛ!(A::M, B::ReMat{T,S}) where {M<:Union{Diagonal{T},Matrix{T}}} wh
     λ = B.λ
     for k in 1:q
         coloffset = (k - 1) * S
-        rmul!(view(A, :, (coloffset + 1):(coloffset + S)), λ)
+        _rmulλ!(view(A, :, (coloffset + 1):(coloffset + S)), λ)
     end
     return A
 end
@@ -646,7 +646,7 @@ function rmulΛ!(A::BlockedSparse{T,S,P}, B::ReMat{T,P}) where {T,S,P}
     csc = A.cscmat
     nzv = csc.nzval
     for j in 1:div(csc.n, P)
-        rmul!(reshape(view(nzv, cbpt[j]:(cbpt[j + 1] - 1)), :, P), B.λ)
+        _rmulλ!(reshape(view(nzv, cbpt[j]:(cbpt[j + 1] - 1)), :, P), B.λ)
     end
     return A
 end
@@ -717,7 +717,7 @@ function copyscaleinflate!(
     Ldat = copyto!(Ljj.data.data, Ajj.data)
     for k in axes(Ldat, 3)
         f = view(Ldat, :, :, k)
-        lmul!(λ', rmul!(f, λ))
+        _scaleblock!(f, λ)
         for i in dind
             f[i] += one(T)  # inflate diagonal
         end
@@ -739,7 +739,7 @@ function copyscaleinflate!(
     offset = 0
     @inbounds for k in 1:q
         copyto!(tmp, Ajj.data[:, :, k])
-        lmul!(adjoint(λ), rmul!(tmp, λ))
+        _scaleblock!(tmp, λ)
         for j in 1:S
             tmp[j, j] += one(T)
         end
@@ -768,7 +768,7 @@ function copyscaleinflate!(
     @inbounds for _ in 1:q
         inds = (offset + 1):(offset + S)
         tmp = view(LjjM, inds, inds)
-        lmul!(adjoint(λ), rmul!(tmp, λ))
+        _scaleblock!(tmp, λ)
         offset += S
     end
     for k in diagind(LjjM)
