@@ -49,7 +49,7 @@ end
 function cholUnblocked!(D::Hermitian{T,UniformBlockDiagonal{T}}) where {T}
     Ddat = D.data.data
     for k in axes(Ddat, 3)
-        cholUnblocked!(view(Ddat, :, :, k))
+        _chol_lower_small!(view(Ddat, :, :, k))
     end
     return D
 end

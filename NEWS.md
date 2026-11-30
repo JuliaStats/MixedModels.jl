@@ -6,6 +6,7 @@ MixedModels v5.13.2 Release Notes
   Unweighted models are unaffected. [#932]
 - `condVar` for `LinearMixedModel` no longer forms a dense copy of the lower Cholesky factor. It exploits the block-diagonal structure of the diagonal block of `L` for the requested term, when present, and batches the triangular solves over levels, e.g. 0.96 s to 2.7 ms for `(1 + Test | Child)` on a 2000-child subsample of `fggk21` and 2.7 s to 87 ms for `(1|s)` in the `insteval` model above. [#928]
 - Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when there are many observations per pair of levels: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block. For example, the block for `(1|s)` and `(1|d)` in the `insteval` data is formed 5.4× faster (1.9 ms to 0.35 ms) and for `(1|G)` and `(1|H)` in the `ml1m` data 7.2× faster (46 ms to 6.5 ms). Because `updateA!` is evaluated at every PIRLS iteration, fitting a `GeneralizedLinearMixedModel` with crossed scalar terms is faster, e.g. 7–9% for `y ~ 1 + service + (1|s) + (1|d)` with a binarized response from the `insteval` data. The results are unchanged. [#930]
+- The operations on the small diagonal blocks of vector-valued random-effects terms (of dimension equal to the number of random effects per group) in the blocked Cholesky factorization are now performed by hand-written kernels instead of per-block BLAS/LAPACK calls, whose call overhead dominated the arithmetic at these sizes. [#931]
 
 MixedModels v5.13.1 Release Notes
 ================================
@@ -900,6 +901,7 @@ Package dependencies
 [#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
 [#928]: https://github.com/JuliaStats/MixedModels.jl/issues/928
 [#930]: https://github.com/JuliaStats/MixedModels.jl/issues/930
+[#931]: https://github.com/JuliaStats/MixedModels.jl/issues/931
 [#932]: https://github.com/JuliaStats/MixedModels.jl/issues/932
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
