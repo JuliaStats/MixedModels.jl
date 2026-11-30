@@ -1,6 +1,9 @@
 MixedModels v5.13.1 Release Notes
 ================================
 - `leverage` (and hence `cooksdistance`) for `LinearMixedModel` is substantially faster for models with several random-effects terms: the triangular solves for blocks of observations are now done together, e.g. 14.1 s to 1.8 s for `y ~ 1 + service + (1|s) + (1|d) + (1|dept)` on the `insteval` data. [#927]
+- `leverage` and `cooksdistance` for weighted `LinearMixedModel`s are now correct and agree with `hatvalues` and `cooks.distance` in lme4.
+  Previously `leverage` combined the unweighted model matrices with the weighted Cholesky factor, and `cooksdistance` used unweighted residuals instead of Pearson residuals.
+  Unweighted models are unaffected. [#932]
 
 MixedModels v5.13.0 Release Notes
 ================================
@@ -884,3 +887,4 @@ Package dependencies
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
+[#932]: https://github.com/JuliaStats/MixedModels.jl/issues/932
