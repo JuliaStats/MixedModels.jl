@@ -527,19 +527,21 @@ end
     @test objective(fm) ≈ 1751.9393444636682
     @test fm.θ ≈ [0.9292297167514472, 0.01816466496782548, 0.22264601131030412] atol = 5.e-5
     @test pwrss(fm) ≈ 117889.27379003687 rtol = 1.e-5     # consider changing to log(pwrss) - this is too dependent even on AppleAccelerate vs OpenBLAS
-    @test logdet(fm) ≈ 73.90350673367566 atol = 0.001
-    @test stderror(fm) ≈ [6.632295312722272, 1.5022387911441102] atol = 0.0001
+    # the optimum is flat, so the quantities derived from θ vary with the rounding in the
+    # optimizer's path, e.g. with or without fused multiply-add (macOS on Apple silicon)
+    @test logdet(fm) ≈ 73.90350673367566 atol = 0.005
+    @test stderror(fm) ≈ [6.632295312722272, 1.5022387911441102] atol = 0.0005
     @test coef(fm) ≈ [251.40510484848454, 10.467285959596126] atol = 1.e-5
     @test fixef(fm) ≈ [251.40510484848454, 10.467285959596126] atol = 1.e-5
     @test first(std(fm)) ≈ [23.78066438213187, 5.7168446983832775] atol = 0.01
-    @test only(cond(fm)) ≈ 4.175266438717022 atol = 0.0001
+    @test only(cond(fm)) ≈ 4.175266438717022 atol = 0.0005
     @test loglikelihood(fm) ≈ -875.9696722318341 atol = 1.e-5
     @test sum(leverage(fm)) ≈ 28.611653305323234 rtol = 1.e-5
     σs = fm.σs
     @test length(σs) == 1
     @test keys(σs) == (:subj,)
     @test length(σs.subj) == 2
-    @test first(values(σs.subj)) ≈ 23.78066438213187 atol = 0.0005
+    @test first(values(σs.subj)) ≈ 23.78066438213187 atol = 0.0025
     @test last(values(first(σs))) ≈ 5.7168446983832775 atol = 0.0001
     @test fm.corr ≈ [1.0 -0.13755599049585931; -0.13755599049585931 1.0] atol = 0.0001
 
