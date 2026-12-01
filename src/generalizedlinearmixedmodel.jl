@@ -826,7 +826,11 @@ function pirls!(
         pp1 = size(Llast, 1)
         Ltru = view(Llast, pp1, 1:(pp1 - 1)) # name read as L'u
     end
-    obj₀ = deviance!(m) * 1.0001
+    # slack for the first step; `abs` because for a family with a dispersion
+    # parameter the objective contains -2 loglik, which is negative whenever the
+    # densities exceed 1, and scaling a negative obj₀ up would tighten the bound
+    obj₀ = deviance!(m)
+    obj₀ += abs(obj₀) * 1.0e-4
     if verbose
         print("varyβ = ", varyβ, ", obj₀ = ", obj₀)
         if varyβ

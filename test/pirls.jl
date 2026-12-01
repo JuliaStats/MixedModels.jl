@@ -442,6 +442,27 @@ end
         @test dispersion(gm, true) ≈ ϕfree rtol = 1.0e-2
     end
 
+    @testset "PIRLS with a negative objective" begin
+        # Rescaling a Gamma response by c makes the densities exceed 1 and hence
+        # the objective (which contains -2 loglik) negative.  For LogLink the
+        # rescaling is absorbed by the intercept, so at the same θ and ϕ the
+        # objective shifts by exactly 2n log(c).  PIRLS used to inflate its
+        # starting bound by multiplying by 1.0001, which for a negative value
+        # tightens it, and then threw on small θ where u barely moves.
+        c = 1.0e-4
+        scalar_re = @formula(r ~ 1 + days + (1 | subj))
+        sdat = (; r=dat.reaction, days=dat.days, subj=dat.subj)
+        gm1 = GeneralizedLinearMixedModel(scalar_re, sdat, Gamma(), LogLink())
+        gmc = GeneralizedLinearMixedModel(scalar_re, (; sdat..., r=c .* sdat.r),
+            Gamma(), LogLink())
+        for θ in (0.0, 1.0e-3, 1.0)
+            MixedModels.pirls!(setθ!(gm1, [θ]), true)
+            MixedModels.pirls!(setθ!(gmc, [θ]), true)
+            @test deviance(gmc) < 0
+            @test deviance(gmc) ≈ deviance(gm1) + 2 * nobs(gm1) * log(c) rtol = 1.0e-6
+        end
+    end
+
     @testset "βθ setter: log ϕ is recognised by length" begin
         gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
         ϕ = gm.ϕ[]
