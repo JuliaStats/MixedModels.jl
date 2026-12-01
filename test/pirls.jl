@@ -639,7 +639,22 @@ end
         @test sdest(gm) ≈ 0.096642 rtol = 1.0e-3
 
         # Laplace logLik at the AGQ-converged params should agree with
-        # `_laplace_deviance` (which uses the same ϕ̂ = pwrss/n).
+        # `_laplace_deviance`: both read the fitted ϕ̂ (here the free outer
+        # parameter) through `_dispersion`.
+        @test -2 * loglikelihood(gm) ≈ MixedModels._laplace_deviance(gm) atol = 1.0e-8
+    end
+
+    @testset "Gamma + LogLink, nAGQ > 1, fast=true plugs ϕ in" begin
+        scalar_re = @formula(reaction ~ 1 + days + (1 | subj))
+        gm = fit(MixedModel, scalar_re, dat, Gamma(), LogLink();
+            nAGQ=5, fast=true, progress=false)
+        @test gm.optsum.nAGQ == 5
+        @test isnothing(gm.ϕ[])
+        @test length(gm.optsum.final) == length(gm.θ)
+        @test dispersion(gm, true) ≈ MixedModels._pearson_pwrss(gm) / nobs(gm)
+        @test deviance(gm) ≈ MixedModels._agq_deviance(gm, 5)
+        @test MixedModels._agq_deviance(gm, 1) ≈ MixedModels._laplace_deviance(gm) atol =
+            1.0e-9
         @test -2 * loglikelihood(gm) ≈ MixedModels._laplace_deviance(gm) atol = 1.0e-8
     end
 end
