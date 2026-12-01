@@ -92,9 +92,10 @@ of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
 
 For distributions with a dispersion parameter ``ϕ``, the value of ϕ comes from
 `_dispersion` and is shared with `dispersion` and `loglikelihood`, so the three
-always agree. Depending on how the model was fit, that is either the moment
-estimator ``pwrss(m) / nobs(m)`` (`fast=true`) or a free parameter of the outer
-optimization (`fast=false`). See the internal `_laplace_deviance` and
+always agree. Depending on how the model was fit, that is either a free parameter
+of the outer optimization (`fast=false`) or the Pearson moment estimator
+``(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / nobs(m)`` at the current state (`fast=true`),
+which equals ``pwrss(m) / nobs(m)`` once PIRLS has converged. See the internal `_laplace_deviance` and
 `_agq_deviance` for the exact expressions.
 """
 function StatsAPI.deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1) where {T}
@@ -143,7 +144,8 @@ regimes, checked in this order:
     estimated at all, exactly as `optsum.sigma` fixes σ for a
     [`LinearMixedModel`](@ref).
   - `isnothing(m.ϕ[])` — ϕ is plugged in from the Pearson moment estimator
-    `pwrss(m) / nobs(m)`. This is the `fast=true` regime, and it is what every
+    `(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / nobs(m)` at the current state, see
+    [`_pearson_pwrss`](@ref). This is the `fast=true` regime, and it is what every
     dispersion fit did before ϕ became an outer parameter.
   - otherwise — ϕ is a free parameter of the outer optimization and `m.ϕ[]` is
     its current value. This is the `fast=false` regime.
@@ -161,8 +163,26 @@ function _dispersion(m::GeneralizedLinearMixedModel{T}) where {T}
     σ = m.optsum.sigma
     isnothing(σ) || return T(abs2(σ))
     ϕ = m.ϕ[]
-    isnothing(ϕ) && return max(pwrss(m) / nobs(m), eps(T))
+    isnothing(ϕ) && return max(_pearson_pwrss(m) / nobs(m), eps(T))
     return max(ϕ, eps(T))
+end
+
+"""
+    _pearson_pwrss(m::GeneralizedLinearMixedModel)
+
+The Pearson chi-square statistic plus the penalty, `Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²`,
+evaluated at the current `β`, `u` and hence `μ`.  `wrkwtᵢ · wrkresidᵢ²` is
+`wtᵢ (yᵢ - μᵢ)² / V(μᵢ)`, the squared Pearson residual.
+
+At the PIRLS fixed point this equals [`pwrss`](@ref), but elsewhere it does not:
+`pwrss` is the residual of the working LMM, which is re-minimized over `u` and `β`
+every time the working weights are installed.  Using it for the plug-in ϕ would make
+the objective at a trial `u` (in PIRLS step-halving, say) depend on a different `u`.
+"""
+function _pearson_pwrss(m::GeneralizedLinearMixedModel{T}) where {T}
+    wrkwt, wrkresid = m.resp.wrkwt, m.resp.wrkresid
+    pearson = sum(i -> wrkwt[i] * abs2(wrkresid[i]), eachindex(wrkwt, wrkresid); init=zero(T))
+    return pearson + sum(u -> sum(abs2, u), m.u)
 end
 
 """
@@ -433,6 +453,10 @@ function StatsAPI.fit!(
             # a plug-in evaluation at the starting β/θ gives a much better
             # starting ϕ than any fixed constant would
             pirls!(setβθ!(m, optsum.initial), false, verbose)
+            # only a starting value, so `pwrss` rather than the state-based
+            # plug-in of `_dispersion`: the two differ slightly here (PIRLS ran
+            # with β fixed, `pwrss` also minimizes over β), and the free-ϕ
+            # optimum is sensitive enough to its start to make that visible
             m.ϕ[] = max(pwrss(m) / nobs(m), eps(T))
             optsum.initial = vcat(optsum.initial, log(m.ϕ[]))
         end
@@ -727,8 +751,9 @@ lowerbd(m::GeneralizedLinearMixedModel) = lowerbd(m.LMM)
 
 The penalized, weighted residual sum-of-squares for the working LMM at the
 current PIRLS state. Equal to `Σ wrkwtᵢ · wrkresidᵢ² + Σⱼ ‖uⱼ‖²` after PIRLS
-converges, so `pwrss(m) - sum(abs2, u)` is the Pearson chi-square contribution
-used to estimate the dispersion parameter.
+converges, so `pwrss(m) - sum(abs2, u)` is then the Pearson chi-square contribution
+used to estimate the dispersion parameter.  (The plug-in estimate itself is
+computed from the current state, which also holds away from the PIRLS fixed point.)
 
 This holds regardless of how ϕ is being estimated, since PIRLS does not depend on
 ϕ (see [`deviance!`](@ref)). For a model fit with `fast=false` and a dispersion

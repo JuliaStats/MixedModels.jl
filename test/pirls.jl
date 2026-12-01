@@ -364,6 +364,20 @@ end
         @test gm.β ≈ [5.532041, 0.033835] rtol = 1.0e-3
         @test gm.θ ≈ [1.247817, -0.006347, 0.216551] rtol = 1.0e-2
         @test sdest(gm) ≈ 0.080777 rtol = 1.0e-3
+
+        # Away from the PIRLS fixed point -- e.g. at the trial u of a step-halving --
+        # the plug-in is still the Pearson estimate at the *current* u and μ.
+        # `pwrss` is not: it is re-minimized over u and β whenever the working
+        # weights are installed, so it hardly moves when u does.
+        pearson(m) = (sum(@. abs2(m.resp.y - m.resp.mu) /
+                             MixedModels.GLM.glmvar(m.resp.d, m.resp.mu)) +
+                      sum(u -> sum(abs2, u), m.u)) / nobs(m)
+        for s in (0.5, 0.0)
+            gm.u[1] .*= s
+            MixedModels.deviance!(gm)
+            @test dispersion(gm, true) ≈ pearson(gm) rtol = 1.0e-12
+            @test !isapprox(dispersion(gm, true), MixedModels.pwrss(gm) / nobs(gm); rtol=0.1)
+        end
     end
 
     @testset "Normal + SqrtLink" begin
