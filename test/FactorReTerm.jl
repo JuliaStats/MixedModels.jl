@@ -6,7 +6,6 @@ using SparseArrays
 using StatsModels
 using Test
 
-using DataAPI: levels
 using MixedModels: nlevs
 using StatsModels: modelcols
 using MixedModelsDatasets: dataset
