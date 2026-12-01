@@ -1,5 +1,6 @@
 using PRIMA
-using MixedModels: unfit!, dataset
+using MixedModels: unfit!
+using MixedModelsDatasets: dataset
 using Suppressor
 
 include("modelcache.jl")

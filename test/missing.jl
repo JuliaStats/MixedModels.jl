@@ -2,8 +2,10 @@ using DataFrames
 using MixedModels
 using Test
 
+using MixedModelsDatasets: dataset
+
 # convert to DataFrame to modify it
-slp = DataFrame(MixedModels.dataset(:sleepstudy))
+slp = DataFrame(dataset(:sleepstudy))
 allowmissing!(slp, :days)
 slp[1, :days] = missing
 
@@ -24,7 +26,7 @@ slp[1, :days] = missing
         m1 = fit(
             MixedModel,
             @formula(reaction ~ 1 + (1 | subj)),
-            MixedModels.dataset(:sleepstudy);
+            dataset(:sleepstudy);
             progress=false,
         )
         m1_missing = fit(
@@ -37,7 +39,7 @@ slp[1, :days] = missing
         m1 = fit(
             MixedModel,
             @formula(reaction ~ 1 + days + (1 | subj)),
-            MixedModels.dataset(:sleepstudy);
+            dataset(:sleepstudy);
             progress=false,
         )
         m1_missing = fit(

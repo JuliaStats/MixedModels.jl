@@ -13,6 +13,7 @@ using Test
 using TypedTables
 
 using MixedModels: likelihoodratiotest
+using MixedModelsDatasets: dataset
 
 @isdefined(io) || const global io = IOBuffer()
 
@@ -20,14 +21,15 @@ include("modelcache.jl")
 
 @testset "LMM from MixedModel" begin
     f = @formula(reaction ~ 1 + days + (1 | subj))
-    d = MixedModels.dataset(:sleepstudy)
+    d = dataset(:sleepstudy)
     @test MixedModel(f, d) isa LinearMixedModel
     @test MixedModel(f, d, Normal()) isa LinearMixedModel
     @test MixedModel(f, d, Normal(), IdentityLink()) isa LinearMixedModel
 end
 
 @testset "offset" begin
-    let off = repeat([1], 180), slp = MixedModels.dataset(:sleepstudy),
+    let off = repeat([1], 180),
+        slp = dataset(:sleepstudy),
         frm = @formula(reaction ~ 1 + (1 | subj))
 
         @test_throws ArgumentError fit(MixedModel, frm, slp; offset=off)
@@ -100,7 +102,7 @@ end
     @test fm1.objective == objective(fm1)
     @test fm1.σ ≈ 49.51010035223816 atol = 1.e-5
     @test fm1.X == ones(30, 1)
-    ds = MixedModels.dataset(:dyestuff)
+    ds = dataset(:dyestuff)
     @test fm1.y == ds[:yield]
     @test response(fm1) == ds.yield
     @test cond(fm1) == ones(1)
@@ -168,7 +170,7 @@ end
 
         @testset "objective below fmin" begin
             m = fit(MixedModel, @formula(yield ~ 1 + (1 | batch)),
-                MixedModels.dataset(:dyestuff);
+                dataset(:dyestuff);
                 progress=false)
             tc = MixedModels.TableColumns(m)
             σ̂ = m.σ
@@ -192,7 +194,7 @@ end
 
             # and likewise for the profiles of the variance components
             m = fit(MixedModel, @formula(yield ~ 1 + (1 | batch)),
-                MixedModels.dataset(:dyestuff);
+                dataset(:dyestuff);
                 progress=false)
             pr = @suppress profile(m)
             notvc = r -> r.p == :σ || !startswith(string(r.p), 'σ')
@@ -204,7 +206,7 @@ end
 
         @testset "confint without a reverse spline" begin
             m = fit(MixedModel, @formula(yield ~ 1 + (1 | batch)),
-                MixedModels.dataset(:dyestuff);
+                dataset(:dyestuff);
                 progress=false)
             pr = @suppress profile(m)
             ci = confint(pr)
@@ -233,9 +235,9 @@ end
     @test logdet(fm) ≈ 0.0
     @test issingular(fm)
     #### modifies the model
-    refit!(fm, float(MixedModels.dataset(:dyestuff)[:yield]); progress=false)
+    refit!(fm, float(dataset(:dyestuff)[:yield]); progress=false)
     @test objective(fm) ≈ 327.32705988112673 atol = 0.001
-    refit!(fm, float(MixedModels.dataset(:dyestuff2)[:yield]); progress=false) # restore the model in the cache
+    refit!(fm, float(dataset(:dyestuff2)[:yield]); progress=false) # restore the model in the cache
     @testset "profile" begin   # tests a branch in profileσs! for σ estimate of zero
         dspr02 = @suppress profile(only(models(:dyestuff2)))
         sigma10row = only(filter(r -> r.p == :σ1 && iszero(r.ζ), dspr02.tbl))
@@ -245,7 +247,7 @@ end
 
         # the profile should be equivariant under rescaling of the response,
         # including when the upper end of the σ1 grid is less than 1
-        ds2 = columntable(MixedModels.dataset(:dyestuff2))
+        ds2 = columntable(dataset(:dyestuff2))
         fmsc = fit(
             MixedModel, @formula(yield ~ 1 + (1 | batch)),
             merge(ds2, (; yield=ds2.yield ./ 10)); progress=false,
@@ -268,7 +270,7 @@ end
     @test objective(fm) ≈ 332.1883486700085 atol = 0.001
     @test coef(fm) ≈ [22.97222222222222] atol = 0.001
     @test fixef(fm) ≈ [22.97222222222222] atol = 0.001
-    @test coef(fm)[1] ≈ mean(MixedModels.dataset(:penicillin).diameter)
+    @test coef(fm)[1] ≈ mean(dataset(:penicillin).diameter)
     @test stderror(fm) ≈ [0.7446037806555799] atol = 0.0001
     @test fm.θ ≈ [1.5375939045981573, 3.219792193110907] atol = 0.001
     stdd = std(fm)
@@ -402,8 +404,50 @@ end
     @test size(fm2) == (73421, 28, 4100, 2)
 end
 
+@testset "densethreshold" begin
+    # crossed scalar terms with a sparse but not very sparse A[2,1] (density ≈ 0.15)
+    rng = StableRNG(1)
+    n, ng, nh = 1200, 150, 50
+    tbl = (; y=randn(rng, n), g=string.("g", rand(rng, 1:ng, n)),
+        h=string.("h", rand(rng, 1:nh, n)))
+    form = @formula(y ~ 1 + (1 | g) + (1 | h))
+    m0 = LinearMixedModel(form, tbl)                          # default 0.25
+    m1 = LinearMixedModel(form, tbl; densethreshold=0.1)
+    m2 = LinearMixedModel(form, tbl; densethreshold=0.0)
+    d = nnz(sparse(m0.A[2])) / length(m0.A[2])
+    @test 0.1 < d < 0.25
+    @test m0.L[2] isa SparseMatrixCSC
+    @test m0.A[2] isa SparseMatrixCSC
+    @test m1.L[2] isa Matrix
+    @test m1.A[2] isa Matrix
+    @test m2.L[2] isa Matrix
+    # storage does not change the model
+    θ = [0.7, 1.3]
+    obj0 = objective(updateL!(setθ!(m0, θ)))
+    @test objective(updateL!(setθ!(m1, θ))) ≈ obj0
+    @test objective(updateL!(setθ!(m2, θ))) ≈ obj0
+    @test fit(MixedModel, form, tbl; densethreshold=0.1, progress=false).L[2] isa
+        Matrix
+    @test_throws ArgumentError LinearMixedModel(form, tbl; densethreshold=1.5)
+    @test_throws ArgumentError LinearMixedModel(form, tbl; densethreshold=-0.1)
+
+    # vector-valued term: the threshold also replaces the fixed 0.25 cut of `ReMat'ReMat`,
+    # so a block with density ≈ 0.55 can be kept sparse
+    ng, nh = 50, 30
+    tblv = (; y=randn(rng, n), x=randn(rng, n), g=string.("g", rand(rng, 1:ng, n)),
+        h=string.("h", rand(rng, 1:nh, n)))
+    formv = @formula(y ~ 1 + x + (1 + x | g) + (1 | h))
+    mv0 = LinearMixedModel(formv, tblv)
+    mv1 = LinearMixedModel(formv, tblv; densethreshold=0.9)
+    @test 0.25 < nnz(sparse(mv1.A[2])) / length(mv1.A[2]) < 0.9
+    @test mv0.L[2] isa Matrix
+    @test mv1.L[2] isa MixedModels.BlockedSparse
+    θv = [0.7, 0.2, 0.5, 1.3]
+    @test objective(updateL!(setθ!(mv1, θv))) ≈ objective(updateL!(setθ!(mv0, θv)))
+end
+
 @testset "sortlevels" begin
-    insteval = MixedModels.dataset(:insteval)
+    insteval = dataset(:insteval)
     form = @formula(y ~ 1 + service + (1 | s) + (1 | d))
     function levelcounts(rt)
         c = zeros(Int, MixedModels.nlevs(rt))
@@ -540,7 +584,7 @@ end
     @test Tables.istable(only(b3tbl))
 
     @testset "PosDefException from constant response" begin
-        slp = MixedModels.dataset(:sleepstudy)
+        slp = dataset(:sleepstudy)
         @test_throws ArgumentError(
             "The response is constant and thus model fitting has failed"
         ) refit!(fm, zero(slp.reaction); progress=false)
@@ -549,7 +593,7 @@ end
 
     simulate!(fm)  # to test one of the unscaledre methods
     # must restore state of fm as it is cached in the global fittedmodels
-    slp = MixedModels.dataset(:sleepstudy)
+    slp = dataset(:sleepstudy)
     copyto!(fm.y, slp.reaction)
     updateL!(MixedModels.reevaluateAend!(fm))
     @test objective(fm) ≈ 1751.9393444636682 # check the model is properly restored
@@ -675,7 +719,7 @@ end
         fm = refit!(last(models(:sleepstudy)); progress=false)
         # using a IOBuffer for saving JSON
         saveoptsum(seekstart(io), fm)
-        m = LinearMixedModel(fm.formula, MixedModels.dataset(:sleepstudy))
+        m = LinearMixedModel(fm.formula, dataset(:sleepstudy))
         restoreoptsum!(m, seekstart(io))
         @test length(fm.optsum.fitlog) == length(m.optsum.fitlog)
 
@@ -700,7 +744,7 @@ end
         # using a temporary file for saving JSON
         fnm = first(mktemp())
         saveoptsum(fnm, fm)
-        m = LinearMixedModel(fm.formula, MixedModels.dataset(:sleepstudy))
+        m = LinearMixedModel(fm.formula, dataset(:sleepstudy))
         @suppress restoreoptsum!(m, fnm)
         @test loglikelihood(fm) ≈ loglikelihood(m)
         @test bic(fm) ≈ bic(m)
@@ -709,7 +753,7 @@ end
         # check restoreoptsum from older versions
         m = LinearMixedModel(
             @formula(reaction ~ 1 + days + (1 + days | subj)),
-            MixedModels.dataset(:sleepstudy),
+            dataset(:sleepstudy),
         )
         iob = IOBuffer(
             """
@@ -880,7 +924,7 @@ end
         end
 
         @testset "variance component at zero" begin
-            slp = MixedModels.dataset(:sleepstudy)
+            slp = dataset(:sleepstudy)
             # σ2 = 0 means θ2 = θ3 = 0, which is the model with only random intercepts
             m = deepcopy(last(models(:sleepstudy)))
             mint = fit(MixedModel, @formula(reaction ~ 1 + days + (1 | subj)), slp;
@@ -900,7 +944,7 @@ end
             sim = (; y=randn(rng, 200), x=randn(rng, 200), g=repeat(string.(1:20), 10))
             msim = fit(MixedModel, @formula(y ~ 1 + x + (1 + x | g)), sim; progress=false)
             @test issingular(msim)
-            @test confint(@suppress profile(msim)) isa MixedModels.DictTable
+            @test confint(@suppress profile(msim)) isa DictTable
         end
 
         @testset "variance-component profiles reach the threshold" begin
@@ -944,7 +988,7 @@ end
         @testset "σρs with a negative Diagonal λ" begin
             m = fit(MixedModel,
                 @formula(reaction ~ 1 + days + zerocorr(1 + days | subj)),
-                MixedModels.dataset(:sleepstudy); progress=false)
+                dataset(:sleepstudy); progress=false)
             σρ = MixedModels.σρs(m)
             # flipping the signs of the diagonal of λ gives the same model
             updateL!(setθ!(m, -m.θ))
@@ -955,7 +999,7 @@ end
 
         @testset "zerocorr" begin
             # λ is Diagonal and the profiled θ can become negative
-            slp = MixedModels.dataset(:sleepstudy)
+            slp = dataset(:sleepstudy)
             mzc = fit(MixedModel,
                 @formula(reaction ~ 1 + days + zerocorr(1 + days | subj)), slp;
                 progress=false)
@@ -1086,7 +1130,7 @@ end
             :spkr => EffectsCoding(), :load => EffectsCoding())
         kbf03 = @formula rt_trunc ~ 1 + prec + spkr + load + (1 + prec | item) + (1 | subj)
         kbpr03 = profile(
-            fit(MixedModel, kbf03, MixedModels.dataset(:kb07); contrasts, progress=false)
+            fit(MixedModel, kbf03, dataset(:kb07); contrasts, progress=false)
         )
         @test length(Tables.columnnames(kbpr03.tbl)) == 15
         @test length(Tables.rows(kbpr03.tbl)) > 200
@@ -1138,7 +1182,7 @@ end
     @test coefnames(model)[piv][1:r] == fixefnames(model)
 
     @testset "profile with non-trivial pivot" begin
-        slp = columntable(MixedModels.dataset(:sleepstudy))
+        slp = columntable(dataset(:sleepstudy))
         slp = merge(
             slp,
             (; d2=2 .* slp.days, noise=randn(StableRNG(2), length(slp.days))),
@@ -1267,7 +1311,7 @@ end
         1.e-4
 
     @testset "fixed-effects profile" begin
-        slp = columntable(MixedModels.dataset(:sleepstudy))
+        slp = columntable(dataset(:sleepstudy))
         w = 0.5 .+ rand(StableRNG(42), length(slp.days))
         m = fit(MixedModel, @formula(reaction ~ 1 + days + (1 + days | subj)), slp;
             weights=w, progress=false)
@@ -1288,7 +1332,7 @@ end
 end
 
 @testset "unifying ReMat eltypes" begin
-    sleepstudy = MixedModels.dataset(:sleepstudy)
+    sleepstudy = dataset(:sleepstudy)
 
     re =
         LinearMixedModel(
@@ -1326,7 +1370,7 @@ end
 @testset "recovery from misscaling" begin
     model = fit(MixedModel,
         @formula(reaction ~ 1 + days + zerocorr(1 + fulldummy(days) | subj)),
-        MixedModels.dataset(:sleepstudy);
+        dataset(:sleepstudy);
         progress=false,
         contrasts=Dict(:days => HelmertCoding(),
             :subj => Grouping()))

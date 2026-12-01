@@ -2,12 +2,16 @@ using DataFrames
 using Distributions
 using MixedModels
 using PooledArrays
+using SparseArrays: SparseMatrixCSC
 using StableRNGs
 using Tables
 using Test
 
-using GLM: Link
+using GLM: Link, glmvar
+using JSON: JSON
+using LinearAlgebra: LowerTriangular
 using MixedModelsDatasets: dataset
+using RectangularFullPacked: TriangularRFP
 
 include("modelcache.jl")
 
@@ -101,7 +105,7 @@ end
     gm1y = gm1.y
     @test length(gm1y) == size(gm1.X, 1)
     @test eltype(gm1y) == eltype(gm1.X)
-    @test gm1y == (MixedModels.dataset(:contra).use .== "Y")
+    @test gm1y == (dataset(:contra).use .== "Y")
     @test response(gm1) == gm1y
     @test !islinear(gm1)
     @test :θ in propertynames(gm0)
@@ -374,7 +378,7 @@ end
         # `pwrss` is not: it is re-minimized over u and β whenever the working
         # weights are installed, so it hardly moves when u does.
         pearson(m) = (sum(@. abs2(m.resp.y - m.resp.mu) /
-                             MixedModels.GLM.glmvar(m.resp.d, m.resp.mu)) +
+                             glmvar(m.resp.d, m.resp.mu)) +
                       sum(u -> sum(abs2, u), m.u)) / nobs(m)
         for s in (0.5, 0.0)
             gm.u[1] .*= s
@@ -464,7 +468,7 @@ end
         gm = fit(MixedModel, form, dat, Gamma(), LogLink(); fast=true, progress=false)
         io = IOBuffer()
         saveoptsum(io, gm)
-        dict = MixedModels.JSON.parse(String(take!(io)))
+        dict = JSON.parse(String(take!(io)))
         @test dict["MixedModels_version"] == string(pkgversion(MixedModels))
 
         # files saved before the fix carry no version, or (hypothetically) an older one
@@ -475,7 +479,7 @@ end
             (old["MixedModels_version"] = ver)
             gm2 = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink())
             err = try
-                restoreoptsum!(gm2, IOBuffer(MixedModels.JSON.json(old)))
+                restoreoptsum!(gm2, IOBuffer(JSON.json(old)))
                 nothing
             catch e
                 e
@@ -491,10 +495,10 @@ end
         gb = fit(MixedModel, first(gfms[:contra]), dataset(:contra), Bernoulli();
             fast=true, progress=false)
         saveoptsum(io, gb)
-        dict = MixedModels.JSON.parse(String(take!(io)))
+        dict = JSON.parse(String(take!(io)))
         delete!(dict, "MixedModels_version")
         gb2 = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
-        restoreoptsum!(gb2, IOBuffer(MixedModels.JSON.json(dict)))
+        restoreoptsum!(gb2, IOBuffer(JSON.json(dict)))
         @test gb2.optsum.fmin == gb.optsum.fmin
     end
 
@@ -704,4 +708,35 @@ end
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Bernoulli()))
     @test all(==(1e-8), glmm.optsum.initial)
+end
+
+@testset "GLMM storage keywords" begin
+    # crossed scalar terms with a sparse but not very sparse A[2,1] (density ≈ 0.15)
+    rng = StableRNG(1)
+    n, ng, nh = 1200, 150, 50
+    tbl = (; y=rand(rng, Bool, n), g=string.("g", rand(rng, 1:ng, n)),
+        h=string.("h", rand(rng, 1:nh, n)))
+    form = @formula(y ~ 1 + (1 | g) + (1 | h))
+    gm0 = GeneralizedLinearMixedModel(form, tbl, Bernoulli())
+    @test gm0.L[2] isa SparseMatrixCSC
+    gm1 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); densethreshold=0.1)
+    @test gm1.L[2] isa Matrix
+    # the second diagonal block has nh = 50 columns and incurs fill-in
+    @test gm0.L[3] isa LowerTriangular
+    gm2 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); RFPthreshold=10)
+    @test gm2.L[3] isa TriangularRFP
+    gm3 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); sortlevels=false)
+    @test gm3.LMM.reterms[2].levels == sort(unique(tbl.h))
+    @test gm0.LMM.reterms[2].levels != gm3.LMM.reterms[2].levels
+    # storage and level order do not change the model
+    θ = [0.7, 1.3]
+    dev0 = deviance(pirls!(setθ!(gm0, θ), false))
+    for gm in (gm1, gm2, gm3)
+        @test deviance(pirls!(setθ!(gm, θ), false)) ≈ dev0 rtol = 1e-8
+    end
+    gmf = fit(MixedModel, form, tbl, Bernoulli(); densethreshold=0.1, RFPthreshold=10,
+        progress=false)
+    @test gmf.L[2] isa Matrix
+    @test gmf.L[3] isa TriangularRFP
+    @test deviance(gmf) ≈ deviance(fit!(gm0; progress=false)) rtol = 1e-6
 end

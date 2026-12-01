@@ -1,4 +1,4 @@
-MixedModels v5.12.0 Release Notes
+MixedModels v5.13.0 Release Notes
 ================================
 - GLMMs for families with a dispersion parameter (`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link) are now fitted correctly.  How ϕ is estimated depends on `fast`:
   - `fast=true` plugs in the Pearson moment estimator `ϕ̂ = pwrss(m) / nobs(m)`, which is the estimator lme4's `sigma()` uses.
@@ -14,6 +14,12 @@ MixedModels v5.12.0 Release Notes
 - `GeneralizedLinearMixedModel` has gained a `ϕ` field, a zero- or one-element vector holding the free dispersion parameter when there is one.  This changes the positional argument list of the (internal) default constructor.
 - `simulate`, `simulate!`, and hence `parametricbootstrap` now support families with a dispersion parameter, where they previously threw `ArgumentError("Families with a dispersion parameter not yet supported")`.  Responses are drawn from `Normal(μ, σ)`, `Gamma(1/ϕ, μϕ)`, or `InverseGaussian(μ, 1/ϕ)` as appropriate, these being the parameterizations whose variances match the variance function GLM.jl uses for the family.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
+
+MixedModels v5.12.0 Release Notes
+================================
+- New keyword argument `densethreshold` for `LinearMixedModel`, `GeneralizedLinearMixedModel` and `fit(MixedModel, ...)`: the proportion of nonzeros above which an off-diagonal block of `A` and `L` is stored densely instead of as a sparse matrix. It affects only speed and memory use, not the fitted model. It also replaces the fixed cutoff of 0.25 above which the cross-product of two vector-valued random-effects terms was always stored densely.
+- The default threshold for storing an off-diagonal block of `A` and `L` densely has been raised from 0.1 to 0.25, so blocks with 10–25% nonzeros now stay sparse. For example, a 45 × 541475 block with 11% nonzeros now stays sparse, which makes evaluating the objective about 1.4× faster and halves the memory for `L`. A block with 39% nonzeros was 6× faster to evaluate when stored densely, so the threshold was not raised further. Pass `densethreshold=0.1` to restore the previous storage.
+- `GeneralizedLinearMixedModel` and `fit(GeneralizedLinearMixedModel, ...)` now also accept the `RFPthreshold` and `sortlevels` keyword arguments of `LinearMixedModel`.[#926]
 
 MixedModels v5.11.1 Release Notes
 ================================
@@ -868,4 +874,5 @@ Package dependencies
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
+[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925

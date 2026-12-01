@@ -1,5 +1,5 @@
 # the first version whose objective for families with a dispersion parameter is correct
-const _DISPERSION_OBJECTIVE_VERSION = v"5.12.0"
+const _DISPERSION_OBJECTIVE_VERSION = v"5.13.0"
 
 """
     restoreoptsum!(m::MixedModel, io::IO; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)

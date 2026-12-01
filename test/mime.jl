@@ -27,7 +27,7 @@ fmreθ = [0.32352483854887326, 0.4715395478019364, 0.0,
 # this is a junk model, but it stresses parts of the display code
 fmre = LinearMixedModel(
     @formula(rt_trunc ~ 1 + (0 + spkr | subj) + (1 + load | item)),
-    MixedModels.dataset(:kb07),
+    dataset(:kb07),
 )
 updateL!(setθ!(fmre, fmreθ))
 fmre.optsum.feval = 1
