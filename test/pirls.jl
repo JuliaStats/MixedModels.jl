@@ -344,10 +344,14 @@ end
         # a single fit sidesteps the scatter above.
         mle = condmle_ϕ(gm)
         moment = MixedModels.pwrss(gm) / nobs(gm)
-        @test dispersion(gm, true) ≈ mle rtol = 1.0e-4
+        # Not tighter than this: NEWUOA's `FTOL_REACHED` fires on a single small
+        # step rather than at the optimum, and the deviance is so flat in ϕ that
+        # ϕ̂ is left up to ~1e-4 (relative) short of its conditional MLE,
+        # depending on nothing more than a 1e-4 change in the starting log ϕ.
+        @test dispersion(gm, true) ≈ mle rtol = 5.0e-4
         # ...and the moment estimator is a genuinely different answer, about
-        # 0.18% away, worth ~3e-4 in deviance -- some five orders of magnitude
-        # above what `ftol_rel` can resolve, so this gap is signal, not noise.
+        # 0.18% away -- several times the optimizer noise above, so this gap is
+        # signal, not noise.
         @test !isapprox(moment, mle; rtol=1.0e-3)
         @test moment ≈ mle rtol = 1.0e-2
     end
