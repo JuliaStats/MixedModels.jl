@@ -403,7 +403,7 @@ end
     @test size(fm2) == (73421, 28, 4100, 2)
 end
 
-@testset "densifythreshold" begin
+@testset "densethreshold" begin
     # crossed scalar terms with a sparse but not very sparse A[2,1] (density ≈ 0.15)
     rng = StableRNG(1)
     n, ng, nh = 1200, 150, 50
@@ -411,8 +411,8 @@ end
         h=string.("h", rand(rng, 1:nh, n)))
     form = @formula(y ~ 1 + (1 | g) + (1 | h))
     m0 = LinearMixedModel(form, tbl)                          # default 0.25
-    m1 = LinearMixedModel(form, tbl; densifythreshold=0.1)
-    m2 = LinearMixedModel(form, tbl; densifythreshold=0.0)
+    m1 = LinearMixedModel(form, tbl; densethreshold=0.1)
+    m2 = LinearMixedModel(form, tbl; densethreshold=0.0)
     d = nnz(sparse(m0.A[2])) / length(m0.A[2])
     @test 0.1 < d < 0.25
     @test m0.L[2] isa SparseMatrixCSC
@@ -425,10 +425,10 @@ end
     obj0 = objective(updateL!(setθ!(m0, θ)))
     @test objective(updateL!(setθ!(m1, θ))) ≈ obj0
     @test objective(updateL!(setθ!(m2, θ))) ≈ obj0
-    @test fit(MixedModel, form, tbl; densifythreshold=0.1, progress=false).L[2] isa
+    @test fit(MixedModel, form, tbl; densethreshold=0.1, progress=false).L[2] isa
         Matrix
-    @test_throws ArgumentError LinearMixedModel(form, tbl; densifythreshold=1.5)
-    @test_throws ArgumentError LinearMixedModel(form, tbl; densifythreshold=-0.1)
+    @test_throws ArgumentError LinearMixedModel(form, tbl; densethreshold=1.5)
+    @test_throws ArgumentError LinearMixedModel(form, tbl; densethreshold=-0.1)
 
     # vector-valued term: the threshold also replaces the fixed 0.25 cut of `ReMat'ReMat`,
     # so a block with density ≈ 0.55 can be kept sparse
@@ -437,7 +437,7 @@ end
         h=string.("h", rand(rng, 1:nh, n)))
     formv = @formula(y ~ 1 + x + (1 + x | g) + (1 | h))
     mv0 = LinearMixedModel(formv, tblv)
-    mv1 = LinearMixedModel(formv, tblv; densifythreshold=0.9)
+    mv1 = LinearMixedModel(formv, tblv; densethreshold=0.9)
     @test 0.25 < nnz(sparse(mv1.A[2])) / length(mv1.A[2]) < 0.9
     @test mv0.L[2] isa Matrix
     @test mv1.L[2] isa MixedModels.BlockedSparse

@@ -44,7 +44,7 @@ The `GeneralizedLinearMixedModel(f, tbl, d, l; ...)` constructor (and
   the proportion of successes, as in GLM.jl. A `Binomial` model without weights is fit as
   `Bernoulli`.
 * `offset`: a vector of offsets added to the linear predictor; defaults to no offset.
-* `contrasts`, `amalgamate`, `RFPthreshold`, `sortlevels` and `densifythreshold`: passed to
+* `contrasts`, `amalgamate`, `RFPthreshold`, `sortlevels` and `densethreshold`: passed to
   the [`LinearMixedModel`](@ref) constructor for the local approximation `LMM`, with the
   same meaning and defaults as described there.
 
@@ -201,13 +201,13 @@ function StatsAPI.fit(
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
-    densifythreshold=0.25,
+    densethreshold=0.25,
     fit_kwargs...,
 )
     return fit!(
         GeneralizedLinearMixedModel(
             f, tbl, d, l; weights, wts, offset, contrasts, amalgamate, RFPthreshold,
-            sortlevels, densifythreshold,
+            sortlevels, densethreshold,
         );
         fit_kwargs...,
     )
