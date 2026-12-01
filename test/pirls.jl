@@ -455,6 +455,22 @@ end
         @test_throws DimensionMismatch gmb.βθ = vcat(gmb.β, gmb.θ, 0.0)
     end
 
+    @testset "simulate leaves the fitted ϕ alone" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        ϕ = gm.ϕ[]
+        σ = gm.σ
+        dev = deviance(gm)
+        simulate(StableRNG(42), gm)
+        @test gm.ϕ[] === ϕ
+        @test gm.σ == σ
+        @test deviance(gm) == dev
+        @test occursin("estimated jointly with β and θ", sprint(show, gm))
+
+        simulate!(StableRNG(42), similar(response(gm)), gm)
+        @test gm.ϕ[] === ϕ
+        @test gm.σ == σ
+    end
+
     @testset "constructor no longer warns" begin
         # Issue #786 - warning moved to fit-time and weakened
         @test_logs GeneralizedLinearMixedModel(form, dat, InverseGaussian())

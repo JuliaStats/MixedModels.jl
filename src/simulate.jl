@@ -255,10 +255,9 @@ function _simulate!(
 
     d = m.resp.d
 
-    # ϕ is supplied here through `σ`, not through the parameter vector, so drop
-    # the free-ϕ parameterization before installing β and θ -- otherwise
-    # `setβθ!` would read the last element of `params` as log ϕ.
-    m.ϕ[] = nothing
+    # ϕ is supplied here through `σ`, not through the parameter vector; `params`
+    # never carries log ϕ, so `setβθ!` leaves the fitted `m.ϕ[]` alone and the
+    # non-mutating `simulate` does not change the fitted model's ϕ.
     fast = (length(m.θ) == length(m.optsum.final))
     setpar! = fast ? setθ! : setβθ!
     params = fast ? θ : vcat(β, θ)
