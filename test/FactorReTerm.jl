@@ -6,7 +6,9 @@ using SparseArrays
 using StatsModels
 using Test
 
-using MixedModels: levels, modelcols, nlevs
+using DataAPI: levels
+using MixedModels: nlevs
+using StatsModels: modelcols
 using MixedModelsDatasets: dataset
 
 const LMM = LinearMixedModel
@@ -264,7 +266,7 @@ end
     end
 
     @testset "multiple terms with same grouping" begin
-        dat = MixedModels.dataset(:kb07)
+        dat = dataset(:kb07)
         sch = schema(dat)
         f1 = @formula(rt_trunc ~ 1 + (1 + prec + load | spkr))
         ff1 = apply_schema(f1, sch, MixedModel)
