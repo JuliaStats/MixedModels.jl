@@ -529,16 +529,16 @@ function LinearAlgebra.mul!(
 end
 
 function Base.:(*)(adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P}) where {T,S,P}
-    return _crossprod(adjA.parent, B, 0.25)
+    return _crossprod(adjA.parent, B)
 end
 
 """
-    _crossprod(A::ReMat, B::ReMat, threshold::Real)
+    _crossprod(A::ReMat, B::ReMat, threshold::Real=0.25)
 
 Return `A'B` for vector-valued terms: a `UniformBlockDiagonal` when `A === B`, otherwise a
 `BlockedSparse`, or a dense `Matrix` when the proportion of nonzeros exceeds `threshold`.
 """
-function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real) where {T,S,P}
+function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real=0.25) where {T,S,P}
     if A === B
         return mul!(UniformBlockDiagonal(Array{T}(undef, S, S, nlevs(A))), adjoint(A), A)
     end
