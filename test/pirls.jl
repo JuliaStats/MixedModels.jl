@@ -434,6 +434,27 @@ end
         @test dispersion(gm, true) ≈ ϕfree rtol = 1.0e-2
     end
 
+    @testset "βθ setter: log ϕ is recognised by length" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        ϕ = gm.ϕ[]
+        β, θ = copy(gm.β), copy(gm.θ)
+        # without a trailing log ϕ: β and θ are set in full, ϕ is untouched
+        gm.βθ = vcat(β, 1.1 .* θ)
+        @test gm.θ == 1.1 .* θ
+        @test gm.ϕ[] === ϕ
+        # with one: ϕ is set too
+        gm.βθ = vcat(β, θ, log(0.01))
+        @test gm.θ == θ
+        @test gm.ϕ[] ≈ 0.01
+        @test_throws DimensionMismatch gm.βθ = vcat(β, θ, 0.0, 0.0)
+
+        # a trailing log ϕ is an error where ϕ is not a free parameter
+        gmσ = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink(); σ=0.09)
+        @test_throws DimensionMismatch gmσ.βθ = vcat(β, θ, 0.0)
+        gmb = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
+        @test_throws DimensionMismatch gmb.βθ = vcat(gmb.β, gmb.θ, 0.0)
+    end
+
     @testset "constructor no longer warns" begin
         # Issue #786 - warning moved to fit-time and weakened
         @test_logs GeneralizedLinearMixedModel(form, dat, InverseGaussian())

@@ -905,20 +905,37 @@ Set the parameter vector, `:βθ`, of `m` to `v`.
 
 `βθ` is the concatenation of the fixed-effects, `β`, and the covariance parameter, `θ`.
 
-When ϕ is a free parameter of the outer optimization (`!isnothing(m.ϕ[])`, see
-[`_dispersion`](@ref)) `v` carries one further element, `log(ϕ)`, after `θ`.
+`v` may carry one further element, `log(ϕ)`, after `θ`.  That element is recognized
+by the length of `v` alone, `length(β) + length(θ) + 1`; it makes ϕ a free parameter of
+the outer optimization (see [`_dispersion`](@ref)) and is only allowed for a family with
+a dispersion parameter whose ϕ is not fixed a priori.  A `v` without it leaves `m.ϕ[]`
+unchanged.
 """
 function setβθ!(m::GeneralizedLinearMixedModel, v)
+    nβ, nθ = length(m.β), length(m.θ)
+    # Decided by the length of `v`, not by `m.ϕ[]`: otherwise `m.βθ = vcat(β, θ)`
+    # on a model with a free ϕ would read the last element of θ as log ϕ.
+    hasϕ = length(v) == nβ + nθ + 1
+    if hasϕ
+        dispersion_parameter(m) && isnothing(m.optsum.sigma) || throw(
+            DimensionMismatch(
+                "length(v) = $(length(v)) includes log(ϕ), but ϕ is not a free parameter of this model",
+            ),
+        )
+    elseif length(v) > nβ + nθ
+        throw(
+            DimensionMismatch(
+                "length(v) = $(length(v)), expected at most length(β) + length(θ) + 1 = $(nβ + nθ + 1)",
+            ),
+        )
+    end
     setβ!(m, v)
-    nβ = length(m.β)
     # `v` is allowed to be shorter than `nβ + nθ`: `simulate!` passes β alone
     # when θ is to be left at its current value, and relies on the resulting
     # empty view making `setθ!` a no-op.
-    nϕ = isnothing(m.ϕ[]) ? 0 : 1
-    setθ!(m, view(v, (nβ + 1):(length(v) - nϕ)))
-    # when ϕ is a free outer parameter it is the trailing element of `v`, on the
-    # log scale so that the optimizer sees it as unbounded and reasonably scaled
-    iszero(nϕ) || (m.ϕ[] = exp(last(v)))
+    setθ!(m, view(v, (nβ + 1):(length(v) - hasϕ)))
+    # log scale, so that the optimizer sees ϕ as unbounded and reasonably scaled
+    hasϕ && (m.ϕ[] = exp(last(v)))
     return m
 end
 
