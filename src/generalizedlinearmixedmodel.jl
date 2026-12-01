@@ -318,11 +318,12 @@ function StatsAPI.fit(
     contrasts=Dict{Symbol,Any}(),
     offset=[],
     amalgamate=true,
+    σ=nothing,
     kwargs...,
 )
     return fit!(
         GeneralizedLinearMixedModel(
-            f, tbl, d, l; weights, wts, offset, contrasts, amalgamate
+            f, tbl, d, l; weights, wts, offset, contrasts, amalgamate, σ
         );
         kwargs...,
     )

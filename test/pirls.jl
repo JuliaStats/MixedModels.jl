@@ -404,6 +404,14 @@ end
         @test dispersion(gm, true) == 0.09^2
         @test isnothing(gm.ϕ[])
 
+        # `fit` and `glmm` forward `σ` to the constructor
+        for gmf in (fit(MixedModel, form, dat, Gamma(), LogLink(); σ=0.09, progress=false),
+            glmm(form, dat, Gamma(), LogLink(); σ=0.09, progress=false))
+            @test gmf.optsum.sigma == 0.09
+            @test isnothing(gmf.ϕ[])
+            @test deviance(gmf) ≈ deviance(gm) rtol = 1.0e-6
+        end
+
         # fixing σ is meaningless without a dispersion parameter
         @test_throws ArgumentError GeneralizedLinearMixedModel(
             first(gfms[:contra]), dataset(:contra), Bernoulli(); σ=1.0
