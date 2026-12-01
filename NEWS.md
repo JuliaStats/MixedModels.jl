@@ -1,5 +1,5 @@
-MixedModels v5.10.0 Release Notes
-=================================
+MixedModels v5.12.0 Release Notes
+================================
 - GLMMs for families with a dispersion parameter (`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link) are now fitted correctly.  How ϕ is estimated depends on `fast`:
   - `fast=true` plugs in the Pearson moment estimator `ϕ̂ = pwrss(m) / nobs(m)`, which is the estimator lme4's `sigma()` uses.
   - `fast=false` (the default) treats ϕ as a parameter of the outer optimization alongside β and θ, so it converges to the conditional MLE.  For `Normal` the two coincide, since there the moment estimator *is* the MLE; for `Gamma` and `InverseGaussian` the MLE solves a digamma equation and the two answers differ.  ϕ is optimized on the log scale, so `optsum.final` for such a fit is `[β; θ; log ϕ]` and carries one more element than before.
@@ -11,6 +11,35 @@ MixedModels v5.10.0 Release Notes
 - `GeneralizedLinearMixedModel` has gained a `ϕ` field, a zero- or one-element vector holding the free dispersion parameter when there is one.  This changes the positional argument list of the (internal) default constructor.
 - `simulate`, `simulate!`, and hence `parametricbootstrap` now support families with a dispersion parameter, where they previously threw `ArgumentError("Families with a dispersion parameter not yet supported")`.  Responses are drawn from `Normal(μ, σ)`, `Gamma(1/ϕ, μϕ)`, or `InverseGaussian(μ, 1/ϕ)` as appropriate, these being the parameterizations whose variances match the variance function GLM.jl uses for the family.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
+
+MixedModels v5.11.1 Release Notes
+================================
+- Computing `allpars`, `σs` and `shortestcovint` for a `MixedModelBootstrap` is now linear instead of quadratic in the number of replicates. For 10,000 replicates, `shortestcovint` is roughly 70–80x faster. [#925]
+- The NLopt backend no longer returns a parameter vector that was never evaluated. NLopt's NEWUOA optimizer, the default for linear mixed models, can return a point built from uninitialized memory when it stops during its initialization phase, e.g. because `maxfeval` or `maxtime` was reached ([stevengj/nlopt#667](https://github.com/stevengj/nlopt/issues/667)). This could result in a `PosDefException` or a meaningless model. The best evaluated point is now used instead. [#925]
+
+MixedModels v5.11.0 Release Notes
+================================
+- Numerous correctness fixes for likelihood profiles (`profile`) and the confidence intervals computed from them (`confint(::MixedModelProfile)`). Several of these change previously reported intervals. [#917]
+  - The fixed-effects coefficients are no longer profiled for models fit by REML, since they are integrated out of the REML criterion; a warning suggests refitting by maximum likelihood. The previous fixed-effects profiles for REML fits compared ML and REML objectives and were not meaningful. The workaround that swapped flipped confidence limits for REML fits ([#785]) has been removed, as the flipped limits were a symptom of this problem.
+  - Fixed-effects profiles now account for the model weights, use the correct coefficient for rank-deficient models (which previously could also profile indefinitely), and report the correct correlations in the profile table.
+  - The profile of a variance component at zero is now computed exactly rather than borrowed from other profiles, and the profiles of variance components now extend until they reach the threshold. For example, the lower 95% limit for the standard deviation of the random slopes in `reaction ~ 1 + days + (1 + days | subj)` for the `sleepstudy` data is now 3.80 instead of 0.
+  - Variance components of `zerocorr` terms are no longer silently omitted from `confint`, and `σs` and `σρs` always report non-negative standard deviations.
+  - Profiling no longer fails for responses on a small scale, for correlated random-effects terms with the PRIMA backend, when a row of the relative covariance factor is zero, or when the profile of a variance component reaches zero for a correlated term.
+  - Profiles of θ or of the variance components that are flat or not monotone, e.g. for poorly identified models, no longer abort profiling. Instead, the affected splines are omitted from the profile with a warning, so the `fwd` and `rev` fields may not contain every parameter. `confint` reports such parameters with their estimate and `NaN` limits instead of omitting them.
+  - When profiling finds an objective value below the reported minimum, i.e. the model fit had not converged, an informative `ArgumentError` is thrown instead of a `DomainError`.
+  - `profile` now restores all of the model's `OptSummary` afterwards, including `feval` and `finitial`.
+  - Profiling is very slightly faster: the refits in the profiles of σ and the fixed effects are warm started from the previous point, and a duplicate optimization in the θ profiles has been removed.
+- `refit!` and `unfit!` for `LinearMixedModel` accept a `warm_start` keyword argument to start the optimization from the current parameter estimates instead of the default initial values. [#917]
+- The PRIMA backend now starts the optimization from `optsum.initial`, as the NLopt backend does. [#917]
+
+MixedModels v5.10.0 Release Notes
+================================
+- Package extension for [Vcov.jl](https://github.com/FixedEffects/Vcov.jl) providing sandwich estimators of the covariance of the fixed effects of a `LinearMixedModel`: `vcov(m, Vcov.cluster(...))` (cluster-robust CR1, one- or multiway, clustering on grouping factors of the model or user-supplied clusters), `vcov(m, Vcov.robust())` (heteroskedasticity-robust HC1), and `vcov(m, Vcov.simple())` (equivalent to `vcov(m)`). The estimators use the GLS bread and scores and do not form the marginal covariance matrix of the response. GLMMs are not (yet) supported. [#768]
+- `vcov`, `stderror`, `coeftable` and `show` for `MixedModel`s accept a covariance estimator (a `StatsBase.CovarianceEstimator`, e.g. from Vcov.jl) as an optional final positional argument, e.g. `stderror(m, Vcov.cluster(:subj))` or `coeftable(m, Vcov.cluster(:subj))`. The default, `StatsBase.SimpleCovariance()`, is the model-based estimator. [#768]
+
+MixedModels v5.9.2 Release Notes
+================================
+- Use `dispersion_parameter` instead of checking for supported distributions before warning for GLMMs with a dispersion parameter.[#924]
 
 MixedModels v5.9.1 Release Notes
 ================================
@@ -773,6 +802,7 @@ Package dependencies
 [#755]: https://github.com/JuliaStats/MixedModels.jl/issues/755
 [#756]: https://github.com/JuliaStats/MixedModels.jl/issues/756
 [#767]: https://github.com/JuliaStats/MixedModels.jl/issues/767
+[#768]: https://github.com/JuliaStats/MixedModels.jl/issues/768
 [#769]: https://github.com/JuliaStats/MixedModels.jl/issues/769
 [#772]: https://github.com/JuliaStats/MixedModels.jl/issues/772
 [#773]: https://github.com/JuliaStats/MixedModels.jl/issues/773
@@ -831,5 +861,8 @@ Package dependencies
 [#911]: https://github.com/JuliaStats/MixedModels.jl/issues/911
 [#915]: https://github.com/JuliaStats/MixedModels.jl/issues/915
 [#916]: https://github.com/JuliaStats/MixedModels.jl/issues/916
+[#917]: https://github.com/JuliaStats/MixedModels.jl/issues/917
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
+[#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
+[#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925

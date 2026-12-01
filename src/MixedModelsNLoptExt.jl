@@ -35,10 +35,11 @@ function MixedModels.optimize!(m::LinearMixedModel, ::NLoptBackend;
                 objective!(m, x)
             catch ex
                 # This can happen when the optimizer drifts into an area where
-                # there isn't enough shrinkage. Why finitial? Generally, it will
-                # be the (near) worst case scenario value, so the optimizer won't
-                # view it as an optimum. Using Inf messes up the quadratic
-                # approximation in BOBYQA.
+                # there isn't enough shrinkage. Why finitial? It is the value at the
+                # starting point, so the failed point is never better than a point the
+                # optimizer has already evaluated and won't be returned as the optimum.
+                # This holds for a warm start too, where finitial is close to the minimum.
+                # Using Inf messes up the quadratic approximation in BOBYQA.
                 ex isa PosDefException || rethrow()
                 optsum.finitial
             end
@@ -52,6 +53,7 @@ function MixedModels.optimize!(m::LinearMixedModel, ::NLoptBackend;
     NLopt.min_objective!(opt, obj)
     fmin, xmin, ret = NLopt.optimize!(opt, copyto!(optsum.final, optsum.initial))
     ProgressMeter.finish!(prog)
+    fmin = _best_evaluated!(xmin, fmin, optsum.fitlog)
     optsum.feval = opt.numevals
     optsum.returnvalue = ret
     _check_nlopt_return(ret)
@@ -88,12 +90,34 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
     fmin, xmin, ret = NLopt.optimize(opt, copyto!(optsum.final, optsum.initial))
     ProgressMeter.finish!(prog)
+    fmin = _best_evaluated!(xmin, fmin, optsum.fitlog)
 
     optsum.feval = opt.numevals
     optsum.returnvalue = ret
     _check_nlopt_return(ret)
 
     return xmin, fmin
+end
+
+"""
+    _best_evaluated!(xmin, fmin, fitlog)
+
+Return the objective value for the optimizer result `xmin`, replacing `xmin` in place
+with the best point in `fitlog` if `xmin` was never evaluated.
+
+NEWUOA can return a point that it never evaluated, built from uninitialized memory,
+when it stops during its initialization phase (e.g. on `maxfeval` or `maxtime`),
+so we fall back to the best point that was actually evaluated.
+See https://github.com/stevengj/nlopt/issues/667
+"""
+function _best_evaluated!(xmin, fmin, fitlog)
+    isempty(fitlog) && return fmin
+    if all(r -> r.θ != xmin, fitlog)
+        best = argmin(r -> r.objective, fitlog)
+        copyto!(xmin, best.θ)
+        fmin = best.objective
+    end
+    return fmin
 end
 
 function NLopt.Opt(optsum::OptSummary)
@@ -148,6 +172,7 @@ function MixedModels.profilevc(obj, optsum::OptSummary, ::NLoptBackend; kwargs..
     NLopt.min_objective!(opt, obj)
     fmin, xmin, ret = NLopt.optimize!(opt, copyto!(optsum.final, optsum.initial))
     _check_nlopt_return(ret)
+    obj(xmin)   # leave the model at the minimizer, not the last evaluation
 
     return fmin, xmin
 end
@@ -159,6 +184,7 @@ function MixedModels.profileobj!(obj,
     NLopt.min_objective!(opt, obj)
     fmin, xmin, ret = NLopt.optimize(opt, copyto!(osj.final, osj.initial))
     _check_nlopt_return(ret)
+    obj(xmin)   # leave the model at the minimizer, not the last evaluation
     rectify!(m)
     return fmin
 end
