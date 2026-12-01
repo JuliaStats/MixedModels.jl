@@ -1,3 +1,9 @@
+MixedModels v5.12.0 Release Notes
+================================
+- New keyword argument `densethreshold` for `LinearMixedModel`, `GeneralizedLinearMixedModel` and `fit(MixedModel, ...)`: the proportion of nonzeros above which an off-diagonal block of `A` and `L` is stored densely instead of as a sparse matrix. It affects only speed and memory use, not the fitted model. It also replaces the fixed cutoff of 0.25 above which the cross-product of two vector-valued random-effects terms was always stored densely.
+- The default threshold for storing an off-diagonal block of `A` and `L` densely has been raised from 0.1 to 0.25, so blocks with 10–25% nonzeros now stay sparse. For example, a 45 × 541475 block with 11% nonzeros now stays sparse, which makes evaluating the objective about 1.4× faster and halves the memory for `L`. A block with 39% nonzeros was 6× faster to evaluate when stored densely, so the threshold was not raised further. Pass `densethreshold=0.1` to restore the previous storage.
+- `GeneralizedLinearMixedModel` and `fit(GeneralizedLinearMixedModel, ...)` now also accept the `RFPthreshold` and `sortlevels` keyword arguments of `LinearMixedModel`.[#926]
+
 MixedModels v5.11.1 Release Notes
 ================================
 - Computing `allpars`, `σs` and `shortestcovint` for a `MixedModelBootstrap` is now linear instead of quadratic in the number of replicates. For 10,000 replicates, `shortestcovint` is roughly 70–80x faster. [#925]
@@ -851,4 +857,5 @@ Package dependencies
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
+[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925

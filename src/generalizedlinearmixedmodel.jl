@@ -34,6 +34,20 @@ In addition to the fieldnames, the following names are also accessible through t
 - `X`: fixed-effects model matrix
 - `y`: response vector
 
+# Named Arguments
+
+The `GeneralizedLinearMixedModel(f, tbl, d, l; ...)` constructor (and
+`fit(GeneralizedLinearMixedModel, f, tbl, d, l; ...)`) accept the following keyword arguments:
+
+* `weights`: a vector of prior weights; defaults to equal weights. For a `Binomial`
+  distribution, these are the number of trials at each observation and the response is
+  the proportion of successes, as in GLM.jl. A `Binomial` model without weights is fit as
+  `Bernoulli`.
+* `offset`: a vector of offsets added to the linear predictor; defaults to no offset.
+* `contrasts`, `amalgamate`, `RFPthreshold`, `sortlevels` and `densethreshold`: passed to
+  the [`LinearMixedModel`](@ref) constructor for the local approximation `LMM`, with the
+  same meaning and defaults as described there.
+
 """
 struct GeneralizedLinearMixedModel{T<:AbstractFloat,D<:Distribution} <: MixedModel{T}
     LMM::LinearMixedModel{T}
@@ -185,13 +199,17 @@ function StatsAPI.fit(
     contrasts=Dict{Symbol,Any}(),
     offset=[],
     amalgamate=true,
-    kwargs...,
+    RFPthreshold=1000,
+    sortlevels=true,
+    densethreshold=0.25,
+    fit_kwargs...,
 )
     return fit!(
         GeneralizedLinearMixedModel(
-            f, tbl, d, l; weights, wts, offset, contrasts, amalgamate
+            f, tbl, d, l; weights, wts, offset, contrasts, amalgamate, RFPthreshold,
+            sortlevels, densethreshold,
         );
-        kwargs...,
+        fit_kwargs...,
     )
 end
 
@@ -377,8 +395,7 @@ function GeneralizedLinearMixedModel(
     weights=[],
     wts=nothing,
     offset=[],
-    contrasts=Dict{Symbol,Any}(),
-    amalgamate=true,
+    lmm_kwargs...,
 )
     if wts !== nothing
         Base.depwarn(
@@ -401,7 +418,9 @@ function GeneralizedLinearMixedModel(
                  the authors gain a better understanding of those cases."""
     end
 
-    LMM = LinearMixedModel(f, tbl; contrasts, weights, amalgamate)
+    LMM = LinearMixedModel(
+        f, tbl; weights, lmm_kwargs...
+    )
     y = copy(LMM.y)
     constresponse = all(==(first(y)), y)
     # the sqrtwts field must be the correct length and type but we don't know those
