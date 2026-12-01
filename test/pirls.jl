@@ -8,7 +8,9 @@ using Tables
 using Test
 
 using GLM: Link
+using LinearAlgebra: LowerTriangular
 using MixedModelsDatasets: dataset
+using RectangularFullPacked: TriangularRFP
 
 include("modelcache.jl")
 
@@ -101,7 +103,7 @@ end
     gm1y = gm1.y
     @test length(gm1y) == size(gm1.X, 1)
     @test eltype(gm1y) == eltype(gm1.X)
-    @test gm1y == (MixedModels.dataset(:contra).use .== "Y")
+    @test gm1y == (dataset(:contra).use .== "Y")
     @test response(gm1) == gm1y
     @test !islinear(gm1)
     @test :θ in propertynames(gm0)
@@ -359,9 +361,9 @@ end
     gm1 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); densethreshold=0.1)
     @test gm1.L[2] isa Matrix
     # the second diagonal block has nh = 50 columns and incurs fill-in
-    @test gm0.L[3] isa MixedModels.LowerTriangular
+    @test gm0.L[3] isa LowerTriangular
     gm2 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); RFPthreshold=10)
-    @test gm2.L[3] isa MixedModels.TriangularRFP
+    @test gm2.L[3] isa TriangularRFP
     gm3 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); sortlevels=false)
     @test gm3.LMM.reterms[2].levels == sort(unique(tbl.h))
     @test gm0.LMM.reterms[2].levels != gm3.LMM.reterms[2].levels
@@ -374,6 +376,6 @@ end
     gmf = fit(MixedModel, form, tbl, Bernoulli(); densethreshold=0.1, RFPthreshold=10,
         progress=false)
     @test gmf.L[2] isa Matrix
-    @test gmf.L[3] isa MixedModels.TriangularRFP
+    @test gmf.L[3] isa TriangularRFP
     @test deviance(gmf) ≈ deviance(fit!(gm0; progress=false)) rtol = 1e-6
 end
