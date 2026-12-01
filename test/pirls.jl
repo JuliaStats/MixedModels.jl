@@ -442,6 +442,44 @@ end
         @test dispersion(gm, true) ≈ ϕfree rtol = 1.0e-2
     end
 
+    @testset "restoreoptsum! rejects dispersion fits from before the objective fix" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); fast=true, progress=false)
+        io = IOBuffer()
+        saveoptsum(io, gm)
+        dict = MixedModels.JSON.parse(String(take!(io)))
+        @test dict["MixedModels_version"] == string(pkgversion(MixedModels))
+
+        # files saved before the fix carry no version, or (hypothetically) an older one
+        cutoff = MixedModels._DISPERSION_OBJECTIVE_VERSION
+        for (ver, msg) in ((nothing, "before v$cutoff"), ("5.11.1", "v5.11.1"))
+            old = copy(dict)
+            isnothing(ver) ? delete!(old, "MixedModels_version") :
+            (old["MixedModels_version"] = ver)
+            gm2 = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink())
+            err = try
+                restoreoptsum!(gm2, IOBuffer(MixedModels.JSON.json(old)))
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            @test occursin(msg, err.msg)
+            @test occursin("refit", err.msg)
+            # rejected before anything is restored
+            @test gm2.optsum.feval == -1
+        end
+
+        # families without a dispersion parameter still restore from unversioned files
+        gb = fit(MixedModel, first(gfms[:contra]), dataset(:contra), Bernoulli();
+            fast=true, progress=false)
+        saveoptsum(io, gb)
+        dict = MixedModels.JSON.parse(String(take!(io)))
+        delete!(dict, "MixedModels_version")
+        gb2 = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
+        restoreoptsum!(gb2, IOBuffer(MixedModels.JSON.json(dict)))
+        @test gb2.optsum.fmin == gb.optsum.fmin
+    end
+
     @testset "PIRLS with a negative objective" begin
         # Rescaling a Gamma response by c makes the densities exceed 1 and hence
         # the objective (which contains -2 loglik) negative.  For LogLink the

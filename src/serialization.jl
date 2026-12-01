@@ -1,8 +1,18 @@
+# the first version whose objective for families with a dispersion parameter is correct
+const _DISPERSION_OBJECTIVE_VERSION = v"5.12.0"
+
 """
     restoreoptsum!(m::MixedModel, io::IO; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)
     restoreoptsum!(m::MixedModel, filename; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)
 
 Read, check, and restore the `optsum` field from a JSON stream or filename.
+
+For a [`GeneralizedLinearMixedModel`](@ref) whose family has a dispersion parameter
+(`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link), only an `optsum`
+saved by MixedModels.jl v$(_DISPERSION_OBJECTIVE_VERSION) or later can be restored.
+Earlier versions fit these models with an incorrect objective, so their stored optimum
+is not an optimum of the current one; such files throw an `ArgumentError` and
+the model has to be refit.
 """
 function restoreoptsum!(m::MixedModel, filename; kwargs...)
     return open(filename, "r") do io
@@ -36,6 +46,7 @@ function restoreoptsum!(
     rtol::Real=atol > 0 ? zero(T) : √eps(T),
 ) where {T}
     dict = JSON.parse(io)
+    dispersion_parameter(m) && _check_dispersion_version(dict)
     ops = m.optsum
 
     # need to accommodate fast and slow fits
@@ -72,6 +83,22 @@ function restoreoptsum!(
         end
     end
     return m
+end
+
+function _check_dispersion_version(dict::AbstractDict)
+    saved = get(dict, "MixedModels_version", nothing)
+    if isnothing(saved) || VersionNumber(saved) < _DISPERSION_OBJECTIVE_VERSION
+        throw(
+            ArgumentError(
+                "optsum was saved by MixedModels.jl " *
+                (isnothing(saved) ? "before v$(_DISPERSION_OBJECTIVE_VERSION)" : "v$saved") *
+                ". Versions before v$(_DISPERSION_OBJECTIVE_VERSION) fit GLMMs for families " *
+                "with a dispersion parameter with an incorrect objective, so the saved " *
+                "optimum is not valid and cannot be restored: refit the model instead.",
+            ),
+        )
+    end
+    return nothing
 end
 
 function restoreoptsum!(ops::OptSummary{T}, dict::AbstractDict) where {T}
@@ -180,10 +207,14 @@ end
     saveoptsum(io::IO, m::MixedModel)
     saveoptsum(filename, m::MixedModel)
 
-Save `m.optsum` in JSON format to an IO stream or a file
+Save `m.optsum` in JSON format to an IO stream or a file.
+
+The version of MixedModels.jl that saved it is recorded as `MixedModels_version`.
 """
 function saveoptsum(io::IO, m::MixedModel)
-    JSON.print(io, _optsum_to_dict(m.optsum))
+    d = _optsum_to_dict(m.optsum)
+    d["MixedModels_version"] = string(pkgversion(@__MODULE__))
+    JSON.print(io, d)
     truncate(io, position(io))
     return nothing
 end
