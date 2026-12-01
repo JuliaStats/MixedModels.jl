@@ -96,10 +96,10 @@ end
     @test dof(gm0) == length(gm0.β) + length(gm0.θ)
     @test nobs(gm0) == 1934
     refit!(gm0; fast=false, nAGQ=7, progress=false)  # changed to fast=false; fast=true and nAGQ > 0 contradict
-    @test deviance(gm0) ≈ 2360.8760880739255 atol = 0.005
+    @test deviance(gm0) ≈ 2360.8760880739255 atol = 0.001
     gm1 = fit(MixedModel, first(gfms[:contra]), contra, Bernoulli(); nAGQ=7, progress=false)
-    @test deviance(gm1) ≈ 2360.8760880739255 atol = 0.005
-    @test deviance(gm0) ≈ deviance(gm1) atol = 0.005
+    @test deviance(gm1) ≈ 2360.8760880739255 atol = 0.001
+    @test deviance(gm0) ≈ deviance(gm1) atol = 0.001
     @test gm1.β == gm1.beta
     @test gm1.θ == gm1.theta
     gm1y = gm1.y
@@ -326,7 +326,7 @@ end
         # Self-consistency: deviance == -2 * loglikelihood, both at the same ϕ.
         @test deviance(gm) ≈ -2 * loglikelihood(gm) atol = 1.0e-8
         # σ accessors agree
-        @test sdest(gm) === gm.σ
+        @test isequal(sdest(gm), gm.σ)
         @test sdest(gm) ≈ sqrt(varest(gm))
         @test varest(gm) ≈ dispersion(gm, true)
         @test sdest(gm) ≈ dispersion(gm, false)
@@ -530,7 +530,7 @@ end
         # without a trailing log ϕ: β and θ are set in full, ϕ is untouched
         gm.βθ = vcat(β, 1.1 .* θ)
         @test gm.θ == 1.1 .* θ
-        @test gm.ϕ[] === ϕ
+        @test isequal(gm.ϕ[], ϕ)
         # with one: ϕ is set too
         gm.βθ = vcat(β, θ, log(0.01))
         @test gm.θ == θ
@@ -550,13 +550,13 @@ end
         σ = gm.σ
         dev = deviance(gm)
         simulate(StableRNG(42), gm)
-        @test gm.ϕ[] === ϕ
+        @test isequal(gm.ϕ[], ϕ)
         @test gm.σ == σ
         @test deviance(gm) == dev
         @test occursin("estimated jointly with β and θ", sprint(show, gm))
 
         simulate!(StableRNG(42), similar(response(gm)), gm)
-        @test gm.ϕ[] === ϕ
+        @test isequal(gm.ϕ[], ϕ)
         @test gm.σ == σ
     end
 

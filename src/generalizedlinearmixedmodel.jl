@@ -222,8 +222,7 @@ places, all of which reduce to no-ops when ϕ ≡ 1:
     through the `sum(log, sd)` Jacobian term.
 
 The AGQ deviance is then `sum(D_g(û)) - 2·(sum(log,mult) + sum(log,sd)) + Cϕ`.
-For non-dispersion families ϕ ≡ 1 and Cϕ ≡ 0, reducing exactly to the prior
-formula, bit for bit.
+For non-dispersion families ϕ ≡ 1 and Cϕ ≡ 0, reducing to the prior formula.
 
 By construction `_agq_deviance(m, 1) == _laplace_deviance(m)` (the Laplace
 approximation *is* AGQ with n=1); that identity is what pins down the constants
@@ -240,8 +239,8 @@ function _agq_deviance(m::GeneralizedLinearMixedModel{T}, nAGQ) where {T}
     # Cϕ is the μ-independent part of -2·Σ loglik_obs(d, y, μ, w, ϕ); the
     # identity -2·loglik_obs = devresid/ϕ + c(y, w, ϕ) lets us evaluate it
     # once at the mode and treat it as constant across quadrature nodes. For
-    # non-dispersion families we keep Cϕ = 0 so existing nAGQ>1 fits stay
-    # bit-identical (Binomial/Poisson would otherwise pick up a constant
+    # non-dispersion families we keep Cϕ = 0 so existing nAGQ>1 fits are
+    # unchanged (Binomial/Poisson would otherwise pick up a constant
     # saturated-likelihood term that the historical formula dropped).
     Cϕ = if has_disp
         T(-2 * _loglik_data(m.resp, ϕ) - sum(m.resp.devresid) / ϕ +
@@ -250,10 +249,10 @@ function _agq_deviance(m::GeneralizedLinearMixedModel{T}, nAGQ) where {T}
         zero(T)
     end
 
-    # devc0_g = (u_g² + Σ_{i∈g} devresid_i)/ϕ  at u = û
-    sum!(fill!(m.devc0, 0), ra)
-    @. m.devc0 = (abs2(u) + m.devc0) / ϕ
-    devc0 = m.devc0
+    # devc0_g = (u_g² + Σ_{i∈g} devresid_i)/ϕ  at u = û (`sum!` on a RaggedArray
+    # accumulates into its target)
+    devc0 = sum!(map!(abs2, m.devc0, u), ra)
+    has_disp && (devc0 ./= ϕ)
 
     # the conditional sd of u given y is √ϕ/L.diag; the √ϕ is undone by the
     # nᵤ·log ϕ carried in Cϕ above
@@ -268,8 +267,8 @@ function _agq_deviance(m::GeneralizedLinearMixedModel{T}, nAGQ) where {T}
             else
                 @. u = u₀ + z * sd
                 updateη!(m)
-                sum!(fill!(devc, 0), ra)
-                @. devc = (abs2(u) + devc) / ϕ
+                sum!(map!(abs2, devc, u), ra)
+                has_disp && (devc ./= ϕ)
                 @. mult += exp((abs2(z) + devc0 - devc) / 2) * w
             end
         end
