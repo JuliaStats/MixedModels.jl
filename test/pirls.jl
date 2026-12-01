@@ -2,6 +2,7 @@ using DataFrames
 using Distributions
 using MixedModels
 using PooledArrays
+using SparseArrays: SparseMatrixCSC
 using StableRNGs
 using Tables
 using Test
@@ -354,7 +355,7 @@ end
         h=string.("h", rand(rng, 1:nh, n)))
     form = @formula(y ~ 1 + (1 | g) + (1 | h))
     gm0 = GeneralizedLinearMixedModel(form, tbl, Bernoulli())
-    @test gm0.L[2] isa MixedModels.SparseMatrixCSC
+    @test gm0.L[2] isa SparseMatrixCSC
     gm1 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); densifythreshold=0.1)
     @test gm1.L[2] isa Matrix
     # the second diagonal block has nh = 50 columns and incurs fill-in
