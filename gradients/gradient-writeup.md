@@ -1,249 +1,228 @@
 # Analytic gradient of the LMM objective
 
-MixedModels evaluates the gradient of the profiled objective of a `LinearMixedModel`
-(the deviance, or the REML criterion) with respect to the covariance parameters $\theta$
-analytically, in `src/gradient.jl`. The gradient lets the gradient-based optimizers
-(`:LD_LBFGS`, `:LD_MMA`, `:LD_SLSQP`) be used in `fit`, which on models with many
-covariance parameters need far fewer objective evaluations than the derivative-free
-default.
+MixedModels evaluates the gradient of the profiled objective of a `LinearMixedModel` (the deviance, or the REML criterion) with respect to the covariance parameters $\boldsymbol\theta$ analytically, in `src/gradient.jl`.
+The gradient lets the gradient-based optimizers (`:LD_LBFGS`, `:LD_MMA`, `:LD_SLSQP`) be used in `fit`, which on models with many covariance parameters need far fewer objective evaluations than the derivative-free default.
 
-The approach in brief: the objective depends on $\theta$ only through the logarithms of
-the diagonal elements of the blocked Cholesky factor $L$ (§1). Differentiating
-$\Omega = LL^\top$ turns each gradient component into a trace (§2) that is the inner
-product of a derivative matrix $\dot\Omega_p$ with a single matrix $S$ shared by all
-parameters (§3). $\dot\Omega_p$ is sparse and never formed: its contraction with $S$
-reduces to small per-term matrix products (§4). The cost is dominated by computing the
-needed blocks of $L^{-1}$ and $S$, which exploits the block structure of $L$ (§5).
+The approach in brief: the objective depends on $\boldsymbol\theta$ only through the logarithms of the diagonal elements $\ell_{jj}$ of the blocked Cholesky factor $\mathbf{L}_{\boldsymbol\theta}$ (§1).
+Differentiating $\boldsymbol\Omega_{\boldsymbol\theta} = \mathbf{L}_{\boldsymbol\theta}\mathbf{L}_{\boldsymbol\theta}^\top$ turns each gradient component into a trace (§2) that is the inner product of a derivative matrix $\dot{\boldsymbol\Omega}$ with a single matrix $\mathbf{S}$ shared by all parameters (§3).
+$\dot{\boldsymbol\Omega}$ is sparse and never formed: its contraction with $\mathbf{S}$ reduces to small per-term matrix products (§4).
+The cost is dominated by computing the needed blocks of $\mathbf{L}^{-1}$ and $\mathbf{S}$, which exploits the block structure of $\mathbf{L}$ (§5).
 
-**Notation.** $\Omega = L L^\top$ is the blocked lower-Cholesky factorization of the
-penalized augmented cross-product that MixedModels factors, $A$ is the blocked
-cross-product matrix before penalization, $\theta$ is the covariance parameter vector,
-and $\Lambda_b(\theta)$ is the relative covariance factor of random-effects term $b$.
-With $k$ random-effects terms, block $k+1$ (written `nb`) is the combined $[X\ y]$
-fixed-effects/response block. Square brackets index blocks, e.g. $L[r,c]$.
+**Notation.** We follow Bates, Alday and Kokandakar (2026), "Mixed-Model Log-Likelihood Evaluation via a Blocked Cholesky Factorization", *Journal of Data Science*, [doi:10.6339/26-JDS1246](https://doi.org/10.6339/26-JDS1246), §§2–3 and §5.2.
+
+- $n$ observations, $p$ fixed effects, $k$ random-effects terms (one per grouping factor, after amalgamation), $q = \sum_{i=1}^k q_i$ random effects.
+- Term $i$ has $p_i$ columns in its model matrix and a grouping factor with $\ell_i$ levels, so $q_i = p_i\ell_i$.
+- $\mathbf{A}$ is the blocked Gram matrix of the columns of $\mathbf{Z}$, $\mathbf{X}$ and $\mathbf{y}$ (paper Eq. 15).
+  Its blocks are indexed in square brackets, $\mathbf{A}[a,c]$; blocks $1,\dots,k$ are the random-effects terms and block $k+1$ (`nb` in the code) is the combined $[\mathbf{X}\ \mathbf{y}]$ block.
+- The relative covariance factor is block diagonal, $\boldsymbol\Lambda_{\boldsymbol\theta} = \operatorname{diag}(\boldsymbol\Lambda_1,\dots,\boldsymbol\Lambda_k,\mathbf{I}_{p+1})$ with $\boldsymbol\Lambda_i = \mathbf{I}_{\ell_i}\otimes\mathbf{T}_i$ and $\mathbf{T}_i$ the $p_i\times p_i$ lower-triangular template matrix of term $i$.
+  (The name $\boldsymbol\Lambda_i$ for a diagonal block is ours.)
+- $\boldsymbol\Omega_{\boldsymbol\theta} = \boldsymbol\Lambda_{\boldsymbol\theta}^\top\mathbf{A}\boldsymbol\Lambda_{\boldsymbol\theta} + \operatorname{diag}(\mathbf{I}_q, \mathbf{0})$ (paper Eq. 7) has the lower Cholesky factor $\mathbf{L}_{\boldsymbol\theta} = \mathbf{R}_{\boldsymbol\theta}^\top$ with diagonal elements $\ell_{jj}$, $j = 1,\dots,q+p+1$.
+  As in the paper we drop the subscript $\boldsymbol\theta$ on $\boldsymbol\Omega$ and $\mathbf{L}$ where it is not needed.
+- $r_{yy} = \ell_{q+p+1,q+p+1}$ is the last diagonal element, and $r_{yy}^2$ (`pwrss`) is the penalized residual sum of squares.
+- $\boldsymbol\theta$ has dimension $r$ (written nθ in the tables).
+  The paper indexes parameters by $i$; here $i$ indexes random-effects terms, so parameters are $\theta_m$, $m = 1,\dots,r$, and a dot denotes $\partial/\partial\theta_m$.
+- $\mathbf{K} := \mathbf{L}^{-1}$, so $\mathbf{K}[a,c]$ is a block of the inverse, not the inverse of a block.
 
 ---
 
-## 1. The objective as a function of $\log L_{jj}$
+## 1. The objective as a function of $\log \ell_{jj}$
 
-For both the ML and REML criteria, with $\sigma$ either profiled out or fixed, the gradient has the form
-
-$$
-\frac{\partial\,\text{obj}}{\partial\theta_p} \;=\; 2\sum_j w_j\, \frac{\partial \log L_{jj}}{\partial\theta_p},
-$$
-
-with weights $w_j$ set by the criterion and by whether $\sigma$ is fixed.
-With $\sigma$ profiled out the objective itself is affine in $\log L_{jj}$, $\text{obj} = 2\sum_j w_j \log L_{jj} + \text{const}$, with constant weights.
-With $\sigma$ fixed only the gradient has this form, and the $\ell_{yy}$ weight depends on $\theta$.
-The gradient computation is the same in every case; only the weight vector $w$ changes.
-
-Let $r^2$ (`pwrss`) be the penalized residual sum of squares. In the augmented
-factorization $r^2 = \ell_{yy}^2$, where $\ell_{yy} = L_{nb,nb}[\text{last}]$ is the
-trailing diagonal entry of $L$. The log-determinant of the random-effects portion is
-$2\sum_{j\in\text{RE}} \log L_{jj}$, and of the fixed-effects portion (the $R_X$ block)
-$2\sum_{j\in\text{FE}} \log L_{jj}$.
-
-*ML*, profiled over $\sigma$ with $\hat\sigma^2 = r^2/n$:
+The profiled deviance (paper Eq. 14) and the profiled REML criterion are
 
 $$
-\text{obj}_{\text{ML}}
-= 2\!\!\sum_{j\in\text{RE}}\!\! \log L_{jj} \;+\; n\bigl(1 + \log(2\pi\hat\sigma^2)\bigr)
-= 2\!\!\sum_{j\in\text{RE}}\!\! \log L_{jj} \;+\; 2n\log \ell_{yy} \;+\; \text{const},
+\begin{aligned}
+-2\ell(\boldsymbol\theta|\mathbf{y}) &= 2\log|\mathbf{R}_{ZZ}| + n\left(1 + \log\frac{2\pi r_{yy}^2}{n}\right), \\
+-2\ell_R(\boldsymbol\theta|\mathbf{y}) &= 2\log|\mathbf{R}_{ZZ}| + 2\log|\mathbf{R}_{XX}| + (n-p)\left(1 + \log\frac{2\pi r_{yy}^2}{n-p}\right),
+\end{aligned}
 $$
 
-using $n\log\hat\sigma^2 = n\log(r^2/n) = 2n\log\ell_{yy} + \text{const}$. So
-$w_j = 1$ on RE rows, $w_j = 0$ on FE rows, $w = n$ on the $\ell_{yy}$ row.
-
-*REML*, with $s^2 = r^2/(n-p)$:
+with $\hat\sigma^2 = r_{yy}^2/n$ and $s^2 = r_{yy}^2/(n-p)$ respectively.
+Since $\log|\mathbf{R}_{ZZ}| = \sum_{j=1}^{q}\log\ell_{jj}$, $\log|\mathbf{R}_{XX}| = \sum_{j=q+1}^{q+p}\log\ell_{jj}$ and $n\log r_{yy}^2 = 2n\log\ell_{q+p+1,q+p+1}$, both are affine in the $\log\ell_{jj}$, and the part that depends on $\boldsymbol\theta$ is (paper Eq. 16)
 
 $$
-\text{obj}_{\text{REML}}
-= 2\!\!\sum_{j\in\text{RE}}\!\! \log L_{jj}
-+ 2\!\!\sum_{j\in\text{FE}}\!\! \log L_{jj}
-+ 2(n-p)\log \ell_{yy} + \text{const}.
+f(\boldsymbol\theta) = \sum_{j=1}^{q+p+1} w_j\,(2\log\ell_{jj}),
 $$
 
-So $w_j = 1$ on RE **and** FE rows, $w = n-p$ on the $\ell_{yy}$ row.
+with the weights
 
-When $\sigma$ is fixed (not profiled), the residual term is $r^2/\sigma^2$ rather than a log, but its derivative is still expressible through $\log\ell_{yy}$:
+| criterion | $w_j$, $j \le q$ (random effects) | $w_j$, $q < j \le q+p$ (fixed effects) | $w_{q+p+1}$ (response) |
+|---|:-:|:-:|:-:|
+| ML | 1 | 0 | $n$ |
+| REML | 1 | 1 | $n-p$ |
+| ML, $\sigma$ fixed | 1 | 0 | $r_{yy}^2/\sigma^2$ |
+| REML, $\sigma$ fixed | 1 | 1 | $r_{yy}^2/\sigma^2$ |
+
+When $\sigma$ is fixed (not profiled), the residual term is $r_{yy}^2/\sigma^2$ rather than a log, so the objective is no longer affine in the $\log\ell_{jj}$, but its derivative is still expressible through $\log r_{yy}$:
 
 $$
-\frac{\partial}{\partial\theta_p}\!\left(\frac{r^2}{\sigma^2}\right)
-= \frac{1}{\sigma^2}\,\frac{\partial \ell_{yy}^2}{\partial\theta_p}
-= \frac{2\ell_{yy}}{\sigma^2}\,\frac{\partial \ell_{yy}}{\partial\theta_p}
-= \frac{2\,r^2}{\sigma^2}\,\frac{\partial \log\ell_{yy}}{\partial\theta_p}.
+\frac{\partial}{\partial\theta_m}\!\left(\frac{r_{yy}^2}{\sigma^2}\right)
+= \frac{2r_{yy}}{\sigma^2}\,\frac{\partial r_{yy}}{\partial\theta_m}
+= \frac{r_{yy}^2}{\sigma^2}\,\frac{\partial\,(2\log r_{yy})}{\partial\theta_m}.
 $$
 
-So the $\ell_{yy}$ weight is $w = r^2/\sigma^2$, and the fixed-effects weights are unchanged: $0$ for ML, $1$ for REML.
+So the gradient of the objective is $\partial f/\partial\theta_m$ in every case, with $w_{q+p+1} = r_{yy}^2/\sigma^2$ evaluated at the current $\boldsymbol\theta$ when $\sigma$ is fixed.
+The gradient computation is the same in every case; only the weight vector changes.
 
-In code, `_yweight` returns the $\ell_{yy}$ weight: `ssqdenom` ($n$ for ML, $n-p$ for REML) with $\sigma$ profiled out, and $\text{pwrss}/\sigma^2$ with $\sigma$ fixed.
+In code, `_yweight` returns $w_{q+p+1}$: `ssqdenom` ($n$ for ML, $n-p$ for REML) with $\sigma$ profiled out, and $\text{pwrss}/\sigma^2$ with $\sigma$ fixed.
 `wx` is the fixed-effects weight ($1$ for REML, $0$ for ML).
 
 ---
 
-## 2. From $\log L_{jj}$ to a trace
+## 2. From $\log \ell_{jj}$ to a trace
 
-Following Murray (2016, arXiv:1602.07527), differentiate $\Omega = LL^\top$ with respect
-to a scalar $\theta_p$:
+Following Murray (2016, arXiv:1602.07527) and paper Eqs. 17–19, differentiate $\boldsymbol\Omega = \mathbf{L}\mathbf{L}^\top$ with respect to $\theta_m$:
 
 $$
-\dot\Omega = \dot L L^\top + L \dot L^\top
+\dot{\boldsymbol\Omega} = \dot{\mathbf{L}}\mathbf{L}^\top + \mathbf{L}\dot{\mathbf{L}}^\top
 \;\;\Longrightarrow\;\;
-L^{-1}\dot\Omega L^{-\top} = L^{-1}\dot L + (L^{-1}\dot L)^\top = M + M^\top,
-\quad M := L^{-1}\dot L .
+\mathbf{L}^{-1}\dot{\boldsymbol\Omega}\mathbf{L}^{-\top} = \mathbf{L}^{-1}\dot{\mathbf{L}} + \bigl(\mathbf{L}^{-1}\dot{\mathbf{L}}\bigr)^\top .
 $$
 
-$L$ and $\dot L$ are lower triangular, so $M$ is lower triangular and
-$M_{jj} = \dot L_{jj}/L_{jj} = \partial_p \log L_{jj}$. Hence the diagonal of the
-symmetric matrix $M + M^\top$ is
+$\mathbf{L}$, $\dot{\mathbf{L}}$ and $\mathbf{L}^{-1}$ are lower triangular, so $\mathbf{L}^{-1}\dot{\mathbf{L}}$ is lower triangular with $j$th diagonal element $\dot\ell_{jj}/\ell_{jj} = \partial\log\ell_{jj}/\partial\theta_m$.
+Hence
 
 $$
-\bigl[L^{-1}\dot\Omega_p L^{-\top}\bigr]_{jj} = 2\,\partial_p \log L_{jj}.
+\bigl[\mathbf{L}^{-1}\dot{\boldsymbol\Omega}\mathbf{L}^{-\top}\bigr]_{jj} = \frac{\partial\,(2\log\ell_{jj})}{\partial\theta_m},
 $$
 
-Combining with §1,
+and, with $\mathbf{W} = \operatorname{diag}(w_1,\dots,w_{q+p+1})$ (paper Eq. 20),
 
 $$
-\boxed{\;\frac{\partial\,\text{obj}}{\partial\theta_p}
-= \sum_j w_j \bigl[L^{-1}\dot\Omega_p L^{-\top}\bigr]_{jj}
-= \operatorname{tr}\!\bigl(W\,L^{-1}\dot\Omega_p L^{-\top}\bigr),\quad W=\operatorname{diag}(w).\;}
+\boxed{\;\frac{\partial f}{\partial\theta_m}
+= \operatorname{tr}\!\left(\mathbf{W}\mathbf{L}^{-1}\frac{\partial\boldsymbol\Omega}{\partial\theta_m}\mathbf{L}^{-\top}\right)
+= \operatorname{tr}\!\left(\mathbf{L}^{-\top}\mathbf{W}\mathbf{L}^{-1}\frac{\partial\boldsymbol\Omega}{\partial\theta_m}\right),
+\quad m = 1,\dots,r.\;}
 \tag{$\star$}
 $$
 
 ---
 
-## 3. One matrix $S$ for all parameters
+## 3. One matrix $\mathbf{S}$ for all parameters
 
-Evaluated literally, $(\star)$ needs a two-sided blocked triangular solve
-$L^{-1}\dot\Omega_p L^{-\top}$ for each of the $P$ parameters. Moving the weight matrix
-through the trace by cyclic invariance avoids this:
-
-$$
-\operatorname{tr}\!\bigl(W L^{-1}\dot\Omega_p L^{-\top}\bigr)
-= \operatorname{tr}\!\bigl(\underbrace{L^{-\top} W L^{-1}}_{=:S}\,\dot\Omega_p\bigr)
-= \langle S, \dot\Omega_p\rangle,
-\qquad S = X^\top W X,\ \ X := L^{-1},
-$$
-
-with $\langle A,B\rangle = \sum_{ij}A_{ij}B_{ij}$ (both operands symmetric). **$S$ does not
-depend on $p$.** So $X = L^{-1}$ is formed once, the blocks of $S = X^\top W X$ that the
-contraction touches are formed once, and the whole gradient follows from contracting the
-sparse $\dot\Omega_p$ against $S$.
-
-Blockwise, since $X$ is lower triangular,
+Evaluated in the first form, $(\star)$ needs a two-sided blocked triangular solve $\mathbf{L}^{-1}\dot{\boldsymbol\Omega}\mathbf{L}^{-\top}$ for each of the $r$ parameters.
+The second form, obtained by cyclic invariance of the trace, avoids this:
 
 $$
-S[r,b] = \sum_{s \ge \max(r,b)} X[s,r]^\top W_s\, X[s,b].
+\frac{\partial f}{\partial\theta_m} = \bigl\langle \mathbf{S}, \dot{\boldsymbol\Omega}\bigr\rangle,
+\qquad \mathbf{S} := \mathbf{L}^{-\top}\mathbf{W}\mathbf{L}^{-1} = \mathbf{K}^\top\mathbf{W}\mathbf{K},
 $$
 
-`src/gradient.jl` is therefore organized around a `GradientWorkspace` holding the lower
-blocks of $X$ and the needed blocks of $S$. One evaluation costs one blocked inverse plus
-one contraction per nonzero block pair of $A$, independent of $P$ (§4).
+with $\langle \mathbf{M},\mathbf{N}\rangle = \sum_{ef}M_{ef}N_{ef}$ (both operands symmetric).
+**$\mathbf{S}$ does not depend on $m$.**
+So $\mathbf{K} = \mathbf{L}^{-1}$ is formed once, the blocks of $\mathbf{S}$ that the contraction touches are formed once, and the whole gradient follows from contracting the sparse $\dot{\boldsymbol\Omega}$ against $\mathbf{S}$.
+
+Blockwise, since $\mathbf{K}$ is lower triangular,
+
+$$
+\mathbf{S}[a,c] = \sum_{s \ge \max(a,c)} \mathbf{K}[s,a]^\top \mathbf{W}[s,s]\, \mathbf{K}[s,c].
+$$
+
+`src/gradient.jl` is therefore organized around a `GradientWorkspace` holding the lower blocks of $\mathbf{K}$ and the needed blocks of $\mathbf{S}$.
+One evaluation costs one blocked inverse plus one contraction per nonzero block pair of $\mathbf{A}$, independent of $r$ (§4).
 
 ---
 
-## 4. $\dot\Omega_p$ is sparse; the contraction is a small matrix product
+## 4. $\dot{\boldsymbol\Omega}$ is sparse; the contraction is a small matrix product
 
-Let `parmap[p] = (b,i,j)`, i.e. $\theta_p$ is entry $(i,j)$ of $\Lambda_b$, so
-$\partial\Lambda_b/\partial\theta_p = E_{ij}$ (the single-entry indicator) and every other
-$\Lambda$ is constant. The system blocks are $\Omega[r,c] = \Lambda_r^\top A[r,c]\Lambda_c$
-(with $\Lambda_{nb}=I$ for the $[X\,y]$ block, and a constant $+I$ on the RE diagonal
-blocks whose derivative vanishes). Therefore $\dot\Omega_p$ is supported on block row and
-column $b$; in the lower triangle,
+Let $\theta_m$ be element $(g,h)$ of the template matrix $\mathbf{T}_i$, so that $\partial\mathbf{T}_i/\partial\theta_m = \mathbf{E}_{gh}$ (the $p_i\times p_i$ single-entry indicator), $\dot{\boldsymbol\Lambda}_i = \mathbf{I}_{\ell_i}\otimes\mathbf{E}_{gh}$, and every other block of $\boldsymbol\Lambda_{\boldsymbol\theta}$ is constant.
+In the code this is `parmap[p] = (b,i,j)`, where the code's `(p, b, i, j)` are our $(m, i, g, h)$.
+
+The blocks of $\boldsymbol\Omega$ are $\boldsymbol\Omega[a,c] = \boldsymbol\Lambda_a^\top \mathbf{A}[a,c]\boldsymbol\Lambda_c$, with $\boldsymbol\Lambda_{k+1} = \mathbf{I}_{p+1}$ and a constant $+\mathbf{I}_{q_a}$ on the random-effects diagonal blocks whose derivative vanishes.
+Therefore $\dot{\boldsymbol\Omega}$ is supported on block row and column $i$; in the lower triangle,
 
 $$
 \begin{aligned}
-\dot\Omega_p[b,b] &= E_{ij}^\top A[b,b]\Lambda_b + \Lambda_b^\top A[b,b] E_{ij}, \\
-\dot\Omega_p[r,b] &= \Lambda_r^\top A[r,b]\,E_{ij} && (r>b,\ \text{including } r = nb), \\
-\dot\Omega_p[b,c] &= E_{ij}^\top A[b,c]\,\Lambda_c && (c<b).
+\dot{\boldsymbol\Omega}[i,i] &= \dot{\boldsymbol\Lambda}_i^\top \mathbf{A}[i,i]\boldsymbol\Lambda_i + \boldsymbol\Lambda_i^\top \mathbf{A}[i,i]\dot{\boldsymbol\Lambda}_i, \\
+\dot{\boldsymbol\Omega}[a,i] &= \boldsymbol\Lambda_a^\top \mathbf{A}[a,i]\,\dot{\boldsymbol\Lambda}_i && (a>i,\ \text{including } a = k+1), \\
+\dot{\boldsymbol\Omega}[i,c] &= \dot{\boldsymbol\Lambda}_i^\top \mathbf{A}[i,c]\,\boldsymbol\Lambda_c && (c<i).
 \end{aligned}
 $$
 
-**Each block contributes one entry of a $k_b\times k_b$ matrix.** With $C_1 := \Lambda_r^\top A[r,b]$,
-the matrix $C_1 E_{ij}$ has its $j$-th column equal to the $i$-th column of $C_1$ and is
-zero elsewhere, so
+**Each block contributes one entry of a $p_i\times p_i$ matrix.**
+For a matrix $\mathbf{M}$ with $q_i$ rows and columns, partitioned into $p_i\times p_i$ faces $\mathbf{M}_{uv}$, $u,v = 1,\dots,\ell_i$, by the levels of grouping factor $i$, write $\operatorname{fsum}_i(\mathbf{M}) = \sum_{v=1}^{\ell_i}\mathbf{M}_{vv}$ for the $p_i\times p_i$ sum of its diagonal faces.
+With $\mathbf{C}_1 := \boldsymbol\Lambda_a^\top \mathbf{A}[a,i]$, the column for level $v$ and coefficient $h$ of $\mathbf{C}_1(\mathbf{I}_{\ell_i}\otimes\mathbf{E}_{gh})$ is the column for level $v$ and coefficient $g$ of $\mathbf{C}_1$, and all other columns are zero, so
 
 $$
-\langle S[r,b],\, C_1 E_{ij}\rangle = \sum_a S[r,b]_{a j}\,(C_1)_{a i} = \bigl(C_1^\top S[r,b]\bigr)_{ij}.
+\bigl\langle \mathbf{S}[a,i],\, \mathbf{C}_1\dot{\boldsymbol\Lambda}_i\bigr\rangle
+= \sum_{e}\sum_{v=1}^{\ell_i} \mathbf{S}[a,i]_{e,(v,h)}\,(\mathbf{C}_1)_{e,(v,g)}
+= \operatorname{fsum}_i\bigl(\mathbf{C}_1^\top \mathbf{S}[a,i]\bigr)_{gh}.
 $$
 
-Likewise, with $C_2 := A[b,c]\Lambda_c$, the matrix $E_{ij}^\top C_2$ has its $j$-th row
-equal to the $i$-th row of $C_2$, so
-$\langle S[b,c],\, E_{ij}^\top C_2\rangle = \bigl(C_2\, S[b,c]^\top\bigr)_{ij}$.
+Likewise, with $\mathbf{C}_2 := \mathbf{A}[i,c]\boldsymbol\Lambda_c$, the rows of $\dot{\boldsymbol\Lambda}_i^\top\mathbf{C}_2$ for coefficient $h$ are the rows of $\mathbf{C}_2$ for coefficient $g$, so $\langle \mathbf{S}[i,c],\, \dot{\boldsymbol\Lambda}_i^\top\mathbf{C}_2\rangle = \operatorname{fsum}_i\bigl(\mathbf{C}_2\, \mathbf{S}[i,c]^\top\bigr)_{gh}$.
 
-The same $k_b\times k_b$ matrix serves **all parameters of term $b$ at once**. Collect
-every contribution touching term $b$ into an accumulator
+The same $p_i\times p_i$ matrix serves **all parameters of term $i$ at once**.
+Collect every contribution touching term $i$ into an accumulator
 
 $$
-G_b \;=\; (\Lambda_b^\top A[b,b])^\top S[b,b]
-\;+\; \sum_{r>b}(\Lambda_r^\top A[r,b])^\top S[r,b]
-\;+\; \sum_{c<b} A[b,c]\Lambda_c\, S[b,c]^\top .
+\mathbf{G}_i = \operatorname{fsum}_i\!\left(
+(\boldsymbol\Lambda_i^\top \mathbf{A}[i,i])^\top \mathbf{S}[i,i]
++ \sum_{a>i}(\boldsymbol\Lambda_a^\top \mathbf{A}[a,i])^\top \mathbf{S}[a,i]
++ \sum_{c<i} \mathbf{A}[i,c]\boldsymbol\Lambda_c\, \mathbf{S}[i,c]^\top
+\right).
 $$
 
-**The factor of 2.** For the diagonal block, using symmetry of $S$ and $A[b,b]$,
+**The factor of 2.** For the diagonal block, using symmetry of $\mathbf{S}$ and $\mathbf{A}[i,i]$,
 
 $$
-\langle S[b,b],\dot\Omega_p[b,b]\rangle
-= \langle S, E_{ij}^\top A\Lambda_b\rangle + \langle S,\Lambda_b^\top A E_{ij}\rangle
-= 2\bigl((\Lambda_b^\top A[b,b])^\top S[b,b]\bigr)_{ij}.
+\bigl\langle \mathbf{S}[i,i],\dot{\boldsymbol\Omega}[i,i]\bigr\rangle
+= \bigl\langle \mathbf{S}[i,i], \dot{\boldsymbol\Lambda}_i^\top \mathbf{A}[i,i]\boldsymbol\Lambda_i\bigr\rangle + \bigl\langle \mathbf{S}[i,i],\boldsymbol\Lambda_i^\top \mathbf{A}[i,i]\dot{\boldsymbol\Lambda}_i\bigr\rangle
+= 2\operatorname{fsum}_i\bigl((\boldsymbol\Lambda_i^\top \mathbf{A}[i,i])^\top \mathbf{S}[i,i]\bigr)_{gh}.
 $$
 
-Each off-diagonal block appears twice in the symmetric trace, at $(r,b)$ and $(b,r)$,
-again contributing a factor 2. Hence
+Each off-diagonal block appears twice in the symmetric trace, at $[a,i]$ and $[i,a]$, again contributing a factor 2.
+Hence
 
 $$
-\frac{\partial\,\text{obj}}{\partial\theta_p} = 2\,G_b[i,j],
+\frac{\partial f}{\partial\theta_m} = 2\,(\mathbf{G}_i)_{gh},
 $$
 
-which is `g[p] = 2 * w.G[b][i,j]`. Each off-diagonal pair $(r,b)$, $r>b$, updates both
-accumulators: $G_b$ from $C_1 = \Lambda_r^\top A[r,b]$ and $G_r$ from
-$C_2 = A[r,b]\Lambda_b$ (the $c<b$ case with $r$ in the role of $b$). The sum over the
-levels of a grouping factor is a face-by-face loop (`_facecontract!` /
-`_facecontract_rows!`), so $\dot\Omega_p$ is never materialized.
+which is `g[p] = 2 * w.G[b][i, j]` in the code.
+Each off-diagonal pair $[a,i]$, $a>i$, updates both accumulators: $\mathbf{G}_i$ from $\mathbf{C}_1 = \boldsymbol\Lambda_a^\top \mathbf{A}[a,i]$ and $\mathbf{G}_a$ from $\mathbf{C}_2 = \mathbf{A}[a,i]\boldsymbol\Lambda_i$ (the $c<i$ case with $a$ in the role of $i$).
+$\operatorname{fsum}$ is a face-by-face loop over the levels of the grouping factor (`_facecontract!` / `_facecontract_rows!`), so $\dot{\boldsymbol\Omega}$ is never materialized.
 
 ---
 
-## 5. Computing $X$ and $S$ efficiently
+## 5. Computing $\mathbf{K}$ and $\mathbf{S}$ efficiently
 
-Almost all of the work is in forming the lower blocks of $X$ (`_invL!`) and the entries
-of $S$ that §4 reads. Both follow the block structure of $L$ and $A$.
+Almost all of the work is in forming the lower blocks of $\mathbf{K}$ (`_invL!`) and the entries
+of $\mathbf{S}$ that §4 reads. Both follow the block structure of $\mathbf{L}$ and $\mathbf{A}$.
 
-1. **Diagonal blocks first.** The diagonal blocks of $X$ are the inverses of those of
-   $L$, computed by `trtri` (or `tftri` for blocks in rectangular full packed storage),
+1. **Diagonal blocks first.** The diagonal blocks of $\mathbf{K}$ are the inverses of those of
+   $\mathbf{L}$, computed by `trtri` (or `tftri` for blocks in rectangular full packed storage),
    which needs a third of the flops of a triangular solve against the identity. Each
    off-diagonal block then follows from the blocked forward recurrence
-   $X[r,c] = -L[r,r]^{-1}\sum_{s=c}^{r-1} L[r,s]\,X[s,c]$.
-2. **Structure-mirroring $X$.** The blocks of $X$ keep the types of the blocks of $L$:
+   $\mathbf{K}[a,c] = -\mathbf{L}[a,a]^{-1}\sum_{s=c}^{a-1} \mathbf{L}[a,s]\,\mathbf{K}[s,c]$.
+2. **Structure-mirroring $\mathbf{K}$.** The blocks of $\mathbf{K}$ keep the types of the blocks of $\mathbf{L}$:
    `Diagonal`/`UniformBlockDiagonal` diagonal blocks stay block diagonal, RFP diagonal
    blocks are inverted in packed storage, and for nested grouping factors the off-diagonal
-   blocks are `SparseMatrixCSC` sharing the pattern of $L$. The workspace is then of the
-   order of $L$ itself; a dense $X[1,1]$ for fggk21 ($q_1 = 541475$) would need 2.3 PB.
+   blocks are `SparseMatrixCSC` sharing the pattern of $\mathbf{L}$. The workspace is then of the
+   order of $\mathbf{L}$ itself; a dense $\mathbf{K}[1,1]$ for fggk21 ($q_1 = 541475$) would need 2.3 PB.
    Models with two large *crossed* grouping factors still need dense off-diagonal blocks.
-3. **Sparse right-hand side for $X[c+1,c]$** (`_trimulsp!`, flag `sparserhs`). When
-   $-L[c+1,c]X[c,c]$ is sparse (density at most 3%, e.g. the second of two crossed scalar
-   factors), $X[c+1,c] = X[c+1,c+1]\,(-L[c+1,c]X[c,c])$ is formed as a dense-triangular ×
+3. **Sparse right-hand side for $\mathbf{K}[c+1,c]$** (`_trimulsp!`, flag `sparserhs`). When
+   $-\mathbf{L}[c+1,c]\mathbf{K}[c,c]$ is sparse (density at most 3%, e.g. the second of two crossed scalar
+   factors), $\mathbf{K}[c+1,c] = \mathbf{K}[c+1,c+1]\,(-\mathbf{L}[c+1,c]\mathbf{K}[c,c])$ is formed as a dense-triangular ×
    sparse product, at a cost proportional to the nonzeros, rather than as a triangular
    solve against the densified right-hand side. On insteval this takes the gradient from
    169 ms to 70 ms (single-threaded BLAS).
-4. **Selected entries of $S$.** Each off-diagonal pair $(r,b)$ is assigned a route at
+4. **Selected entries of $\mathbf{S}$.** Each off-diagonal pair $[a,c]$ is assigned a route at
    workspace construction (`path`):
-   - `:scalar` (`_scalarpair!`): two scalar terms with sparse $A[r,b]$; only the entries
-     of $S[r,b]$ on the pattern of $A$ are evaluated, and accumulated directly without a
+   - `:scalar` (`_scalarpair!`): two scalar terms with sparse $\mathbf{A}[a,c]$; only the entries
+     of $\mathbf{S}[a,c]$ on the pattern of $\mathbf{A}$ are evaluated, and accumulated directly without a
      buffer.
-   - `:scalar3`: as `:scalar`, but when $L[r,r]$ is dense and $A[r,b]$ has density above
-     3%, the dominant $s=r$ term (bandwidth-bound BLAS-1 column dot products) is evaluated
+   - `:scalar3`: as `:scalar`, but when $\mathbf{L}[a,a]$ is dense and $\mathbf{A}[a,c]$ has density above
+     3%, the dominant $s=a$ term (bandwidth-bound BLAS-1 column dot products) is evaluated
      by panelled BLAS-3 products, `GRAD_PANEL` = 128 columns at a time
      (`_crossacc_blas3!`).
-   - `:selected` (`_selectedpair!`): sparse $A[r,b]$ between terms of any dimension; the
-     entries of $S$ on the pattern of $A$ go into a sparse buffer that is contracted
-     blockwise against $A$.
-   - `:dense` (`_densepair!`): dense $A[r,b]$; dense $S$, $C_1$ and $C_2$ blocks.
-5. **Statically sized kernels.** The face and block products are $k\times k$ for the
-   term dimension $k$, far too small for a BLAS call to pay off; `SMatrix` register
+   - `:selected` (`_selectedpair!`): sparse $\mathbf{A}[a,c]$ between terms of any dimension; the
+     entries of $\mathbf{S}$ on the pattern of $\mathbf{A}$ go into a sparse buffer that is contracted
+     blockwise against $\mathbf{A}$.
+   - `:dense` (`_densepair!`): dense $\mathbf{A}[a,c]$; dense $\mathbf{S}$, $\mathbf{C}_1$ and $\mathbf{C}_2$ blocks.
+5. **Statically sized kernels.** The face and block products are $p_i\times p_i$ for the
+   term dimension $p_i$, far too small for a BLAS call to pay off; `SMatrix` register
    kernels replace the per-face `mul!` calls up to `GRAD_STATIC_K` $= 8$ (and, for
    `_facecontract!`, `GRAD_STATIC_ROWS`). The cutoff was originally 4, on the
-   assumption that wider terms do not occur in practice. They do: mrk17 has $k = 6$, and
-   the fggk21 models have $k = 5$ (`Child`) and $k = 7$ (`School`). Raising the cutoff
+   assumption that wider terms do not occur in practice. They do: mrk17 has $p_i = 6$, and
+   the fggk21 models have $p_i = 5$ (`Child`) and $p_i = 7$ (`School`). Raising the cutoff
    to 8 speeds up a gradient evaluation on those models (Julia 1.10, 1 BLAS thread,
    evaluation at the LBFGS optimum):
 
@@ -262,8 +241,8 @@ of $S$ that §4 reads. Both follow the block structure of $L$ and $A$.
    kernels (1 BLAS thread, Julia 1.10 and 1.12):
    - storing the operands as `FixedSizeArray` instead of `Array` changes nothing beyond
      noise (±3%);
-   - `FixedSizeArrayDims` with a static $k$ is at most 7% faster for the Gram of dense
-     rows, and 1.8–2.2× slower than `SMatrix` for the per-face products at $k \ge 4$;
+   - `FixedSizeArrayDims` with a static $p_i$ is at most 7% faster for the Gram of dense
+     rows, and 1.8–2.2× slower than `SMatrix` for the per-face products at $p_i \ge 4$;
    - a heap-allocated `FixedSizeMatrix` accumulator per face is 7× slower.
 
    The arrays are mutable and live on the heap, and LinearAlgebra has no unrolled small
@@ -272,12 +251,12 @@ of $S$ that §4 reads. Both follow the block structure of $L$ and $A$.
    `@simd` does not help either. Adding it to the eight floating-point reductions in
    these kernels left every gradient bitwise identical on 13 models, so the compiler
    vectorized nothing new. The loops that carry an `SMatrix` accumulator over rows are
-   already vectorized within the $k\times k$ block, and LLVM does not vectorize them
+   already vectorized within the $p_i\times p_i$ block, and LLVM does not vectorize them
    across rows. The fixed-effects correction loops run over at most $p$ rows. The
    sparse `_selacc!` loops read through an index vector. Rewriting the three row-wise
-   `SMatrix` kernels (`_gramfaces_acc!` for dense and sparse $X$, `_facecontract!`) as
+   `SMatrix` kernels (`_gramfaces_acc!` for dense and sparse $\mathbf{K}$, `_facecontract!`) as
    column-order dot products with `@simd` does vectorize. In isolation the dense Gram
-   kernel becomes 1.5–2.4× faster for $k = 2$–$7$, but a whole gradient evaluation gains only 1–3%, and 10% on
+   kernel becomes 1.5–2.4× faster for $p_i = 2$–$7$, but a whole gradient evaluation gains only 1–3%, and 10% on
    fggk21s_child (fastest of two runs, Julia 1.10, 1 BLAS thread):
 
    | model | baseline (ms) | `@simd` + column order (ms) | speed-up |
@@ -302,7 +281,7 @@ of $S$ that §4 reads. Both follow the block structure of $L$ and $A$.
 
 ## 6. Use in optimization
 
-`objective_gradient!(g, m)` overwrites `g` with the gradient at the current $\theta$ of
+`objective_gradient!(g, m)` overwrites `g` with the gradient at the current $\boldsymbol\theta$ of
 `m`, whose `L` must be up to date, and returns the objective. `objective_gradient!(g, m, θ)`
 first installs `θ` with `setθ!` and `updateL!`, like `objective!`. Both create a new
 workspace on every call; repeated evaluation should pass a `MixedModels.GradientWorkspace(m)`
@@ -364,7 +343,7 @@ model of Fühner et al. (2021).
 - **A costly gradient changes the threshold:** `insteval` (sparse crossed blocks, whose
   contraction is BLAS-1 bound) has ∇/obj ≈ 6 and loses even at 5θ. `elp_ldt` has
   ∇/obj ≈ 15, and its 512 MiB workspace is about the size of a dense 814 × 80962 block
-  of $L^{-1}$, which is the obvious target for further work.
+  of $\mathbf{K} = \mathbf{L}^{-1}$, which is the obvious target for further work.
 - **Memory:** the workspace raises peak RSS, for example 3.9 GB against 2.3 GB on
   `fggk21_pub` and 2.1 GB against 1.2 GB on `elp_ldt`.
 
@@ -373,7 +352,7 @@ model of Fühner et al. (2021).
 ## 7. Validation
 
 Cross-checked against `ForwardDiff.gradient` (which honors `optsum.REML` and fixed
-$\sigma$ in its objective) on kb07. The design is fully crossed, so $A[2,1]$ is dense and
+$\sigma$ in its objective) on kb07. The design is fully crossed, so $\mathbf{A}[2,1]$ is dense and
 both models take the `:dense` pair path.
 
 | Model | Criterion | rel. error, perturbed θ | rel. error, optimum | max. abs. error |
@@ -383,17 +362,17 @@ both models take the `:dense` pair path.
 | vector-crossed | ML | 1.6e-14 | 5.5e-11 | 6.9e-12 |
 | vector-crossed | REML | 1.6e-14 | 4.8e-11 | 3.6e-12 |
 
-The relative error is $\|g - g_\text{FD}\|/\|g_\text{FD}\|$. At the optimum
-$\|g\| \approx 10^{-5}$–$10^{-1}$ inflates it, while the absolute error stays near
+The relative error is $\|\nabla f - \nabla f_\text{FD}\|/\|\nabla f_\text{FD}\|$. At the optimum
+$\|\nabla f\| \approx 10^{-5}$–$10^{-1}$ inflates it, while the absolute error stays near
 $10^{-12}$.
 
 `test/grad.jl` compares against ForwardDiff (`rtol` 1e-6 or tighter) for
 
 - every cached dyestuff, pastes, penicillin, sleepstudy and kb07 model, at the initial,
-  a perturbed and the fitted $\theta$;
+  a perturbed and the fitted $\boldsymbol\theta$;
 - REML, and fixed $\sigma$ (also against FiniteDiff);
 - the kb07 scalar- and vector-crossed models × {ML, REML};
-- nested grouping factors (sparse $X$ blocks), including three-level scalar nesting and
+- nested grouping factors (sparse $\mathbf{K}$ blocks), including three-level scalar nesting and
   the fggk21 structure;
 - synthetic designs that take the `:scalar3` and sparse right-hand-side paths (dense and
   RFP storage), each also against the path it replaces.
