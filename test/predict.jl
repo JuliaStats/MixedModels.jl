@@ -7,6 +7,7 @@ using StableRNGs
 using Tables
 using Test
 
+using GLM
 using GLM: Link, linkfun, linkinv
 using MixedModelsDatasets: dataset
 
@@ -156,6 +157,62 @@ end
             refvals = fitted(mref) .- view(mref.X, :, 2) * mref.β[2] .+ last(fixef(m))
             @test all(refvals .≈ vals)
         end
+
+        @testset "non-involutive pivot" begin
+            # 3 FE columns (no intercept) where col 1 is the dependent column.
+            # a = 0.01*(b + c), so norm(a) << norm(b), norm(c).
+            # QR selects b and c as independent; statsrank sorts their indices → piv = [2, 3, 1].
+            # [2,3,1] is a 3-cycle: NOT an involution (piv[piv] = [3,1,2] ≠ invperm(piv)[piv] = [1,2,3]).
+            rng = StableRNG(42)
+            n = 20
+            b_data = randn(rng, n)
+            c_data = randn(rng, n)
+            a_data = 0.01 .* b_data .+ 0.01 .* c_data
+            grp = string.(repeat(1:4, div(n, 4)))
+            y_data = 1.5 .* b_data .+ 2.5 .* c_data .+ randn(rng, n) .* 0.5
+            df_nonpiv = DataFrame(; y=y_data, a=a_data, b=b_data, c=c_data, grp)
+            m_nonpiv = @suppress fit(
+                MixedModel,
+                @formula(y ~ 0 + a + b + c + (1 | grp)),
+                df_nonpiv;
+                progress=false,
+            )
+            @test m_nonpiv.feterm.rank == 2
+            @test m_nonpiv.feterm.piv == [2, 3, 1]
+            @test @suppress(predict(m_nonpiv, df_nonpiv)) ≈ fitted(m_nonpiv)
+        end
+    end
+
+    @testset "custom β" begin
+        m = first(models(:sleepstudy))
+        pred_default = predict(m, slp)
+
+        @test predict(m, slp; β=coef(m)) ≈ pred_default
+        @test predict(m, slp; β=fixef(m)) ≈ pred_default
+
+        Δ = zeros(length(coef(m)))
+        Δ[2] = 1.5
+        pred_custom = predict(m, slp; β=coef(m) .+ Δ)
+        @test pred_custom ≈ pred_default .+ view(m.X, :, 2) .* 1.5
+
+        @test_throws ArgumentError predict(m, slp; β=ones(length(coef(m)) + 1))
+
+        # rank-deficient: an arbitrary value in the redundant column's entry
+        # must be ignored, regardless of the value used
+        slprd = transform(slp, :days => ByRow(x -> 2x) => :days2)
+        mrd = @suppress fit(
+            MixedModel,
+            @formula(reaction ~ 1 + days + days2 + (1 | subj)),
+            slprd;
+            progress=false,
+        )
+        predrd_default = @suppress predict(mrd, slprd)
+        redundant_idx = last(mrd.feterm.piv)
+        βrd = copy(coef(mrd))
+        @test βrd[redundant_idx] == -0.0
+        βrd[redundant_idx] = 12345.6
+        @test @suppress(predict(mrd, slprd; β=βrd)) ≈ predrd_default
+        @test predict(mrd, slprd; β=fixef(mrd)) ≈ predrd_default
     end
 
     @testset "transformed response" begin

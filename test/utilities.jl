@@ -4,7 +4,8 @@ using StableRNGs
 using SparseArrays
 using Test
 
-using MixedModels: isconstant, average, densify, dataset
+using MixedModels: isconstant, average, densify
+using MixedModelsDatasets: dataset
 using StatsModels: FormulaTerm
 
 @isdefined(io) || const global io = IOBuffer()

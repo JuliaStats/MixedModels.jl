@@ -5,6 +5,8 @@ using SparseArrays
 using StatsModels
 using Test
 
+using MixedModelsDatasets: dataset
+
 const LMM = LinearMixedModel
 
 @testset "UBlk" begin
@@ -43,11 +45,11 @@ const LMM = LinearMixedModel
     end
 
     @testset "copyscaleinflate" begin
-        MixedModels.copyscaleinflate!(Lblk, ex22, vf1)
+        MixedModels.copyscaleinflate!(Hermitian(Lblk, :L), ex22, vf1)
         @test view(Lblk.data, :, :, 1) == [2.0 3.0; 2.0 5.0]
         setθ!(vf1, [1.0, 1.0, 1.0])
         Λ = vf1.λ
-        MixedModels.copyscaleinflate!(Lblk, ex22, vf1)
+        MixedModels.copyscaleinflate!(Hermitian(Lblk, :L), ex22, vf1)
         target = Λ'view(ex22.data, :, :, 1) * Λ + I
         @test view(Lblk.data, :, :, 1) == target
     end
@@ -55,7 +57,7 @@ const LMM = LinearMixedModel
     @testset "updateL" begin
         @test ones(2, 2) ==
             MixedModels.rankUpdate!(Hermitian(zeros(2, 2)), ones(2), 1.0, 1.0)
-        d3 = MixedModels.dataset(:d3)
+        d3 = dataset(:d3)
         sch = schema(d3)
         vf1 = modelcols(apply_schema(@formula(y ~ 1 + u + (1 + u | g)), sch, LMM), d3)[2][2]
         vf2 = modelcols(apply_schema(@formula(y ~ 1 + u + (1 + u | h)), sch, LMM), d3)[2][2]
@@ -64,9 +66,8 @@ const LMM = LinearMixedModel
         A11 = vf1'vf1
         L11 = MixedModels.cholUnblocked!(
             MixedModels.copyscaleinflate!(
-                UniformBlockDiagonal(fill(0.0, size(A11.data))), A11, vf1
+                Hermitian(UniformBlockDiagonal(fill(0.0, size(A11.data))), :L), A11, vf1
             ),
-            Val{:L},
         )
         L21 = vf2'vf1
         @test isa(L21, BlockedSparse)
@@ -81,7 +82,7 @@ const LMM = LinearMixedModel
         #        @test_broken L21.colblocks[1] == rdiv!(L21cb1, adjoint(LowerTriangular(L11.facevec[1])))
         A22 = vf2'vf2
         L22 = MixedModels.copyscaleinflate!(
-            UniformBlockDiagonal(fill(0.0, size(A22.data))), A22, vf2
+            Hermitian(UniformBlockDiagonal(fill(0.0, size(A22.data))), :L), A22, vf2
         )
     end
 end

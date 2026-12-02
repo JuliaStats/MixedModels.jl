@@ -27,7 +27,7 @@ fmreθ = [0.32352483854887326, 0.4715395478019364, 0.0,
 # this is a junk model, but it stresses parts of the display code
 fmre = LinearMixedModel(
     @formula(rt_trunc ~ 1 + (0 + spkr | subj) + (1 + load | item)),
-    MixedModels.dataset(:kb07),
+    dataset(:kb07),
 )
 updateL!(setθ!(fmre, fmreθ))
 fmre.optsum.feval = 1
@@ -117,6 +117,7 @@ lrt = likelihoodratiotest(fm0, fm1)
         fm1.optsum.finitial = 1784.642296192471
         fm1.optsum.final = [0.9292, 0.0182, 0.2226]
         fm1.optsum.fmin = 1751.9393444647023
+        fm1.optsum.pirls_ftol_rel = 1.0e-8
         out = sprint(show, mime, fm1.optsum)
         @test startswith(
             out,
@@ -138,6 +139,10 @@ lrt = likelihoodratiotest(fm0, fm1)
         | maxtime                  | -1.0                        |
         | xtol_zero_abs            | 0.001                       |
         | ftol_zero_abs            | 1.0e-5                      |
+        | pirls_maxiter            | 10                          |
+        | pirls_ftol_rel           | 1.0e-8                      |
+        | pirls_ftol_abs           | 1.0e-5                      |
+        | pirls_maxhalfstep        | 10                          |
         | **Result**               |                             |
         | Function evaluations     | 1                           |
         | Final parameter vector   | [0.9292, 0.0182, 0.2226]    |
@@ -151,9 +156,9 @@ lrt = likelihoodratiotest(fm0, fm1)
         @test sprint(show, mime, VarCorr(fm1)) == """
 |          | Column      |  Variance |  Std.Dev | Corr. |
 |:-------- |:----------- | ---------:| --------:| -----:|
-| subj     | (Intercept) | 565.51069 | 23.78047 |       |
+| subj     | (Intercept) | 565.51070 | 23.78047 |       |
 |          | days        |  32.68212 |  5.71683 | +0.08 |
-| Residual |             | 654.94145 | 25.59182 |       |
+| Residual |             | 654.94146 | 25.59182 |       |
 """
 
         @test sprint(show, mime, VarCorr(gm3)) == """

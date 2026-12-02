@@ -2,16 +2,18 @@ using MixedModels
 using Suppressor
 using Test
 
+using MixedModelsDatasets: dataset
+
 @testset "linear, and lmm wrapper" begin
     m1 = fit(
         MixedModel,
         @formula(yield ~ 1 + (1 | batch)),
-        MixedModels.dataset(:dyestuff);
+        dataset(:dyestuff);
         progress=false,
     )
     @test first(m1.θ) ≈ 0.7525806757718846 rtol = 1.0e-5
     m2 = lmm(
-        @formula(yield ~ 1 + (1 | batch)), MixedModels.dataset(:dyestuff); progress=false
+        @formula(yield ~ 1 + (1 | batch)), dataset(:dyestuff); progress=false
     )
     @test isa(m2, LinearMixedModel)
     @test first(m2.θ) ≈ 0.7525806757718846 rtol = 1.0e-5
@@ -19,7 +21,7 @@ using Test
     @test isa(
         lmm(
             @formula(yield ~ 1 + (1 | batch)),
-            MixedModels.dataset(:dyestuff);
+            dataset(:dyestuff);
             progress=false,
             REML=true,
         ),
@@ -68,7 +70,7 @@ using Test
             0.172018349,
         ],
     )
-    m2 = lmm(@formula(a ~ 1 + b + (1 | c)), data; wts=data.w1, progress=false)
+    m2 = lmm(@formula(a ~ 1 + b + (1 | c)), data; weights=data.w1, progress=false)
     @test m2.θ ≈ [0.295181729258352] atol = 1.e-4
     @test stderror(m2) ≈ [0.9640167, 3.6309696] atol = 1.e-4
     @test vcov(m2) ≈ [0.9293282 -2.557527; -2.5575267 13.183940] atol = 1.e-4
@@ -76,9 +78,9 @@ end
 
 @testset "generalized" begin
     gm1 = fit(MixedModel, @formula(use ~ 1 + urban + livch + age + abs2(age) + (1 | dist)),
-        MixedModels.dataset(:contra), Bernoulli(); progress=false)
+        dataset(:contra), Bernoulli(); progress=false)
     gm2 = glmm(@formula(use ~ 1 + urban + livch + age + abs2(age) + (1 | dist)),
-        MixedModels.dataset(:contra), Bernoulli(); progress=false)
+        dataset(:contra), Bernoulli(); progress=false)
 
     @test deviance(gm1) ≈ deviance(gm2)
 end
@@ -88,7 +90,7 @@ end
         fit(
             MixedModel,
             @formula(yield ~ 1 + (1 | batch)),
-            MixedModels.dataset(:dyestuff),
+            dataset(:dyestuff),
             Normal();
             progress=false,
         ),
@@ -97,12 +99,12 @@ end
         ArgumentError("use LinearMixedModel for Normal distribution with IdentityLink"),
         fit(GeneralizedLinearMixedModel,
             @formula(yield ~ 1 + (1 | batch)),
-            MixedModels.dataset(:dyestuff); progress=false))
+            dataset(:dyestuff); progress=false))
 end
 
 @testset "Normal Distribution GLMM" begin
     @test @suppress isa(
-        fit(MixedModel, @formula(yield ~ 1 + (1 | batch)), MixedModels.dataset(:dyestuff),
+        fit(MixedModel, @formula(yield ~ 1 + (1 | batch)), dataset(:dyestuff),
             Normal(), SqrtLink(); progress=false),
         GeneralizedLinearMixedModel)
 end
