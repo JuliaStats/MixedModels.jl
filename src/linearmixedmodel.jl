@@ -41,6 +41,11 @@ accept the following keyword arguments:
   fill-in (from non-nested crossed grouping factors) is stored in Rectangular Full Packed form
   (`TriangularRFP`) rather than as a dense `LowerTriangular` (default `1000`). RFP roughly halves
   the storage of such a block, but slows computation slightly (i.e. trades speed for memory); it does not change the fitted model.
+* `densethreshold`: the proportion of nonzeros above which an off-diagonal block of `A` and
+  `L` is stored densely rather than as a sparse matrix (default `0.25`). Lower values store more
+  blocks densely, higher values keep more blocks sparse. This affects only speed and memory use,
+  not the fitted model; the best value depends on the sizes of the blocks and the number of BLAS
+  threads. Diagonal blocks of `L` that incur fill-in, and the blocks below them, are always dense.
 * `sortlevels`: whether to reorder the levels of each grouping factor (other than the leading one)
   by descending number of occurrences (default `true`). This concentrates the sparse rank-update
   of a filled-in diagonal block in a compact region of storage, improving memory locality. This is most
@@ -72,7 +77,7 @@ const _MISSING_RE_ERROR = ArgumentError(
 function LinearMixedModel(
     f::FormulaTerm, tbl::Tables.ColumnTable; contrasts=Dict{Symbol,Any}(), wts=nothing,
     weights=[],
-    σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true,
+    σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25,
 )
     fvars = StatsModels.termvars(f)
     tvars = Tables.columnnames(tbl)
@@ -101,7 +106,9 @@ function LinearMixedModel(
 
     y, Xs = modelcols(form, tbl)
 
-    return LinearMixedModel(y, Xs, form, weights, σ, amalgamate, RFPthreshold, sortlevels)
+    return LinearMixedModel(
+        y, Xs, form, weights, σ, amalgamate, RFPthreshold, sortlevels, densethreshold
+    )
 end
 
 """
@@ -126,6 +133,7 @@ function LinearMixedModel(
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
+    densethreshold=0.25,
 )
     T = promote_type(Float64, float(eltype(y)))  # ensure eltype of model matrices is at least Float64
 
@@ -133,7 +141,7 @@ function LinearMixedModel(
     isempty(reterms) && throw(_MISSING_RE_ERROR)
     return LinearMixedModel(
         convert(Array{T}, y), only(feterms), reterms, form, weights, σ, amalgamate,
-        RFPthreshold, sortlevels,
+        RFPthreshold, sortlevels, densethreshold,
     )
 end
 
@@ -170,7 +178,7 @@ function _split_re_fe_terms(Xs::Tuple, form::FormulaTerm, ::Type{T}) where {T}
 end
 
 """
-    LinearMixedModel(y, feterm, reterms, form, weights=[], σ=nothing; amalgamate=true, RFPthreshold=1000, sortlevels=true)
+    LinearMixedModel(y, feterm, reterms, form, weights=[], σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
 
 Private constructor for a `LinearMixedModel` given already assembled fixed and random effects.
 
@@ -184,7 +192,9 @@ to a leading term that shares its grouping factor with a later term, as can happ
 `amalgamate=false`), so that all terms for a grouping factor use one frequency-descending level
 order; the stored `form` is then updated via `_syncgrouping` to keep its grouping terms in sync.
 `RFPthreshold` is forwarded to `createAL` to select Rectangular Full Packed storage for
-sufficiently large filled-in diagonal blocks of `L`. See [`LinearMixedModel`](@ref) for details.
+sufficiently large filled-in diagonal blocks of `L`, and `densethreshold` to select dense
+storage for off-diagonal blocks with a sufficiently high proportion of nonzeros. See
+[`LinearMixedModel`](@ref) for details.
 
 !!! note
     This method is internal and experimental and so may change or disappear in
@@ -200,6 +210,7 @@ function LinearMixedModel(
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
+    densethreshold=0.25,
 ) where {T}
     # detect and combine RE terms with the same grouping var
     if length(reterms) > 1 && amalgamate
@@ -234,7 +245,7 @@ function LinearMixedModel(
     sqrtwts = map!(sqrt, Vector{T}(undef, length(weights)), weights)
     reweight!.(reterms, Ref(sqrtwts))
     reweight!(Xy, sqrtwts)
-    A, L = createAL(reterms, Xy; RFPthreshold)
+    A, L = createAL(reterms, Xy; RFPthreshold, densethreshold)
     θ = foldl(vcat, getθ(c) for c in reterms)
     optsum = OptSummary(θ)
     optsum.sigma = isnothing(σ) ? nothing : T(σ)
@@ -276,9 +287,11 @@ function StatsAPI.fit(::Type{LinearMixedModel},
     amalgamate=true,
     RFPthreshold=1000,
     sortlevels=true,
+    densethreshold=0.25,
     kwargs...)
     lmod = LinearMixedModel(
-        f, tbl; contrasts, weights, wts, σ, amalgamate, RFPthreshold, sortlevels
+        f, tbl; contrasts, weights, wts, σ, amalgamate, RFPthreshold, sortlevels,
+        densethreshold,
     )
     return fit!(lmod; kwargs...)
 end
@@ -456,18 +469,23 @@ function createAL(
     reterms::Vector{<:AbstractReMat{T}},
     Xy::FeMat{T};
     RFPthreshold::Int=1000,
+    densethreshold::Real=0.25,
 ) where {T}
+    0 ≤ densethreshold ≤ 1 || throw(
+        ArgumentError("densethreshold must be in [0, 1], got $densethreshold")
+    )
     k = length(reterms)
     vlen = kp1choose2(k + 1)
     A = sizehint!(AbstractMatrix{T}[], vlen)
     L = sizehint!(AbstractMatrix{T}[], vlen)
     for i in eachindex(reterms)
         for j in 1:i
-            _pushALblock!(A, L, densify(reterms[i]' * reterms[j]))
+            blk = _crossprod(reterms[i], reterms[j], densethreshold)
+            _pushALblock!(A, L, densify(blk, densethreshold))
         end
     end
     for j in eachindex(reterms)     # can't fold this into the previous loop b/c block order
-        _pushALblock!(A, L, densify(Xy' * reterms[j]))
+        _pushALblock!(A, L, densify(Xy' * reterms[j], densethreshold))
     end
     _pushALblock!(A, L, densify(Xy'Xy))
     for i in 2:k                    # check for fill-in due to non-nested grouping factors

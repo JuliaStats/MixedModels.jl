@@ -5,7 +5,9 @@ using Random
 using SparseArrays
 using Test
 
-using MixedModels: rankUpdate!, BlockedSparse, HermitianRFP, TriangularRFP
+using MixedModels: rankUpdate!, BlockedSparse
+using MixedModelsDatasets: dataset
+using RectangularFullPacked: HermitianRFP, TriangularRFP
 
 @testset "mul!" begin
     for (m, p, n, q, k) in (
@@ -99,7 +101,7 @@ end
     rfp(S) = Hermitian(TriangularRFP(Matrix(LowerTriangular(S)), :L), :L)
 
     # crossed factors ⇒ an off-diagonal L block stored as BlockedSparse
-    d3 = MixedModels.dataset(:d3)
+    d3 = dataset(:d3)
     m = fit!(
         LinearMixedModel(@formula(y ~ 1 + u + (1 + u | g) + (1 + u | h) + (1 + u | i)), d3);
         progress=false,

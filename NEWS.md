@@ -8,6 +8,17 @@ MixedModels vX.Y.Z Release Notes
 - The per-face and per-block arithmetic in `objective_gradient!` is now unrolled into statically sized kernels for term dimensions up to 4, instead of issuing a `mul!` per face or per nonzero block.  Those products are at most 4×4, far too small to amortize a BLAS call, so the dispatch and setup dominated the handful of flops.  Gradient evaluation is roughly 1.6× faster on `d3` with vector-valued terms, 1.8× with scalar terms, 1.1× on the maximal `kb07` model, and 3× on small nested models; models dominated by the large triangular solves in `L⁻¹`, such as `insteval`, are unchanged.  Accumulating each face in registers and writing back once reorders the additions, so gradient components change in the last few bits.
 - The ForwardDiff extension has been reworked to reuse the core linear-algebra routines (which have gained generic fallback methods for element types without BLAS/LAPACK support) instead of maintaining parallel `fd_*` implementations. The objective it differentiates now profiles `σ` (or holds it at `optsum.sigma` when fixed), matching `objective`, so `ForwardDiff.gradient` and `ForwardDiff.hessian` now refer to the profiled objective; the Hessian of a model fitted with a fixed `σ` is now computed at that fixed value. `fd_deviance` also now includes the constant weights term for weighted models, matching `objective`.
 
+MixedModels v5.12.0 Release Notes
+================================
+- New keyword argument `densethreshold` for `LinearMixedModel`, `GeneralizedLinearMixedModel` and `fit(MixedModel, ...)`: the proportion of nonzeros above which an off-diagonal block of `A` and `L` is stored densely instead of as a sparse matrix. It affects only speed and memory use, not the fitted model. It also replaces the fixed cutoff of 0.25 above which the cross-product of two vector-valued random-effects terms was always stored densely.
+- The default threshold for storing an off-diagonal block of `A` and `L` densely has been raised from 0.1 to 0.25, so blocks with 10–25% nonzeros now stay sparse. For example, a 45 × 541475 block with 11% nonzeros now stays sparse, which makes evaluating the objective about 1.4× faster and halves the memory for `L`. A block with 39% nonzeros was 6× faster to evaluate when stored densely, so the threshold was not raised further. Pass `densethreshold=0.1` to restore the previous storage.
+- `GeneralizedLinearMixedModel` and `fit(GeneralizedLinearMixedModel, ...)` now also accept the `RFPthreshold` and `sortlevels` keyword arguments of `LinearMixedModel`.[#926]
+
+MixedModels v5.11.1 Release Notes
+================================
+- Computing `allpars`, `σs` and `shortestcovint` for a `MixedModelBootstrap` is now linear instead of quadratic in the number of replicates. For 10,000 replicates, `shortestcovint` is roughly 70–80x faster. [#925]
+- The NLopt backend no longer returns a parameter vector that was never evaluated. NLopt's NEWUOA optimizer, the default for linear mixed models, can return a point built from uninitialized memory when it stops during its initialization phase, e.g. because `maxfeval` or `maxtime` was reached ([stevengj/nlopt#667](https://github.com/stevengj/nlopt/issues/667)). This could result in a `PosDefException` or a meaningless model. The best evaluated point is now used instead. [#925]
+
 MixedModels v5.11.0 Release Notes
 ================================
 - Numerous correctness fixes for likelihood profiles (`profile`) and the confidence intervals computed from them (`confint(::MixedModelProfile)`). Several of these change previously reported intervals. [#917]
@@ -857,3 +868,5 @@ Package dependencies
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
+[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925

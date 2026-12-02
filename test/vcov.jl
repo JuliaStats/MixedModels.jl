@@ -1,7 +1,9 @@
 using DataFrames
+using GroupedArrays: GroupedArray
 using LinearAlgebra
 using MixedModels
-using MixedModels: dataset, fullrankx, pivot
+using MixedModels: fullrankx, pivot
+using MixedModelsDatasets: dataset
 using SparseArrays
 using StableRNGs
 using StatsAPI: crossmodelmatrix
@@ -156,13 +158,13 @@ end
 
     @testset "materialized clusters" begin
         # same as clustering by name
-        g = Vcov.GroupedArray(sleepstudy.subj)
+        g = GroupedArray(sleepstudy.subj)
         @test vcov(fm, Vcov.cluster((:subj,), (g,))) ≈ vcov(fm, Vcov.cluster(:subj))
         # a variable that is not a grouping factor
-        g = Vcov.GroupedArray(sleepstudy.days)
+        g = GroupedArray(sleepstudy.days)
         @test all(isfinite, vcov(fm, Vcov.cluster((:days,), (g,))))
         @test_throws DimensionMismatch vcov(fm,
-            Vcov.cluster((:subj,), (Vcov.GroupedArray(sleepstudy.subj[1:10]),)))
+            Vcov.cluster((:subj,), (GroupedArray(sleepstudy.subj[1:10]),)))
     end
 
     @test_throws ArgumentError vcov(fm, Vcov.cluster(:days))

@@ -1,7 +1,7 @@
 name = "MixedModels"
 uuid = "ff71e718-51f3-5ec2-a782-8ffcbfa3c316"
 author = ["Phillip Alday <me@phillipalday.com>", "Douglas Bates <dmbates@gmail.com>"]
-version = "5.11.0"
+version = "5.12.0"
 
 [workspace]
 projects = ["docs"]
@@ -98,6 +98,7 @@ DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 FiniteDiff = "6a86dc24-6348-571c-b903-95158fe2bd41"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+GroupedArrays = "6407cd72-fade-4a84-8a1e-56e431fc1533"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
 PRIMA = "0a7d04aa-8ac2-47b3-b7a7-9dbd6ad661ed"
 RegressionFormulae = "545c379f-4ec2-4339-9aea-38f2fb6a8ba2"
@@ -107,4 +108,4 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Vcov = "ec2bfdc2-55df-4fc9-b9ae-4958c2cf2486"
 
 [targets]
-test = ["Aqua", "CategoricalArrays", "DataFrames", "ExplicitImports", "FiniteDiff", "ForwardDiff", "InteractiveUtils", "PRIMA", "StableRNGs", "Suppressor", "Test", "Vcov"]
+test = ["Aqua", "CategoricalArrays", "DataFrames", "ExplicitImports", "FiniteDiff", "ForwardDiff", "GroupedArrays", "InteractiveUtils", "PRIMA", "StableRNGs", "Suppressor", "Test", "Vcov"]

@@ -2,12 +2,15 @@ using DataFrames
 using Distributions
 using MixedModels
 using PooledArrays
+using SparseArrays: SparseMatrixCSC
 using StableRNGs
 using Tables
 using Test
 
 using GLM: Link
+using LinearAlgebra: LowerTriangular
 using MixedModelsDatasets: dataset
+using RectangularFullPacked: TriangularRFP
 
 include("modelcache.jl")
 
@@ -102,7 +105,7 @@ end
     gm1y = gm1.y
     @test length(gm1y) == size(gm1.X, 1)
     @test eltype(gm1y) == eltype(gm1.X)
-    @test gm1y == (MixedModels.dataset(:contra).use .== "Y")
+    @test gm1y == (dataset(:contra).use .== "Y")
     @test response(gm1) == gm1y
     @test !islinear(gm1)
     @test :θ in propertynames(gm0)
@@ -346,4 +349,35 @@ end
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Bernoulli()))
     @test all(==(1e-8), glmm.optsum.initial)
+end
+
+@testset "GLMM storage keywords" begin
+    # crossed scalar terms with a sparse but not very sparse A[2,1] (density ≈ 0.15)
+    rng = StableRNG(1)
+    n, ng, nh = 1200, 150, 50
+    tbl = (; y=rand(rng, Bool, n), g=string.("g", rand(rng, 1:ng, n)),
+        h=string.("h", rand(rng, 1:nh, n)))
+    form = @formula(y ~ 1 + (1 | g) + (1 | h))
+    gm0 = GeneralizedLinearMixedModel(form, tbl, Bernoulli())
+    @test gm0.L[2] isa SparseMatrixCSC
+    gm1 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); densethreshold=0.1)
+    @test gm1.L[2] isa Matrix
+    # the second diagonal block has nh = 50 columns and incurs fill-in
+    @test gm0.L[3] isa LowerTriangular
+    gm2 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); RFPthreshold=10)
+    @test gm2.L[3] isa TriangularRFP
+    gm3 = GeneralizedLinearMixedModel(form, tbl, Bernoulli(); sortlevels=false)
+    @test gm3.LMM.reterms[2].levels == sort(unique(tbl.h))
+    @test gm0.LMM.reterms[2].levels != gm3.LMM.reterms[2].levels
+    # storage and level order do not change the model
+    θ = [0.7, 1.3]
+    dev0 = deviance(pirls!(setθ!(gm0, θ), false))
+    for gm in (gm1, gm2, gm3)
+        @test deviance(pirls!(setθ!(gm, θ), false)) ≈ dev0 rtol = 1e-8
+    end
+    gmf = fit(MixedModel, form, tbl, Bernoulli(); densethreshold=0.1, RFPthreshold=10,
+        progress=false)
+    @test gmf.L[2] isa Matrix
+    @test gmf.L[3] isa TriangularRFP
+    @test deviance(gmf) ≈ deviance(fit!(gm0; progress=false)) rtol = 1e-6
 end

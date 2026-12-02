@@ -124,8 +124,8 @@ end
     lm0 = lm(@formula(reaction ~ 1), slp)
     lm1 = lm(@formula(reaction ~ 1 + days), slp)
 
-    @test MixedModels.isnested(lm0, fm1)
-    @test !MixedModels.isnested(lm1, fm0)
+    @test isnested(lm0, fm1)
+    @test !isnested(lm1, fm0)
 
     lrt = likelihoodratiotest(fm0, fm1)
     @test lrtest(fm0, fm1) == lrtest(lrt)
@@ -170,7 +170,7 @@ end
 
     @suppress @test_throws ArgumentError likelihoodratiotest(fm0, fm1)
 
-    contra = MixedModels.dataset(:contra)
+    contra = dataset(:contra)
     # glm doesn't like categorical responses, so we convert it to numeric ourselves
     # TODO: upstream fix
     cc = DataFrame(dataset(:contra))

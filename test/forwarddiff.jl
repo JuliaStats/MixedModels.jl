@@ -1,4 +1,5 @@
 using MixedModels, ForwardDiff, Test
+using MixedModelsDatasets: dataset
 include("modelcache.jl")
 
 fm1 = only(models(:dyestuff2))
@@ -16,7 +17,7 @@ fm2 = last(models(:sleepstudy))
 # REML and zerocorr
 fm3 = lmm(
     @formula(reaction ~ 1 + days + zerocorr(1 + days | subj)),
-    MixedModels.dataset(:sleepstudy);
+    dataset(:sleepstudy);
     REML=true,
 )
 @test ForwardDiff.gradient(fm3) ≈ [0.0, 0.0] atol = 0.005
