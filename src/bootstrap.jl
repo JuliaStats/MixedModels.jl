@@ -133,7 +133,7 @@ const _FITCOLLECTION_METADATA_KEY = "MixedModels.MixedModelFitCollection"
 const _VERSION_METADATA_KEY = "MixedModels.version"
 
 const _SERIALIZED_ELTYPES = Dict{String,DataType}(
-    "Float16" => Float16, "Float32" => Float32, "Float64" => Float64,
+    "Float16" => Float16, "Float32" => Float32, "Float64" => Float64
 )
 
 function restorereplicates(f)
@@ -178,7 +178,7 @@ function _check_saved_version(tbl::Arrow.Table)
     current = pkgversion(@__MODULE__)
     if !isnothing(saved) && saved > current
         @warn "replicates were saved with a newer version of MixedModels.jl " *
-              "(v$saved) than the current version (v$current): consider upgrading."
+            "(v$saved) than the current version (v$current): consider upgrading."
     end
     return saved
 end
@@ -218,12 +218,16 @@ function _restorereplicates(
     return ctype(Tables.rowtable(tbl), λ, inds, lb, fcnames)
 end
 
-_λ_to_dict(λ::Diagonal) = Dict{String,Any}(
-    "type" => "Diagonal", "size" => size(λ, 1), "data" => collect(λ.diag),
-)
-_λ_to_dict(λ::LowerTriangular) = Dict{String,Any}(
-    "type" => "LowerTriangular", "size" => size(λ, 1), "data" => vec(collect(parent(λ))),
-)
+function _λ_to_dict(λ::Diagonal)
+    return Dict{String,Any}(
+        "type" => "Diagonal", "size" => size(λ, 1), "data" => collect(λ.diag)
+    )
+end
+function _λ_to_dict(λ::LowerTriangular)
+    return Dict{String,Any}(
+        "type" => "LowerTriangular", "size" => size(λ, 1), "data" => vec(collect(parent(λ)))
+    )
+end
 
 function _fitcollection_to_dict(b::MixedModelFitCollection{T}) where {T}
     return Dict{String,Any}(
