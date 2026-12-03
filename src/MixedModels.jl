@@ -170,7 +170,7 @@ export @formula,
     zerocorr
 
 # TODO: move this to the correct spot in list once we've decided on name
-export savereplicates, restorereplicates
+export savereplicates, restorereplicates, savedversion
 
 @compat public dataset, rePCA, PCA, opt_params, optimizers
 

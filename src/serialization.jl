@@ -184,6 +184,3 @@ function saveoptsum(filename, m::MixedModel)
         saveoptsum(io, m)
     end
 end
-
-# TODO, maybe: something nice for the MixedModelBootstrap
-StructTypes.excludes(::Type{<:MixedModelBootstrap}) = (:fits, :lowerbd)
