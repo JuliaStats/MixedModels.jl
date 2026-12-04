@@ -1,6 +1,24 @@
-MixedModels v5.13.0 Release Notes
+MixedModels v5.14.0 Release Notes
 ================================
 - `savereplicates` now stores the structure of the bootstrap (`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the Arrow file's metadata, so `restorereplicates(f)` (optionally with an eltype or `MixedModelFitCollection` subtype) restores a bootstrap without the model. Files written by earlier versions still require a model. `savereplicates` also gains a `compress` keyword argument, passed to `Arrow.write`. The version of MixedModels.jl that saved the replicates is also stored in the metadata and can be queried with the new function `savedversion`; restoring replicates saved by a newer version of MixedModels.jl gives a warning. The compat bound for Arrow is now v2: Arrow v1.6 cannot be installed together with JSON v1.6+ and `Arrow.write` in earlier Arrow v1 releases fails on Julia 1.10+.[#863]
+
+MixedModels v5.13.0 Release Notes
+================================
+- Additional methods for pre-allocated result arrays and `*Config` instances have been added to the ForwardDiff extension. [#871]
+- New exported function `objective_gradient!` evaluating the analytic gradient of the objective of a `LinearMixedModel` (ML and REML, including fixed `σ`) directly from the blocked Cholesky factor.
+  It is much faster and allocates far less than automatic differentiation via the ForwardDiff extension, especially for models with many covariance parameters.
+  The small per-face and per-block products for terms of dimension up to 8 use statically sized, unrolled kernels instead of BLAS calls, whose overhead would dominate the handful of flops. [#903]
+- The NLopt backend now supports the gradient-based optimizers `:LD_LBFGS`, `:LD_MMA`, and `:LD_SLSQP` for `LinearMixedModel`, using `objective_gradient!`.
+  The default optimizer remains derivative-free `:LN_NEWUOA`; select a gradient-based one with e.g. `fit(MixedModel, form, data; optimizer=:LD_LBFGS)`.
+  Internally the gradient-based optimizers work on a per-observation scaling of the objective, which keeps line searches well behaved for large data sets; `fitlog`, the progress display, and the reported `fmin` remain on the deviance scale, and `ftol_abs` acts as a per-observation tolerance for these optimizers. [#903]
+- The gradient source for gradient-based optimizers can be selected with the new `gradient` keyword argument to `fit`/`fit!` (stored in `OptSummary`): the default `:analytic` uses `objective_gradient!`, while `:forwarddiff` uses forward-mode automatic differentiation and requires that ForwardDiff.jl be loaded.
+  The `:forwarddiff` source reuses a cached, dual-valued copy of the model's numerical fields across evaluations. [#903]
+- The density threshold below which `objective_gradient!` exploits the sparsity of blocks between scalar random-effects terms, instead of using dense BLAS-3 kernels, can be set via the new `OptSummary` field `gradient_sparse_density` (default 0.03) or the `sparse_density` keyword of `MixedModels.GradientWorkspace`.
+  It affects only speed and memory use.
+  The best value depends on the number of BLAS threads and on the size of the dense diagonal block of `L` for the second term: with 4 BLAS threads, a threshold of 0.05 is 1.5× faster on `elp_ldt` (814 levels) but 1.5× slower on `ml1m` (3706 levels) at the same density. [#903]
+- The ForwardDiff extension has been reworked to reuse the core linear-algebra routines (which have gained generic fallback methods for element types without BLAS/LAPACK support) instead of maintaining parallel `fd_*` implementations.
+  The objective it differentiates now profiles `σ` (or holds it at `optsum.sigma` when fixed), matching `objective`, so `ForwardDiff.gradient` and `ForwardDiff.hessian` now refer to the profiled objective; the Hessian of a model fitted with a fixed `σ` is now computed at that fixed value.
+  `fd_deviance` also now includes the constant weights term for weighted models, matching `objective`. [#903]
 
 MixedModels v5.12.0 Release Notes
 ================================
@@ -839,6 +857,7 @@ Package dependencies
 [#864]: https://github.com/JuliaStats/MixedModels.jl/issues/864
 [#865]: https://github.com/JuliaStats/MixedModels.jl/issues/865
 [#867]: https://github.com/JuliaStats/MixedModels.jl/issues/867
+[#871]: https://github.com/JuliaStats/MixedModels.jl/issues/871
 [#873]: https://github.com/JuliaStats/MixedModels.jl/issues/873
 [#875]: https://github.com/JuliaStats/MixedModels.jl/issues/875
 [#876]: https://github.com/JuliaStats/MixedModels.jl/issues/876
@@ -853,6 +872,7 @@ Package dependencies
 [#897]: https://github.com/JuliaStats/MixedModels.jl/issues/897
 [#898]: https://github.com/JuliaStats/MixedModels.jl/issues/898
 [#899]: https://github.com/JuliaStats/MixedModels.jl/issues/899
+[#903]: https://github.com/JuliaStats/MixedModels.jl/issues/903
 [#904]: https://github.com/JuliaStats/MixedModels.jl/issues/904
 [#910]: https://github.com/JuliaStats/MixedModels.jl/issues/910
 [#911]: https://github.com/JuliaStats/MixedModels.jl/issues/911
