@@ -81,8 +81,8 @@ function restoreoptsum!(ops::OptSummary{T}, dict::AbstractDict) where {T}
         :pirls_ftol_rel,    # added in v5.6.0
         :pirls_ftol_abs,    # added in v5.6.0
         :pirls_maxhalfstep, # added in v5.6.0
-        :gradient,          # added in v5.8.0
-        :gradient_sparse_density, # added in vX.Y.Z
+        :gradient,          # added in v5.13.0
+        :gradient_sparse_density, # added in v5.13.0
     )
     dict_keys = Set(Symbol.(keys(dict)))
     nmdiff = setdiff(
