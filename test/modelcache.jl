@@ -57,7 +57,7 @@ using MixedModelsDatasets: dataset
 if !@isdefined(models)
     function models(nm::Symbol)
         get!(fittedmodels, nm) do
-            [fit(MixedModel, f, dataset(nm); progress=false) for f in allfms[nm]]
+            return [fit(MixedModel, f, dataset(nm); progress=false) for f in allfms[nm]]
         end
     end
 end
