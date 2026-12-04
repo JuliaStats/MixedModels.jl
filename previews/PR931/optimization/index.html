@@ -55,9 +55,9 @@ fm2 = fit(MixedModel, @formula(reaction ~ 1+days+(1+days|subj)), sleepstudy)</co
 
 Variance components:
             Column    Variance Std.Dev.   Corr.
-subj     (Intercept)  565.51678 23.78060
+subj     (Intercept)  565.51676 23.78060
          days          32.68214  5.71683 +0.08
-Residual              654.94100 25.59182
+Residual              654.94101 25.59182
  Number of obs: 180; levels of grouping factors: 18
 
 Fixed-effects parameters:
@@ -75,9 +75,9 @@ sparse(t21)&#39;</code></pre><pre class="documenter-example-output"><code class=
 ⎣⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠉⠓⠒⠢⠤⢤⣀⣀⎦</code></pre><p>and <span>$\Lambda_\theta$</span> is a <span>$36\times36$</span> block diagonal matrix with <span>$18$</span> diagonal blocks, all of the form</p><pre><code class="language-julia hljs">t21.λ</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2×2 LinearAlgebra.LowerTriangular{Float64, Matrix{Float64}}:
  0.929227    ⋅ 
  0.0181658  0.222645</code></pre><p>The <span>$\theta$</span> vector is</p><pre><code class="language-julia hljs">MixedModels.getθ(t21)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">3-element Vector{Float64}:
- 0.9292266506237855
- 0.01816577251722729
- 0.22264521970571136</code></pre><p>Random-effects terms in the model formula that have the same grouping factor are amalgamated into a single <code>ReMat</code> object.</p><pre><code class="language-julia hljs">fm3 = fit(MixedModel, @formula(reaction ~ 1+days+(1|subj) + (0+days|subj)), sleepstudy)
+ 0.9292266306759496
+ 0.0181657742655341
+ 0.22264521837371107</code></pre><p>Random-effects terms in the model formula that have the same grouping factor are amalgamated into a single <code>ReMat</code> object.</p><pre><code class="language-julia hljs">fm3 = fit(MixedModel, @formula(reaction ~ 1+days+(1|subj) + (0+days|subj)), sleepstudy)
 t31 = only(fm3.reterms);
 sparse(t31)&#39;</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">36×180 SparseArrays.SparseMatrixCSC{Float64, Int32} with 360 stored entries:
 ⎡⠉⠉⠓⠒⠢⠤⢤⣀⣀⣀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⎤
@@ -117,8 +117,8 @@ pirls_maxiter:            10
 pirls_ftol_rel:           1.4901161193847656e-8
 pirls_ftol_abs:           1.0e-5
 pirls_maxhalfstep:        10
-Final parameter vector:   [0.9292266506237855, 0.01816577251722729, 0.22264521970571136]
-Final objective value:    1751.9393469156646
+Final parameter vector:   [0.9292266306759496, 0.0181657742655341, 0.22264521837371107]
+Final objective value:    1751.939346915652
 Return code:              FTOL_REACHED
 </code></pre><p>More detailed information about the intermediate steps of the nonlinear optimizer can be obtained the <code>fitlog</code> field.</p><pre><code class="language-julia hljs">first(fm2.optsum.fitlog, 5)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Table with 2 columns and 5 rows:
      θ                objective
@@ -131,12 +131,15 @@ Return code:              FTOL_REACHED
   36:   BlkDiag    
    3:    Dense         Dense     
 </code></pre><p>Another change in v4.0.0 and later is that the last row of blocks is constructed from <code>m.Xymat</code> which contains the full-rank model matrix <code>X</code> with the response <code>y</code> concatenated on the right.</p><p>The operation of installing a new value of the variance parameters, <code>θ</code>, and updating <code>L</code></p><article><details class="docstring"><summary id="MixedModels.setθ!"><a class="docstring-binding" href="#MixedModels.setθ!"><code>MixedModels.setθ!</code></a> — <span class="docstring-category">Function</span></summary><section><div><pre><code class="language-julia hljs">setθ!(m::LinearMixedModel, v)</code></pre><p>Install <code>v</code> as the θ parameters in <code>m</code>.</p></div></section><section><div><pre><code class="language-julia hljs">setθ!(bsamp::MixedModelFitCollection, θ::AbstractVector)
-setθ!(bsamp::MixedModelFitCollection, i::Integer)</code></pre><p>Install the values of the i&#39;th θ value of <code>bsamp.fits</code> in <code>bsamp.λ</code></p></div></section></details></article><article><details class="docstring"><summary id="MixedModels.updateL!"><a class="docstring-binding" href="#MixedModels.updateL!"><code>MixedModels.updateL!</code></a> — <span class="docstring-category">Function</span></summary><section><div><pre><code class="language-julia hljs">updateL!(m::LinearMixedModel)</code></pre><p>Update the blocked lower Cholesky factor, <code>m.L</code>, from <code>m.A</code> and <code>m.reterms</code> (used for λ only)</p><p>This is the crucial step in evaluating the objective, given a new parameter value.</p></div></section></details></article><p>is the central step in evaluating the objective (negative twice the log-likelihood).</p><p>Typically, the (1,1) block is the largest block in <code>A</code> and <code>L</code> and it has a special form, either <code>Diagonal</code> or <code>UniformBlockDiagonal</code> providing a compact representation and fast matrix multiplication or solutions of linear systems of equations.</p><h2 id="Modifying-the-optimization-process"><a class="docs-heading-anchor" href="#Modifying-the-optimization-process">Modifying the optimization process</a><a id="Modifying-the-optimization-process-1"></a><a class="docs-heading-anchor-permalink" href="#Modifying-the-optimization-process" title="Permalink"></a></h2><p>The <a href="../api/#MixedModels.OptSummary"><code>OptSummary</code></a> object contains both input and output fields for the optimizer. To modify the optimization process the input fields can be changed after constructing the model but before fitting it. In addition to various tolerances, which we will not discuss further here, users can specify the choice of <code>backend</code> (i.e., the non-linear optimization library used) and <code>optimizer</code> (i.e., the implementation of an algorithm provided by the backend).</p><p>The current default backend is <a href="https://github.com/JuliaOpt/NLopt.jl">NLopt</a>, which is a direct dependency of MixedModels.jl. A <a href="https://github.com/libprima/PRIMA.jl/">PRIMA</a> backend is also provided as a package extension and thus only available when the PRIMA package is loaded. The list of currently loaded backends is available as <a href="../api/#MixedModels.OPTIMIZATION_BACKENDS"><code>MixedModels.OPTIMIZATION_BACKENDS</code></a>. For each individual backend, the list of available optimizers can be inspected with the function <a href="../api/#MixedModels.optimizers"><code>MixedModels.optimizers</code></a>.</p><pre><code class="language-julia hljs">MixedModels.optimizers(:nlopt)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">5-element Vector{Symbol}:
+setθ!(bsamp::MixedModelFitCollection, i::Integer)</code></pre><p>Install the values of the i&#39;th θ value of <code>bsamp.fits</code> in <code>bsamp.λ</code></p></div></section></details></article><article><details class="docstring"><summary id="MixedModels.updateL!"><a class="docstring-binding" href="#MixedModels.updateL!"><code>MixedModels.updateL!</code></a> — <span class="docstring-category">Function</span></summary><section><div><pre><code class="language-julia hljs">updateL!(m::LinearMixedModel)</code></pre><p>Update the blocked lower Cholesky factor, <code>m.L</code>, from <code>m.A</code> and <code>m.reterms</code> (used for λ only)</p><p>This is the crucial step in evaluating the objective, given a new parameter value.</p></div></section></details></article><p>is the central step in evaluating the objective (negative twice the log-likelihood).</p><p>Typically, the (1,1) block is the largest block in <code>A</code> and <code>L</code> and it has a special form, either <code>Diagonal</code> or <code>UniformBlockDiagonal</code> providing a compact representation and fast matrix multiplication or solutions of linear systems of equations.</p><h2 id="Modifying-the-optimization-process"><a class="docs-heading-anchor" href="#Modifying-the-optimization-process">Modifying the optimization process</a><a id="Modifying-the-optimization-process-1"></a><a class="docs-heading-anchor-permalink" href="#Modifying-the-optimization-process" title="Permalink"></a></h2><p>The <a href="../api/#MixedModels.OptSummary"><code>OptSummary</code></a> object contains both input and output fields for the optimizer. To modify the optimization process the input fields can be changed after constructing the model but before fitting it. In addition to various tolerances, which we will not discuss further here, users can specify the choice of <code>backend</code> (i.e., the non-linear optimization library used) and <code>optimizer</code> (i.e., the implementation of an algorithm provided by the backend).</p><p>The current default backend is <a href="https://github.com/JuliaOpt/NLopt.jl">NLopt</a>, which is a direct dependency of MixedModels.jl. A <a href="https://github.com/libprima/PRIMA.jl/">PRIMA</a> backend is also provided as a package extension and thus only available when the PRIMA package is loaded. The list of currently loaded backends is available as <a href="../api/#MixedModels.OPTIMIZATION_BACKENDS"><code>MixedModels.OPTIMIZATION_BACKENDS</code></a>. For each individual backend, the list of available optimizers can be inspected with the function <a href="../api/#MixedModels.optimizers"><code>MixedModels.optimizers</code></a>.</p><pre><code class="language-julia hljs">MixedModels.optimizers(:nlopt)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">8-element Vector{Symbol}:
  :LN_NEWUOA
  :LN_BOBYQA
  :LN_COBYLA
  :LN_NELDERMEAD
- :LN_PRAXIS</code></pre><p>Similarly, the list of applicable optimization parameters can be inspected with the function <a href="../api/#MixedModels.opt_params"><code>MixedModels.opt_params</code></a>.</p><pre><code class="language-julia hljs">MixedModels.opt_params(:nlopt)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">7-element Vector{Symbol}:
+ :LN_PRAXIS
+ :LD_LBFGS
+ :LD_MMA
+ :LD_SLSQP</code></pre><p>Similarly, the list of applicable optimization parameters can be inspected with the function <a href="../api/#MixedModels.opt_params"><code>MixedModels.opt_params</code></a>.</p><pre><code class="language-julia hljs">MixedModels.opt_params(:nlopt)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">7-element Vector{Symbol}:
  :ftol_rel
  :ftol_abs
  :xtol_rel
@@ -197,24 +200,24 @@ mean(d)          # Get the mean arrival rate, i.e. λ</code></pre><p>External li
 const vaform = @formula(r2 ~ 1 + anger + gender + btype + situ + (1|subj) + (1|item));
 mdl = GeneralizedLinearMixedModel(vaform, verbagg, Bernoulli());
 typeof(mdl)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">GeneralizedLinearMixedModel{Float64, Bernoulli{Float64}}</code></pre><p>A separate call to <code>fit!</code> can be used to fit the model. This involves optimizing an objective function, the Laplace approximation to the deviance, with respect to the parameters, which are <span>$\beta$</span>, the fixed-effects coefficients, and <span>$\theta$</span>, the covariance parameters. The starting estimate for <span>$\beta$</span> is determined by fitting a GLM to the fixed-effects part of the formula</p><pre><code class="language-julia hljs">mdl.β</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">6-element Vector{Float64}:
-  0.20605302210322834
-  0.039940376051149834
-  0.23131667674984469
+  0.20605302210322698
+  0.0399403760511499
+  0.23131667674984466
  -0.7941857249205363
  -1.539188208545692
  -0.7766556048305917</code></pre><p>and the starting estimate for <span>$\theta$</span>, which is a vector of the two standard deviations of the random effects, is chosen to be</p><pre><code class="language-julia hljs">mdl.θ</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{Float64}:
  1.0
  1.0</code></pre><p>The Laplace approximation to the deviance requires determining the conditional modes of the random effects. These are the values that maximize the conditional density of the random effects, given the model parameters and the data. This is done using Penalized Iteratively Reweighted Least Squares (PIRLS). In most cases PIRLS is fast and stable. It is simply a penalized version of the IRLS algorithm used in fitting GLMs.</p><p>The distinction between the &quot;fast&quot; and &quot;slow&quot; algorithms in the <code>MixedModels</code> package (<code>nAGQ=0</code> or <code>nAGQ=1</code> in <code>lme4</code>) is whether the fixed-effects parameters, <span>$\beta$</span>, are optimized in PIRLS or in the nonlinear optimizer. In a call to the <code>pirls!</code> function the first argument is a <code>GeneralizedLinearMixedModel</code>, which is modified during the function call. (By convention, the names of such <em>mutating functions</em> end in <code>!</code> as a warning to the user that they can modify an argument, usually the first argument.) The second and third arguments are optional logical values indicating if <span>$\beta$</span> is to be varied and if verbose output is to be printed.</p><pre><code class="language-julia hljs">pirls!(mdl, true, false)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"></code></pre><pre><code class="language-julia hljs">deviance(mdl)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">8201.848559060705</code></pre><pre><code class="language-julia hljs">mdl.β</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">6-element Vector{Float64}:
-  0.21853493716437028
-  0.05143854258079525
-  0.29022454166296663
- -0.9791237061898636
- -1.9540167628114196
- -0.9794925718018461</code></pre><pre><code class="language-julia hljs">mdl.θ # current values of the standard deviations of the random effects</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{Float64}:
+  0.21853493716469252
+  0.05143854258079311
+  0.2902245416629606
+ -0.979123706189958
+ -1.9540167628115568
+ -0.9794925718021281</code></pre><pre><code class="language-julia hljs">mdl.θ # current values of the standard deviations of the random effects</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{Float64}:
  1.0
  1.0</code></pre><p>If the optimization with respect to <span>$\beta$</span> is performed within PIRLS then the nonlinear optimization of the Laplace approximation to the deviance requires optimization with respect to <span>$\theta$</span> only. This is the &quot;fast&quot; algorithm. Given a value of <span>$\theta$</span>, PIRLS is used to determine the conditional estimate of <span>$\beta$</span> and the conditional mode of the random effects, <strong>b</strong>.</p><pre><code class="language-julia hljs">mdl.b # conditional modes of b</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{Matrix{Float64}}:
- [-0.6007716038487515 -1.9322680866219628 … -0.14455373975322025 -0.5752238433557225]
- [-0.18636418747798195 0.02142277358688021 … 0.6410383402065485 0.6496779078965017]</code></pre><pre><code class="language-julia hljs">fit!(mdl, fast=true);</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Generalized Linear Mixed Model fit by maximum likelihood (nAGQ = 1)
+ [-0.6007716038487521 -1.932268086621977 … -0.1445537397532205 -0.5752238433557425]
+ [-0.18636418747825212 0.021422773586703407 … 0.6410383402066918 0.6496779078965103]</code></pre><pre><code class="language-julia hljs">fit!(mdl, fast=true);</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Generalized Linear Mixed Model fit by maximum likelihood (nAGQ = 1)
   r2 ~ 1 + anger + gender + btype + situ + (1 | subj) + (1 | item)
   Distribution: Bernoulli{Float64}
   Link: LogitLink()
@@ -260,7 +263,7 @@ pirls_maxiter:            10
 pirls_ftol_rel:           1.4901161193847656e-8
 pirls_ftol_abs:           1.0e-5
 pirls_maxhalfstep:        10
-Final parameter vector:   [1.3395641071197018, 0.49683280576285344]
+Final parameter vector:   [1.3395641070515172, 0.4968328055130721]
 Final objective value:    8151.583340132127
 Return code:              FTOL_REACHED
 </code></pre><p>As one would hope, given the name of the option, this fit is comparatively fast.</p><pre><code class="language-julia hljs">@btime fit(MixedModel, vaform, verbagg, Bernoulli(), fast=true)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Generalized Linear Mixed Model fit by maximum likelihood (nAGQ = 1)
@@ -303,9 +306,9 @@ objective!(mdl1, vcat(mdl1.β, mdl1.θ))
  -4075.6999  8151.3997  8167.3997  8167.4187  8222.8701
 
 Variance components:
-        Column   Variance Std.Dev. 
-subj (Intercept)  1.794817 1.339708
-item (Intercept)  0.245354 0.495332
+        Column   VarianceStd.Dev.
+subj (Intercept)  1.79508 1.33981
+item (Intercept)  0.24527 0.49525
 
  Number of obs: 7584; levels of grouping factors: 316, 24
 
@@ -313,11 +316,11 @@ Fixed-effects parameters:
 ─────────────────────────────────────────────────────
                    Coef.  Std. Error      z  Pr(&gt;|z|)
 ─────────────────────────────────────────────────────
-(Intercept)    0.199482    0.405184    0.49    0.6225
-anger          0.0574151   0.0167573   3.43    0.0006
-gender: M      0.320702    0.191258    1.68    0.0936
-btype: scold  -1.05899     0.256819   -4.12    &lt;1e-04
-btype: shout  -2.10553     0.258542   -8.14    &lt;1e-15
-situ: self    -1.05546     0.210313   -5.02    &lt;1e-06
+(Intercept)    0.200087    0.405187    0.49    0.6214
+anger          0.0574091   0.0167584   3.43    0.0006
+gender: M      0.320621    0.191271    1.68    0.0937
+btype: scold  -1.05962     0.256779   -4.13    &lt;1e-04
+btype: shout  -2.10601     0.258503   -8.15    &lt;1e-15
+situ: self    -1.05566     0.210281   -5.02    &lt;1e-06
 ─────────────────────────────────────────────────────
-</code></pre><p>This fit provided slightly better results (Laplace approximation to the deviance of 8151.400 versus 8151.583) but took 6 times as long. That is not terribly important when the times involved are a few seconds but can be important when the fit requires many hours or days of computing time.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../constructors/">« Model constructors</a><a class="docs-footer-nextpage" href="../GaussHermite/">Normalized Gauss-Hermite Quadrature »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Monday 30 November 2026 20:56">Monday 30 November 2026</span>. Using Julia version 1.13.4.</p></section><footer class="modal-card-foot"></footer></div></div></div></body><div data-docstringscollapsed="true"></div></html>
+</code></pre><p>This fit provided slightly better results (Laplace approximation to the deviance of 8151.400 versus 8151.583) but took 6 times as long. That is not terribly important when the times involved are a few seconds but can be important when the fit requires many hours or days of computing time.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../constructors/">« Model constructors</a><a class="docs-footer-nextpage" href="../GaussHermite/">Normalized Gauss-Hermite Quadrature »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 4 December 2026 22:00">Friday 4 December 2026</span>. Using Julia version 1.13.4.</p></section><footer class="modal-card-foot"></footer></div></div></div></body><div data-docstringscollapsed="true"></div></html>
