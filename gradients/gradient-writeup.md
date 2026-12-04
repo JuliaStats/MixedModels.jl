@@ -66,6 +66,18 @@ The gradient computation is the same in every case; only the weight vector chang
 In code, `_yweight` returns $w_{q+p+1}$: `ssqdenom` ($n$ for ML, $n-p$ for REML) with $\sigma$ profiled out, and $\text{pwrss}/\sigma^2$ with $\sigma$ fixed.
 `wx` is the fixed-effects weight ($1$ for REML, $0$ for ML).
 
+In block form, $\mathbf{W}$ has the same blocking as $\boldsymbol\Omega$: an identity block for each random-effects term, followed by a $(p+1)\times(p+1)$ diagonal block for $[\mathbf{X}\ \mathbf{y}]$,
+
+$$
+\mathbf{W} = \operatorname{diag}\bigl(\mathbf{I}_{q_1},\dots,\mathbf{I}_{q_k},\ \mathbf{W}[k+1,k+1]\bigr),
+\qquad
+\mathbf{W}[k+1,k+1] = \operatorname{diag}\bigl(w_x\mathbf{I}_p,\ w_{q+p+1}\bigr),
+$$
+
+with $w_x = 1$ for REML and $w_x = 0$ for ML.
+So the last block is zero except for its last element under ML, and an identity except for its last element under REML.
+The last element is $n$ or $n-p$ (or $r_{yy}^2/\sigma^2$ with $\sigma$ fixed), not 1.
+
 ---
 
 ## 2. From $\log \ell_{jj}$ to a trace
@@ -114,8 +126,13 @@ So $\mathbf{K} = \mathbf{L}^{-1}$ is formed once, the blocks of $\mathbf{S}$ tha
 Blockwise, since $\mathbf{K}$ is lower triangular,
 
 $$
-\mathbf{S}[a,c] = \sum_{s \ge \max(a,c)} \mathbf{K}[s,a]^\top \mathbf{W}[s,s]\, \mathbf{K}[s,c].
+\mathbf{S}[a,c] = \sum_{s \ge \max(a,c)} \mathbf{K}[s,a]^\top \mathbf{W}[s,s]\, \mathbf{K}[s,c]
+= \sum_{s = \max(a,c)}^{k} \mathbf{K}[s,a]^\top \mathbf{K}[s,c]
+\;+\; \mathbf{K}[k+1,a]^\top \operatorname{diag}\bigl(w_x\mathbf{I}_p,\ w_{q+p+1}\bigr)\, \mathbf{K}[k+1,c].
 $$
+
+Because $\mathbf{W}[s,s] = \mathbf{I}$ for $s \le k$, the random-effects block rows enter as unweighted Gram products.
+Only the $[\mathbf{X}\ \mathbf{y}]$ block row is weighted: its first $p$ rows are skipped under ML, and its last row is scaled by $w_{q+p+1}$ (`_xycorrection!` and the `wx`/`wy` branches of the face kernels).
 
 `src/gradient.jl` is therefore organized around a `GradientWorkspace` holding the lower blocks of $\mathbf{K}$ and the needed blocks of $\mathbf{S}$.
 One evaluation costs one blocked inverse plus one contraction per nonzero block pair of $\mathbf{A}$, independent of $r$ (§4).
