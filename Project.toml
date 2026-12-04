@@ -1,7 +1,7 @@
 name = "MixedModels"
 uuid = "ff71e718-51f3-5ec2-a782-8ffcbfa3c316"
+version = "5.13.0"
 author = ["Phillip Alday <me@phillipalday.com>", "Douglas Bates <dmbates@gmail.com>"]
-version = "5.12.0"
 
 [workspace]
 projects = ["docs"]
@@ -40,12 +40,13 @@ FiniteDiff = "6a86dc24-6348-571c-b903-95158fe2bd41"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 GroupedArrays = "6407cd72-fade-4a84-8a1e-56e431fc1533"
 PRIMA = "0a7d04aa-8ac2-47b3-b7a7-9dbd6ad661ed"
+PRIMA_jll = "eead6e0c-2d5b-5641-a95c-b722de96d551"
 Vcov = "ec2bfdc2-55df-4fc9-b9ae-4958c2cf2486"
 
 [extensions]
 MixedModelsFiniteDiffExt = ["FiniteDiff"]
 MixedModelsForwardDiffExt = ["ForwardDiff"]
-MixedModelsPRIMAExt = ["PRIMA"]
+MixedModelsPRIMAExt = ["PRIMA", "PRIMA_jll"]
 MixedModelsVcovExt = ["Vcov", "GroupedArrays"]
 
 [compat]
@@ -70,6 +71,9 @@ Markdown = "1"
 MixedModelsDatasets = "0.2"
 NLopt = "0.6, 1"
 PRIMA = "0.2"
+# Until PRIMA releases an update (or its compat is updated in the registry), we need to cap the PRIMA_jll version explicitly
+# See https://github.com/libprima/PRIMA.jl/pull/48
+PRIMA_jll = "=0.7.1"
 PooledArrays = "0.5, 1"
 PrecompileTools = "1"
 Printf = "1"
