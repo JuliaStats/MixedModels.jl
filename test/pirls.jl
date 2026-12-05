@@ -183,6 +183,33 @@ end
             "The response is constant and thus model fitting has failed"
         ) fit!(mcbconst; progress=false)
     end
+
+    @testset "empty fixed effects" begin
+        # https://github.com/JuliaStats/MixedModels.jl/issues/658
+        # reference values for θ from
+        # glmer(cbind(incidence, size - incidence) ~ 0 + (1 | herd), cbpp, binomial)
+        # with nAGQ = 1 and nAGQ = 7
+        f0 = @formula((incid / hsz) ~ 0 + (1 | herd))
+        wts = float(cbpp.hsz)
+        gm0 = fit(MixedModel, f0, cbpp, Binomial(); weights=wts, progress=false)
+        @test isempty(gm0.β)
+        @test size(vcov(gm0)) == (0, 0)
+        @test isempty(stderror(gm0))
+        @test only(gm0.θ) ≈ 2.246605 rtol = 1.0e-4
+        @test size(only(ranef(gm0))) == (1, 15)
+        @test length(predict(gm0, cbpp)) == nrow(cbpp)
+
+        gm0fast = fit(
+            MixedModel, f0, cbpp, Binomial(); weights=wts, fast=true, progress=false
+        )
+        @test gm0fast.θ ≈ gm0.θ rtol = 1.0e-4
+        @test deviance(gm0fast) ≈ deviance(gm0) rtol = 1.0e-6
+
+        gm0agq = fit(
+            MixedModel, f0, cbpp, Binomial(); weights=wts, nAGQ=7, progress=false
+        )
+        @test only(gm0agq.θ) ≈ 2.255003 rtol = 1.0e-4
+    end
 end
 
 @testset "verbagg" begin
