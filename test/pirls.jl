@@ -125,6 +125,26 @@ end
     gm_slope = fit(MixedModel, gfms[:contra][2], contra, Bernoulli(); progress=false)
     @test !issingular(gm_slope)
     @test issingular(gm_slope, zeros(5))
+
+    @testset "nAGQ > 1 requires a single scalar random-effects term" begin
+        agqerr = ArgumentError(
+            "nAGQ > 1 requires a single, scalar random-effects term, e.g. (1 | g)"
+        )
+        contradf = DataFrame(contra)
+        contradf.y = contradf.use .== "Y"
+        for f in (
+            @formula(y ~ 1 + urban + (1 + urban | dist)),
+            @formula(y ~ 1 + urban + (1 | dist) + (1 | livch)),
+        )
+            gm = GeneralizedLinearMixedModel(f, contradf, Bernoulli())
+            @test_throws agqerr fit!(gm; nAGQ=7, progress=false)
+            # the failed call does not modify the model, so it can still be fit
+            @test gm.optsum.feval == -1
+            fit!(gm; progress=false)
+            @test gm.optsum.feval > 0
+            @test_throws agqerr deviance(gm, 7)
+        end
+    end
 end
 
 @testset "cbpp" begin
@@ -182,6 +202,33 @@ end
         @test_throws ArgumentError(
             "The response is constant and thus model fitting has failed"
         ) fit!(mcbconst; progress=false)
+    end
+
+    @testset "empty fixed effects" begin
+        # https://github.com/JuliaStats/MixedModels.jl/issues/658
+        # reference values for θ from
+        # glmer(cbind(incidence, size - incidence) ~ 0 + (1 | herd), cbpp, binomial)
+        # with nAGQ = 1 and nAGQ = 7
+        f0 = @formula((incid / hsz) ~ 0 + (1 | herd))
+        wts = float(cbpp.hsz)
+        gm0 = fit(MixedModel, f0, cbpp, Binomial(); weights=wts, progress=false)
+        @test isempty(gm0.β)
+        @test size(vcov(gm0)) == (0, 0)
+        @test isempty(stderror(gm0))
+        @test only(gm0.θ) ≈ 2.246605 rtol = 1.0e-4
+        @test size(only(ranef(gm0))) == (1, 15)
+        @test length(predict(gm0, cbpp)) == nrow(cbpp)
+
+        gm0fast = fit(
+            MixedModel, f0, cbpp, Binomial(); weights=wts, fast=true, progress=false
+        )
+        @test gm0fast.θ ≈ gm0.θ rtol = 1.0e-4
+        @test deviance(gm0fast) ≈ deviance(gm0) rtol = 1.0e-6
+
+        gm0agq = fit(
+            MixedModel, f0, cbpp, Binomial(); weights=wts, nAGQ=7, progress=false
+        )
+        @test only(gm0agq.θ) ≈ 2.255003 rtol = 1.0e-4
     end
 end
 

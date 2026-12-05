@@ -1,3 +1,8 @@
+MixedModels v5.13.1 Release Notes
+================================
+- Fitting a `GeneralizedLinearMixedModel` or evaluating its `deviance` with `nAGQ > 1` now throws an informative `ArgumentError` unless the model has a single, scalar random-effects term.
+  Previously, this failed with an obscure error and, for `fast=false`, left the model in a state from which it could not be refit. [#936]
+
 MixedModels v5.13.0 Release Notes
 ================================
 - Additional methods for pre-allocated result arrays and `*Config` instances have been added to the ForwardDiff extension. [#871]
@@ -877,5 +882,6 @@ Package dependencies
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
-[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
+[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
