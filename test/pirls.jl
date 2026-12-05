@@ -125,6 +125,26 @@ end
     gm_slope = fit(MixedModel, gfms[:contra][2], contra, Bernoulli(); progress=false)
     @test !issingular(gm_slope)
     @test issingular(gm_slope, zeros(5))
+
+    @testset "nAGQ > 1 requires a single scalar random-effects term" begin
+        agqerr = ArgumentError(
+            "nAGQ > 1 requires a single, scalar random-effects term, e.g. (1 | g)"
+        )
+        contradf = DataFrame(contra)
+        contradf.y = contradf.use .== "Y"
+        for f in (
+            @formula(y ~ 1 + urban + (1 + urban | dist)),
+            @formula(y ~ 1 + urban + (1 | dist) + (1 | livch)),
+        )
+            gm = GeneralizedLinearMixedModel(f, contradf, Bernoulli())
+            @test_throws agqerr fit!(gm; nAGQ=7, progress=false)
+            # the failed call does not modify the model, so it can still be fit
+            @test gm.optsum.feval == -1
+            fit!(gm; progress=false)
+            @test gm.optsum.feval > 0
+            @test_throws agqerr deviance(gm, 7)
+        end
+    end
 end
 
 @testset "cbpp" begin
