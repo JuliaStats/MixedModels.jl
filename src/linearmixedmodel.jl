@@ -883,6 +883,9 @@ function _ldivB1!(
     return ldiv!(LowerTriangular(view(B1.data.data, :, :, ind)), rhs)
 end
 
+# number of observations whose right-hand sides are solved together in `leverage`
+const _LEVERAGE_CHUNKSIZE = 256
+
 """
     leverage(::LinearMixedModel)
 
@@ -898,6 +901,9 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
     # where eⱼ is the j'th basis vector in Rⁿ and evaluate the squared length of the solution.
     # The fact that the [1,1] block of L is always UniformBlockDiagonal
     # or Diagonal makes it easy to obtain the first chunk of the solution.
+    # The solves against the dense B3 block dominate the cost, so the right-hand sides for
+    # `_LEVERAGE_CHUNKSIZE` observations are collected as columns of a matrix and solved
+    # together (BLAS-3 trsm instead of one BLAS-2 trsv per observation).
     B1, B2, B3 = _3blockL(m)
     reterms = m.reterms
     re1 = first(reterms)
@@ -906,32 +912,44 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
     re1λ = re1.λ
     re1refs = re1.refs
     Xy = m.Xymat
-    rhs1 = zeros(T, size(re1z, 1))   # for the first block only the nonzeros are stored
-    rhs2 = zeros(T, size(B2, 1))
     value = similar(m.y)
-    for i in eachindex(value)
-        re1ind = re1refs[i]
-        _ldivB1!(B1, mul!(rhs1, adjoint(re1λ), view(re1z, :, i)), re1ind)
-        off = (re1ind - 1) * r1sz
-        fill!(rhs2, 0)
-        rhsoffset = 0
-        for j in 2:length(reterms)
-            trm = reterms[j]
-            z = trm.z
-            stride = size(z, 1)
-            mul!(
-                view(
-                    rhs2, muladd((trm.refs[i] - 1), stride, rhsoffset) .+ Base.OneTo(stride)
-                ),
-                adjoint(trm.λ),
-                view(z, :, i),
-            )
-            rhsoffset += length(trm.levels) * stride
+    rhs1 = zeros(T, r1sz)   # for the first block only the nonzeros are stored
+    nrhs2 = size(B2, 1)
+    rhs2 = Matrix{T}(undef, nrhs2, min(length(value), _LEVERAGE_CHUNKSIZE))
+    xrows = (nrhs2 - size(Xy, 2)) .+ Base.OneTo(size(Xy, 2))
+    for chunk in Iterators.partition(eachindex(value), size(rhs2, 2))
+        fill!(rhs2, zero(T))
+        for (k, i) in enumerate(chunk)
+            re1ind = re1refs[i]
+            _ldivB1!(B1, mul!(rhs1, adjoint(re1λ), view(re1z, :, i)), re1ind)
+            value[i] = sum(abs2, rhs1)
+            off = (re1ind - 1) * r1sz
+            col = view(rhs2, :, k)
+            rhsoffset = 0
+            for j in 2:length(reterms)
+                trm = reterms[j]
+                z = trm.z
+                stride = size(z, 1)
+                mul!(
+                    view(
+                        col,
+                        muladd((trm.refs[i] - 1), stride, rhsoffset) .+ Base.OneTo(stride),
+                    ),
+                    adjoint(trm.λ),
+                    view(z, :, i),
+                )
+                rhsoffset += length(trm.levels) * stride
+            end
+            mul!(col, view(B2, :, off .+ Base.OneTo(r1sz)), rhs1, one(T), -one(T))
         end
-        copyto!(view(rhs2, rhsoffset .+ Base.OneTo(size(Xy, 2))), view(Xy, i, :))
-        ldiv!(B3, mul!(rhs2, view(B2, :, off .+ Base.OneTo(r1sz)), rhs1, 1, -1))
-        rhs2[end] = 0
-        value[i] = sum(abs2, rhs1) + sum(abs2, rhs2)
+        # the fixed-effects rows of the right-hand sides, copied as one block
+        rhs2chunk = view(rhs2, :, Base.OneTo(length(chunk)))
+        view(rhs2chunk, xrows, :) .-= transpose(view(Xy.xy, chunk, :))
+        ldiv!(B3, rhs2chunk)
+        for (k, i) in enumerate(chunk)
+            # the last row corresponds to the response and is excluded
+            value[i] += sum(abs2, view(rhs2, Base.OneTo(nrhs2 - 1), k))
+        end
     end
     return value
 end

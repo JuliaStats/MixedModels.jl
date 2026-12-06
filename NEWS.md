@@ -1,3 +1,7 @@
+MixedModels v5.13.2 Release Notes
+================================
+- `leverage` (and hence `cooksdistance`) for `LinearMixedModel` is substantially faster for models with several random-effects terms: the triangular solves for blocks of observations are now done together, e.g. 14.1 s to 1.8 s for `y ~ 1 + service + (1|s) + (1|d) + (1|dept)` on the `insteval` data. [#927]
+
 MixedModels v5.13.1 Release Notes
 ================================
 - Fitting a `GeneralizedLinearMixedModel` or evaluating its `deviance` with `nAGQ > 1` now throws an informative `ArgumentError` unless the model has a single, scalar random-effects term.
@@ -888,5 +892,6 @@ Package dependencies
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
