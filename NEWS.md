@@ -1,5 +1,7 @@
 MixedModels v5.13.1 Release Notes
 ================================
+- Fitting a `GeneralizedLinearMixedModel` or evaluating its `deviance` with `nAGQ > 1` now throws an informative `ArgumentError` unless the model has a single, scalar random-effects term.
+  Previously, this failed with an obscure error and, for `fast=false`, left the model in a state from which it could not be refit. [#936]
 - `ranef` for a `GeneralizedLinearMixedModel` now returns the conditional modes determined by PIRLS, i.e. those in the linear predictor.
   Previously, it recomputed them from the working linear mixed model, whose fixed-effects solution need not match the fitted fixed effects.
   For models fitted with `fast=false`, the returned values were inconsistent with the fitted values. [#935]
@@ -886,4 +888,5 @@ Package dependencies
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
