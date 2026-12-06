@@ -1,3 +1,10 @@
+MixedModels v5.13.1 Release Notes
+================================
+- `ranef` for a `GeneralizedLinearMixedModel` now returns the conditional modes determined by PIRLS, i.e. those in the linear predictor.
+  Previously, it recomputed them from the working linear mixed model, whose fixed-effects solution need not match the fitted fixed effects.
+  For models fitted with `fast=false`, the returned values were inconsistent with the fitted values. [#935]
+- `predict(::GeneralizedLinearMixedModel, newdata)` now uses these conditional modes and so reproduces `fitted` when `newdata` is the original data, including for models with a transformed response, such as `(incid / hsz) ~ ...`. [#935]
+
 MixedModels v5.13.0 Release Notes
 ================================
 - Additional methods for pre-allocated result arrays and `*Config` instances have been added to the ForwardDiff extension. [#871]
@@ -877,5 +884,6 @@ Package dependencies
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
-[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
+[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
