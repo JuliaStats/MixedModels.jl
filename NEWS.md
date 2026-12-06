@@ -2,6 +2,15 @@ MixedModels v5.14.0 Release Notes
 ================================
 - `savereplicates` now stores the structure of the bootstrap (`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the Arrow file's metadata, so `restorereplicates(f)` (optionally with an eltype or `MixedModelFitCollection` subtype) restores a bootstrap without the model. Files written by earlier versions still require a model. `savereplicates` also gains a `compress` keyword argument, passed to `Arrow.write`. The version of MixedModels.jl that saved the replicates is also stored in the metadata and can be queried with the new function `savedversion`; restoring replicates saved by a newer version of MixedModels.jl gives a warning. The compat bound for Arrow is now v2: Arrow v1.6 cannot be installed together with JSON v1.6+ and `Arrow.write` in earlier Arrow v1 releases fails on Julia 1.10+.[#863]
 
+MixedModels v5.13.1 Release Notes
+================================
+- Fitting a `GeneralizedLinearMixedModel` or evaluating its `deviance` with `nAGQ > 1` now throws an informative `ArgumentError` unless the model has a single, scalar random-effects term.
+  Previously, this failed with an obscure error and, for `fast=false`, left the model in a state from which it could not be refit. [#936]
+- `ranef` for a `GeneralizedLinearMixedModel` now returns the conditional modes determined by PIRLS, i.e. those in the linear predictor.
+  Previously, it recomputed them from the working linear mixed model, whose fixed-effects solution need not match the fitted fixed effects.
+  For models fitted with `fast=false`, the returned values were inconsistent with the fitted values. [#935]
+- `predict(::GeneralizedLinearMixedModel, newdata)` now uses these conditional modes and so reproduces `fitted` when `newdata` is the original data, including for models with a transformed response, such as `(incid / hsz) ~ ...`. [#935]
+
 MixedModels v5.13.0 Release Notes
 ================================
 - Additional methods for pre-allocated result arrays and `*Config` instances have been added to the ForwardDiff extension. [#871]
@@ -884,3 +893,5 @@ Package dependencies
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
+[#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936

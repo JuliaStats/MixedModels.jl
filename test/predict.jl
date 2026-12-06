@@ -256,9 +256,30 @@ end
             @test predict(gm0) ≈ fitted(gm0)
             @test predict(gm0; type=:response) ≈ fitted(gm0)
             @test predict(gm0; type=:linpred) ≈ GLM.linkfun.(Ref(Link(gm0)), fitted(gm0))
-            # XXX these tolerances aren't great but are required for fast=false fits
-            @test predict(gm0, contra; type=:linpred) ≈ gm0.resp.eta rtol = 0.1
-            @test predict(gm0, contra; type=:response) ≈ gm0.resp.mu rtol = 0.01
+            @test predict(gm0, contra; type=:linpred) ≈ gm0.resp.eta
+            @test predict(gm0, contra; type=:response) ≈ gm0.resp.mu
+            # the conditional modes must be those used in the linear predictor
+            @test ranef(gm0) == gm0.b
+            @test ranef(gm0; uscale=true) == gm0.u
+        end
+    end
+
+    @testset "GLMM transformed response" begin
+        # https://github.com/JuliaStats/MixedModels.jl/issues/571
+        cbpp = dataset(:cbpp)
+        for fast in [true, false]
+            gm = fit(
+                MixedModel,
+                @formula((incid / hsz) ~ 1 + period + (1 | herd)),
+                cbpp,
+                Binomial();
+                wts=float(cbpp.hsz),
+                fast,
+                progress=false,
+            )
+            @test response(gm) ≈ cbpp.incid ./ cbpp.hsz
+            @test predict(gm, cbpp; type=:response) ≈ fitted(gm)
+            @test predict(gm, cbpp; type=:linpred) ≈ gm.resp.eta
         end
     end
 end

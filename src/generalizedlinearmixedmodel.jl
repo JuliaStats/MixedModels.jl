@@ -89,10 +89,31 @@ function StatsAPI.coeftable(
 end
 
 """
+    _check_nAGQ(m::GeneralizedLinearMixedModel, nAGQ)
+
+Throw an `ArgumentError` unless `nAGQ`-point adaptive Gauss-Hermite quadrature
+is available for `m`, i.e. unless `nAGQ == 1` or `m` has a single, scalar random-effects term.
+"""
+function _check_nAGQ(m::GeneralizedLinearMixedModel, nAGQ)
+    nAGQ == 1 && return nothing
+    reterms = m.LMM.reterms
+    if length(reterms) != 1 || vsize(only(reterms)) != 1
+        throw(
+            ArgumentError(
+                "nAGQ > 1 requires a single, scalar random-effects term, e.g. (1 | g)"
+            ),
+        )
+    end
+    return nothing
+end
+
+"""
     deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1)::T where {T}
 
 Return the deviance of `m` evaluated by the Laplace approximation (`nAGQ=1`)
 or `nAGQ`-point adaptive Gauss-Hermite quadrature.
+Adaptive Gauss-Hermite quadrature with `nAGQ > 1` is only available for models
+with a single, scalar random-effects term.
 
 If the distribution `D` does not have a scale parameter the Laplace approximation
 is the squared length of the conditional modes, ``u``, plus the determinant
@@ -100,6 +121,7 @@ of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
 """
 function StatsAPI.deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1) where {T}
     nAGQ == 1 && return T(sum(m.resp.devresid) + logdet(m) + sum(u -> sum(abs2, u), m.u))
+    _check_nAGQ(m, nAGQ)
     u = vec(first(m.u))
     u₀ = vec(first(m.u₀))
     copyto!(u₀, u)
@@ -286,6 +308,7 @@ function StatsAPI.fit!(
 
     issubset(init_from_lmm, [:θ, :β]) ||
         throw(ArgumentError("Invalid parameter selection for init_from_lmm"))
+    _check_nAGQ(m, nAGQ)
 
     if optsum.feval > 0
         throw(ArgumentError("This model has already been fitted. Use refit!() instead."))
@@ -696,7 +719,22 @@ function pirls!(
     return m
 end
 
-ranef(m::GeneralizedLinearMixedModel; uscale::Bool=false) = ranef(m.LMM; uscale=uscale)
+"""
+    ranef(m::GeneralizedLinearMixedModel; uscale=false)
+
+Return, as a `Vector{Matrix{T}}`, the conditional modes of the random effects in model `m`.
+
+If `uscale` is `true` the random effects are on the spherical (i.e. `u`) scale, otherwise on
+the original scale.
+
+These are the conditional modes determined by PIRLS at the current parameter values,
+i.e. those used in the linear predictor.
+"""
+function ranef(m::GeneralizedLinearMixedModel; uscale::Bool=false)
+    # the conditional modes cannot be recovered from m.LMM: its fixed-effects
+    # solution need not match m.β, e.g. when β is optimized by the nonlinear optimizer
+    return map(copy, uscale ? m.u : m.b)
+end
 
 LinearAlgebra.rank(m::GeneralizedLinearMixedModel) = m.LMM.feterm.rank
 
