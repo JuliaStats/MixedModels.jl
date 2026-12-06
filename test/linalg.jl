@@ -188,3 +188,38 @@ end
         @test length(m500.u) == 2
     end
 end
+
+@testset "small-block kernels" begin
+    rng = MersenneTwister(1234)
+    for S in 1:8, m in (1, 3, 10)
+        R = randn(rng, S, S)
+        ld = Matrix(cholesky(Symmetric(R * R' + S * I)).L)
+        ld .+= triu(randn(rng, S, S), 1)   # strict upper triangle must not be referenced
+        L = LowerTriangular(ld)
+        B = randn(rng, m, S)
+        @test MixedModels._rmul_lowertri!(copy(B), ld) ≈ B * L
+        @test MixedModels._rdiv_lowertri_adj!(copy(B), ld) ≈ B / L'
+        Bt = randn(rng, S, m)
+        @test MixedModels._lmul_lowertri_adj!(ld, copy(Bt)) ≈ L' * Bt
+        A = R * R' + S * I
+        Ac = copy(A)
+        MixedModels._chol_lower_small!(Ac)
+        @test LowerTriangular(Ac) ≈ cholesky(Symmetric(A)).L
+        @test triu(Ac, 1) == triu(A, 1)          # strict upper triangle untouched
+        x = randn(rng, S)
+        C = randn(rng, S, S)
+        Cs = MixedModels._syr_lower!(-1.0, x, copy(C))
+        @test tril(Cs) ≈ tril(C - x * x')
+        @test triu(Cs, 1) == triu(C, 1)
+        f = Symmetric(randn(rng, S, S))
+        fm = Matrix(f)
+        @test MixedModels._scaleblock!(copy(fm), L) ≈ L' * fm * L
+        dλ = Diagonal(randn(rng, S))
+        @test MixedModels._scaleblock!(copy(fm), dλ) ≈ dλ' * fm * dλ
+        @test MixedModels._rmulλ!(copy(B), L) ≈ B * L
+        @test MixedModels._rmulλ!(copy(B), dλ) ≈ B * dλ
+    end
+    # not positive definite
+    @test_throws PosDefException MixedModels._chol_lower_small!([1.0 2.0; 2.0 1.0])
+    @test_throws PosDefException MixedModels._chol_lower_small!(-ones(1, 1))
+end
