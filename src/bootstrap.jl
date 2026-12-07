@@ -68,7 +68,7 @@ function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
            a.fcnames == b.fcnames
 end
 
-const _BOOTSTRAP_METADATA_MIN_VERSION = v"5.13"
+const _BOOTSTRAP_METADATA_MIN_VERSION = v"5.14"
 
 """
     restorereplicates(f)
