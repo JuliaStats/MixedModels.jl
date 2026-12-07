@@ -91,7 +91,7 @@ With a model, the structure is taken from `m`, which does not have to be fitted,
 been constructed with the same structure as the source of the saved replicates.
 The default eltype is the eltype of `m`.
 
-If an eltype is specified, then a `MixedModelBootstrap` is returned.
+If the final argument is a valid eltype, then a `MixedModelBootstrap` with that eltype is returned.
 If a subtype of `MixedModelFitCollection` is specified, then that is the return type.
 
 See also [`savereplicates`](@ref), [`restoreoptsum!`](@ref).
