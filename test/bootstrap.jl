@@ -1,3 +1,4 @@
+using Arrow
 using DataFrames
 using LinearAlgebra
 using MixedModels
@@ -197,6 +198,45 @@ end
             restorereplicates(seekstart(io), m1, Float16)
         # changing eltype breaks exact equality
         @test pb1 != restorereplicates(seekstart(io), m1, Float32)
+
+        # restoring without a model uses the metadata
+        @test pb1 == restorereplicates(seekstart(io))
+        @test pb1 == restorereplicates(seekstart(io), Float64)
+        @test restorereplicates(seekstart(io), Float32) ==
+            restorereplicates(seekstart(io), m1, Float32)
+        @test restorereplicates(seekstart(io), MixedModelBootstrap{Float16}) ==
+            restorereplicates(seekstart(io), m1, Float16)
+        @test restorereplicates(seekstart(io), Float32) isa MixedModelBootstrap{Float32}
+        # the storage type of λ survives the round trip
+        io0 = IOBuffer()
+        savereplicates(io0, pb0)
+        @test pb0 == restorereplicates(seekstart(io0))
+        @test typeof.(restorereplicates(seekstart(io0)).λ) == typeof.(pb0.λ)
+        @test typeof.(restorereplicates(seekstart(io)).λ) == typeof.(pb1.λ)
+        zc = quickboot(models(:sleepstudy)[2])
+        iozc = IOBuffer()
+        savereplicates(iozc, zc)
+        @test zc == restorereplicates(seekstart(iozc))
+        # files without metadata need a model
+        io_old = IOBuffer()
+        Arrow.write(io_old, pb1.fits)
+        @test_throws ArgumentError restorereplicates(seekstart(io_old))
+        @test pb1 == restorereplicates(seekstart(io_old), m1)
+
+        # the version of MixedModels that saved the replicates is recorded
+        @test savedversion(seekstart(io)) == pkgversion(MixedModels)
+        @test isnothing(savedversion(seekstart(io_old)))
+        # replicates saved by a newer version give a warning
+        io_new = IOBuffer()
+        md = Dict{String,String}(
+            pairs(Arrow.getmetadata(Arrow.Table(seekstart(io))))
+        )
+        md["MixedModels.version"] = "999.0.0"
+        Arrow.write(io_new, pb1.fits; metadata=md)
+        @test savedversion(seekstart(io_new)) == v"999.0.0"
+        @test pb1 == (@test_logs (:warn, r"newer version") restorereplicates(seekstart(io_new)))
+        @test pb1 ==
+            (@test_logs (:warn, r"newer version") restorereplicates(seekstart(io_new), m1))
 
         # test that we don't need the model to be fit when restoring
         @test pb1 == restorereplicates(seekstart(io), MixedModels.unfit!(deepcopy(m1)))
