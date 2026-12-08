@@ -197,8 +197,9 @@ summaries = leftjoin(summaries, fstar; on=:model)
 # innerjoin: a trace without a summary is from a run that is still in progress
 traces = innerjoin(traces,
     select(summaries, :model, :optimizer, :dataset, :family, :ntheta, :n, :q, :fmin,
-        :fstar, :gradient, :tobj, :tgrad);
+        :fstar, :gradient, :tobj, :tgrad, :singular);
     on=[:model, :optimizer])
+traces.fit = ifelse.(traces.singular, "singular", "nonsingular")
 sort!(traces, [:model, :optimizer, :eval])
 transform!(groupby(traces, [:model, :optimizer]),
     :objective => (f -> accumulate(min, f)) => :best)
@@ -240,6 +241,7 @@ Select a model from the menu to show its traces; the menu groups the models by d
 The left panel is the requested scaling, the objective relative to the run's own final value; the right panel is the best-so-far relative excess over the common reference.
 The x axis is the iteration, on a logarithmic scale because the derivative-free optimizers can take orders of magnitude more iterations than the gradient-based ones.
 An iteration here is one entry of `optsum.fitlog`, i.e. one evaluation of the objective, which for a gradient-based optimizer includes the gradient; line-search trial points count as iterations.
+Dashed lines are runs that ended in a singular fit; the menu label of a model with such runs says how many of its runs did.
 
 ```{julia}
 #| label: traceplot-def
@@ -263,9 +265,11 @@ function traceplot(model)
     plt = data(long) *
           mapping(:eval => "iteration", :value => "";
               color=:optimizer => optsorter => "optimizer",
+              linestyle=:fit => "fit",
               col=:measure => sorter(RATIO_LABEL, EXCESS_LABEL) => "") *
           visual(Lines; linewidth=1.2)
-    return draw(plt, scales(; Color=(; palette=:tab10));
+    return draw(plt, scales(; Color=(; palette=:tab10),
+            LineStyle=(; categories=["nonsingular", "singular"], palette=[:solid, :dash]));
         axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
         facet=(; linkyaxes=:none),
         figure=(; size=(1000, 420)))
@@ -306,8 +310,16 @@ nothing
 
 ```{julia}
 #| label: traces
+# number of runs of each model that ended in a singular fit, for the menu labels
+nsingular = Dict(k.model => (sum(g.singular), nrow(g))
+                 for (k, g) in pairs(groupby(summaries, :model)))
+function singularnote(model)
+    s, t = nsingular[model]
+    return s == 0 ? "" : s == t ? "  [singular]" : "  [singular: $s of $t runs]"
+end
 plotpicker("trace-picker",
-    [(r.dataset, "$(r.model)  (nθ = $(r.ntheta), n = $(r.n))", traceplot(r.model))
+    [(r.dataset, "$(r.model)  (nθ = $(r.ntheta), n = $(r.n))" * singularnote(r.model),
+      traceplot(r.model))
      for r in eachrow(suite)])
 ```
 
