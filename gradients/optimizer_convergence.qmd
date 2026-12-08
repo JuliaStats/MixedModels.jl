@@ -1,0 +1,501 @@
+---
+title: "Convergence of Derivative-free and Gradient-based Optimizers for Linear Mixed Models"
+author:
+  - name: Phillip Alday
+    orcid: 0000-0002-9984-5745
+date: last-modified
+date-format: iso
+toc: true
+number-sections: true
+engine: julia
+julia:
+  exeflags:
+    - "+1.10"
+    - -tauto
+    - --project=@.
+format:
+  html:
+    toc: true
+    toc-location: right
+    embed-resources: true
+    html-table-processing: none
+---
+
+## Introduction {#sec-intro}
+
+This document compares how the optimizers available for a `LinearMixedModel` converge as the number of covariance parameters, $n_\theta$, and the number of observations, $n$, grow.
+The derivative-free optimizers are NLopt's `LN_NEWUOA` (the default), `LN_BOBYQA` and `LN_COBYLA`, and PRIMA's `newuoa` and `bobyqa`.
+The gradient-based optimizers are NLopt's `LD_LBFGS`, `LD_MMA` and `LD_SLSQP`, all driven by the analytic gradient (`objective_gradient!`).
+
+The results come from `optimizer_convergence.jl`, which fits every model in the suite with every optimizer and stores the objective at every evaluation (`optsum.fitlog`).
+Run it first, e.g.
+
+```sh
+julia +1.10 --startup-file=no --project=gradients gradients/optimizer_convergence.jl
+```
+
+This document reads whatever results are present in `optimizer_convergence/` next to this file, so it can be rendered on a partial run.
+
+```{julia}
+#| label: setup
+#| output: false
+using AlgebraOfGraphics
+using Arrow
+using Base64: base64encode
+using CairoMakie
+using DataFrames
+using Printf: @sprintf
+using Statistics: median
+
+CairoMakie.activate!(; type="png", px_per_unit=1)
+
+const RESULTS = joinpath(pwd(), "optimizer_convergence")
+
+function readall(suffix)
+    files = [joinpath(r, f) for (r, _, fs) in walkdir(RESULTS) for f in fs
+             if endswith(f, suffix)]
+    isempty(files) && error("no results in $RESULTS; run optimizer_convergence.jl first")
+    return reduce((a, b) -> vcat(a, b; cols=:union),
+        [DataFrame(Arrow.Table(f); copycols=true) for f in files])
+end
+
+summaries = readall(".summary.arrow")
+traces = readall(".trace.arrow")
+
+# a stable order: derivative-free first, then gradient-based
+const OPTORDER = ["nlopt:LN_NEWUOA", "nlopt:LN_BOBYQA", "nlopt:LN_COBYLA",
+    "prima:newuoa", "prima:bobyqa", "prima:cobyla", "prima:lincoa",
+    "nlopt:LN_NELDERMEAD", "nlopt:LN_PRAXIS",
+    "nlopt:LD_LBFGS", "nlopt:LD_MMA", "nlopt:LD_SLSQP"]
+optorder = filter(in(Set(summaries.optimizer)), OPTORDER)
+append!(optorder, sort!(setdiff(unique(summaries.optimizer), optorder)))
+optsorter = sorter(optorder...)
+nothing
+```
+
+```{julia}
+#| label: html-helpers
+#| output: false
+htmlescape(s) = replace(string(s), '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+
+# display text and sort key of one table cell; non-numeric cells sort as text
+cell(x::Missing) = ("—", "")
+cell(x::Bool) = (string(x), "")
+cell(x::Integer) = (string(x), string(x))
+cell(x::AbstractFloat) = (isnan(x) ? "NaN" : @sprintf("%.4g", x), isnan(x) ? "" : string(x))
+cell(x) = (string(x), "")
+
+"""
+    sortable(df)
+
+Render `df` as an HTML table whose columns sort when their header is clicked
+(see the script in the document header).  Numeric cells sort by their full value,
+not by the rounded text shown; missing values always sort last.
+"""
+function sortable(df::AbstractDataFrame)
+    io = IOBuffer()
+    print(io, "<div class=\"sortable-wrap\"><table class=\"table table-sm table-striped sortable\"><thead><tr>")
+    for n in names(df)
+        print(io, "<th>", htmlescape(n), "</th>")
+    end
+    print(io, "</tr></thead><tbody>")
+    for row in eachrow(df)
+        print(io, "<tr>")
+        for x in row
+            text, key = cell(x)
+            if isempty(key)
+                print(io, "<td>", htmlescape(text), "</td>")
+            else
+                print(io, "<td class=\"num\" data-value=\"", key, "\">", htmlescape(text), "</td>")
+            end
+        end
+        print(io, "</tr>")
+    end
+    print(io, "</tbody></table></div>")
+    return HTML(String(take!(io)))
+end
+
+function pngdata(fig)
+    io = IOBuffer()
+    show(io, MIME"image/png"(), fig)
+    return base64encode(take!(io))
+end
+nothing
+```
+
+```{=html}
+<style>
+table.sortable th { cursor: pointer; user-select: none; white-space: nowrap; }
+table.sortable th::after { content: " ⇅"; opacity: 0.3; }
+table.sortable th.asc::after { content: " ▲"; opacity: 1; }
+table.sortable th.desc::after { content: " ▼"; opacity: 1; }
+table.sortable td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sortable-wrap { max-height: 32em; overflow: auto; margin-bottom: 1em; }
+.sortable-wrap thead th { position: sticky; top: 0; background: var(--bs-body-bg, white); }
+.plot-picker select { max-width: 100%; margin-bottom: 0.5em; }
+.plot-picker img { max-width: 100%; height: auto; }
+</style>
+<script>
+// click a header of a table.sortable to sort by that column; click again to reverse
+document.addEventListener("click", function (e) {
+  const th = e.target.closest("table.sortable th");
+  if (!th) return;
+  const table = th.closest("table");
+  const col = Array.from(th.parentNode.children).indexOf(th);
+  const asc = !th.classList.contains("asc");
+  table.querySelectorAll("th").forEach(h => h.classList.remove("asc", "desc"));
+  th.classList.add(asc ? "asc" : "desc");
+  const tbody = table.tBodies[0];
+  const key = row => {
+    const td = row.children[col];
+    if (td.classList.contains("num")) {
+      const v = td.dataset.value;
+      return v === "" ? null : parseFloat(v);
+    }
+    const t = td.textContent;
+    return t === "—" ? null : t;
+  };
+  const rows = Array.from(tbody.rows);
+  rows.sort((a, b) => {
+    const x = key(a), y = key(b);
+    if (x === null) return y === null ? 0 : 1;   // missing values last, either direction
+    if (y === null) return -1;
+    const c = (typeof x === "number" && typeof y === "number") ? x - y
+      : String(x).localeCompare(String(y), undefined, {numeric: true});
+    return asc ? c : -c;
+  });
+  rows.forEach(r => tbody.appendChild(r));
+});
+</script>
+```
+
+## Scaling the objective {#sec-scaling}
+
+The objective (−2 log-likelihood on the deviance scale) is not comparable across models, so each trace is rescaled.
+Two scalings are used.
+
+1. As requested, the objective $f_k$ at iteration $k$ is divided by the final objective of *the same run*, $\hat f$, i.e. `optsum.fmin`.
+   Because $f_k/\hat f$ is within a few parts per million of 1 for most of a run, it is plotted as $f_k/\hat f - 1$ on a logarithmic axis.
+   The ratio is only meaningful when $\hat f > 0$; models with a non-positive optimum are flagged below.
+2. For the rate comparisons, the *best value so far* is compared with a common reference $f^*$, the smallest objective any optimizer found for that model: the relative excess is
+   $$
+   \frac{\min_{j \le k} f_j - f^*}{|f^*|} .
+   $$
+   Unlike scaling (1), this does not reward a run that stopped early, since such a run's own final value is not $f^*$.
+
+Values are floored at $10^{-16}$ for the logarithmic axes.
+
+```{julia}
+#| label: scaling
+#| output: false
+const FLOOR = 1e-16
+
+# the reference optimum of each model is the best value evaluated by any optimizer
+fstar = combine(groupby(traces, :model), :objective => minimum => :fstar)
+summaries = leftjoin(summaries, fstar; on=:model)
+
+# innerjoin: a trace without a summary is from a run that is still in progress
+traces = innerjoin(traces,
+    select(summaries, :model, :optimizer, :dataset, :family, :ntheta, :n, :q, :fmin,
+        :fstar, :gradient, :tobj, :tgrad);
+    on=[:model, :optimizer])
+sort!(traces, [:model, :optimizer, :eval])
+transform!(groupby(traces, [:model, :optimizer]),
+    :objective => (f -> accumulate(min, f)) => :best)
+traces.ratio = traces.objective ./ traces.fmin
+traces.ratio_m1 = max.(traces.ratio .- 1, FLOOR)
+traces.excess = max.((traces.best .- traces.fstar) ./ abs.(traces.fstar), FLOOR)
+# estimated cost so far, in seconds: evaluations times the cost of one evaluation
+traces.work = traces.eval .* ifelse.(traces.gradient, traces.tgrad, traces.tobj)
+
+summaries.excess = (summaries.fmin .- summaries.fstar) ./ abs.(summaries.fstar)
+nonpositive = unique(summaries.model[summaries.fstar .<= 0])
+nothing
+```
+
+```{julia}
+#| label: nonpositive
+isempty(nonpositive) ? "No model has a non-positive optimum." :
+    "Models with a non-positive optimum, for which f/f̂ is not meaningful: " *
+    join(nonpositive, ", ")
+```
+
+## The model suite {#sec-suite}
+
+The real-data models are ladders of increasing complexity on each dataset: one or more intercepts, then `zerocorr` terms, then full covariance matrices.
+The `elp_ldt_s*` models fit one model to nested subject subsamples of the English Lexicon Project lexical-decision data, so that $n$ grows at fixed structure.
+The simulated models `sim_k{k}_m{m}_r{r}` are crossed designs of $m$ subjects × $m$ items with $r$ observations per cell and $k$-dimensional random effects on both factors ($n_\theta = k(k+1)$): along $m$ both $n$ and $q$ grow, along $r$ only $n$ grows.
+
+```{julia}
+#| label: suite
+suite = unique(select(summaries, :model, :dataset, :family, :n, :p, :ntheta, :nterms, :q,
+    :note))
+sort!(suite, [:family, :dataset, :ntheta, :n])
+sortable(suite)
+```
+
+## Convergence traces {#sec-traces}
+
+Select a model from the menu to show its traces; the menu groups the models by dataset and orders them by $n_\theta$ and $n$.
+The left panel is the requested scaling, the objective relative to the run's own final value; the right panel is the best-so-far relative excess over the common reference.
+The x axis is the iteration, on a logarithmic scale because the derivative-free optimizers can take orders of magnitude more iterations than the gradient-based ones.
+An iteration here is one entry of `optsum.fitlog`, i.e. one evaluation of the objective, which for a gradient-based optimizer includes the gradient; line-search trial points count as iterations.
+
+```{julia}
+#| label: traceplot-def
+#| output: false
+const RATIO_LABEL = "f/f̂ − 1 (own final)"
+const EXCESS_LABEL = "best-so-far excess over f*"
+const SUPERSCRIPTS = Dict(zip("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+superscript(i::Integer) = map(c -> SUPERSCRIPTS[c], string(i))
+
+# ticks at the integer powers of 10; Makie drops those outside the axis limits
+function DECADES(lo, hi)
+    e = floor(Int, log10(lo)):ceil(Int, log10(hi))
+    return (exp10.(e), ["10" * superscript(i) for i in e])
+end
+
+function traceplot(model)
+    d = traces[traces.model .== model, :]
+    long = vcat(
+        insertcols!(copy(d), :value => d.ratio_m1, :measure => RATIO_LABEL),
+        insertcols!(copy(d), :value => d.excess, :measure => EXCESS_LABEL))
+    plt = data(long) *
+          mapping(:eval => "iteration", :value => "";
+              color=:optimizer => optsorter => "optimizer",
+              col=:measure => sorter(RATIO_LABEL, EXCESS_LABEL) => "") *
+          visual(Lines; linewidth=1.2)
+    return draw(plt, scales(; Color=(; palette=:tab10));
+        axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+        facet=(; linkyaxes=:none),
+        figure=(; size=(1000, 420)))
+end
+
+"""
+    plotpicker(id, plots)
+
+A `<select>` menu together with one embedded PNG per entry, of which only the
+selected one is shown.  `plots` is a vector of `(group, label, figure)`; entries
+are grouped in the menu by `group`, in order of appearance.
+"""
+function plotpicker(id, plots)
+    io = IOBuffer()
+    print(io, "<div class=\"plot-picker\" id=\"", id, "\"><select class=\"form-select\" ",
+        "onchange=\"this.parentNode.querySelectorAll('img').forEach((im, i) => ",
+        "im.style.display = (String(i) === this.value) ? '' : 'none')\">")
+    groups = unique(first.(plots))
+    for g in groups
+        print(io, "<optgroup label=\"", htmlescape(g), "\">")
+        for (i, (gi, label, _)) in enumerate(plots)
+            gi == g || continue
+            print(io, "<option value=\"", i - 1, "\"", i == 1 ? " selected" : "", ">",
+                htmlescape(label), "</option>")
+        end
+        print(io, "</optgroup>")
+    end
+    print(io, "</select>")
+    for (i, (_, label, fig)) in enumerate(plots)
+        print(io, "<img alt=\"", htmlescape(label), "\" src=\"data:image/png;base64,",
+            pngdata(fig), "\"", i == 1 ? "" : " style=\"display:none\"", ">")
+    end
+    print(io, "</div>")
+    return HTML(String(take!(io)))
+end
+nothing
+```
+
+```{julia}
+#| label: traces
+plotpicker("trace-picker",
+    [(r.dataset, "$(r.model)  (nθ = $(r.ntheta), n = $(r.n))", traceplot(r.model))
+     for r in eachrow(suite)])
+```
+
+## Iterations to convergence versus nθ {#sec-ntheta}
+
+The number of iterations an optimizer needs to bring the best-so-far relative excess below a tolerance $\tau$ summarizes its convergence rate.
+Runs that never reach $\tau$ are omitted from the plots and appear in @sec-failures.
+Relative excess $10^{-8}$ corresponds to an absolute deviance difference of $10^{-8}\,|f^*|$, roughly $10^{-4}$ to $10^{-2}$ for most models here, which is well below any difference of statistical interest.
+
+```{julia}
+#| label: hitting
+#| output: false
+const TAUS = [1e-4, 1e-6, 1e-8]
+
+function hitting(tbl, τ)
+    out = combine(groupby(tbl, [:model, :optimizer])) do g
+        i = findfirst(<=(τ), g.excess)
+        return (; evals=isnothing(i) ? missing : g.eval[i],
+            work=isnothing(i) ? missing : g.work[i])
+    end
+    out.tau .= τ
+    return out
+end
+
+hits = reduce(vcat, (hitting(traces, τ) for τ in TAUS))
+hits = leftjoin(hits,
+    select(summaries, :model, :optimizer, :dataset, :family, :n, :ntheta, :q,
+        :gradient, :tobj, :tgrad);
+    on=[:model, :optimizer])
+hits.taulabel = map(τ -> "τ = " * @sprintf("%.0e", τ), hits.tau)
+reached = dropmissing(hits, :evals)
+nothing
+```
+
+```{julia}
+#| label: fig-evals-ntheta
+#| fig-cap: "Iterations needed to reach relative excess τ, against the number of covariance parameters."
+plt = data(reached) *
+      mapping(:ntheta => "nθ", :evals => "iterations";
+          color=:optimizer => optsorter => "optimizer",
+          col=:taulabel => "", row=:family => "") *
+      visual(Scatter; markersize=7, alpha=0.7)
+draw(plt, scales(; Color=(; palette=:tab10));
+    axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(1100, 650)))
+```
+
+The power-law exponent $b$ in $\text{iterations} \approx a \, n_\theta^{\,b}$, fitted by least squares on the log scale over all models (real and simulated) that reached $\tau = 10^{-6}$, quantifies the asymptotic growth.
+A derivative-free quadratic-model method needs $O(n_\theta^2)$ evaluations just to build its model, so $b \approx 2$ is expected there, while a quasi-Newton method should grow much more slowly.
+
+```{julia}
+#| label: tbl-slopes
+function powerfit(x, y)
+    X = [ones(length(x)) log.(x)]
+    a, b = X \ log.(y)
+    return (; a=exp(a), b)
+end
+
+slopes = combine(groupby(filter(r -> r.tau == 1e-6, reached), :optimizer)) do g
+    length(unique(g.ntheta)) < 3 && return (; models=nrow(g), a=NaN, b=NaN)
+    return merge((; models=nrow(g)), powerfit(g.ntheta, g.evals))
+end
+sort!(slopes, :optimizer; by=o -> findfirst(==(o), optorder))
+sortable(slopes)
+```
+
+## Cost to convergence versus n {#sec-n}
+
+Iteration counts depend mostly on $n_\theta$ and the shape of the objective, but the cost of one evaluation depends on $n$ and on the structure of `L`.
+The estimated time to reach $\tau = 10^{-6}$ is the number of evaluations times the cost of one evaluation at the optimum (`tobj` for the derivative-free optimizers, `tgrad` for the gradient-based ones, which includes the objective).
+The simulated ladders separate the two kinds of growth: along $r$ ($m = 50$) only $n$ grows, along $m$ both $n$ and $q$ grow.
+
+```{julia}
+#| label: fig-cost-n
+#| fig-cap: "Estimated time to relative excess 10⁻⁶ against n, simulated models, by random-effects dimension k."
+sim = filter(r -> r.tau == 1e-6 && r.family == "sim", reached)
+if isempty(sim)
+    "No simulated model has reached τ = 1e-6 in the results so far."
+else
+sim.k = parse.(Int, getindex.(match.(r"_k(\d+)_", sim.model), 1))
+sim.ladder = ifelse.(occursin.("_r1", sim.model) .& .!occursin.("m50_r1", sim.model),
+    "m grows (r = 1)", "r grows (m = 50)")
+# m = 50, r = 1 belongs to both ladders
+both = filter(r -> occursin("m50_r1", r.model), sim)
+both.ladder .= "m grows (r = 1)"
+sim = sort!(vcat(sim, both), [:optimizer, :k, :ladder, :n])  # lines join points in row order
+sim.k = string.("k = ", sim.k)
+plt = data(sim) *
+      mapping(:n => "n", :work => "estimated seconds to τ = 1e-6";
+          color=:optimizer => optsorter => "optimizer",
+          col=:k => "", row=:ladder => "") *
+      visual(ScatterLines; markersize=6)
+draw(plt, scales(; Color=(; palette=:tab10));
+    axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(1200, 600)))
+end
+```
+
+```{julia}
+#| label: fig-cost-n-real
+#| fig-cap: "Estimated time to relative excess 10⁻⁶ against n, real-data models."
+realhits = filter(r -> r.tau == 1e-6 && r.family == "real", reached)
+if isempty(realhits)
+    "No real-data model has reached τ = 1e-6 in the results so far."
+else
+plt = data(realhits) *
+      mapping(:n => "n", :work => "estimated seconds to τ = 1e-6";
+          color=:optimizer => optsorter => "optimizer",
+          col=:gradient => renamer(false => "derivative-free", true => "gradient-based")) *
+      visual(Scatter; markersize=7, alpha=0.7)
+draw(plt, scales(; Color=(; palette=:tab10));
+    axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(1100, 450)))
+end
+```
+
+The break-even between the two families is set by the ratio of the cost of a gradient evaluation to the cost of an objective evaluation, which depends on the structure of `L` rather than on $n$ alone.
+
+```{julia}
+#| label: fig-gradratio
+#| fig-cap: "Cost of one gradient evaluation relative to one objective evaluation, at the optimum."
+costs = combine(groupby(summaries, [:model, :family, :dataset, :n, :ntheta, :q]),
+    :tobj => median => :tobj, :tgrad => median => :tgrad)
+costs.ratio = costs.tgrad ./ costs.tobj
+plt = data(costs) *
+      mapping(:n => "n", :ratio => "t(gradient) / t(objective)";
+          color=:ntheta => log10 => "log₁₀ nθ", marker=:family) *
+      visual(Scatter; markersize=9)
+draw(plt; axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(800, 450)))
+```
+
+## Speed-up of the best gradient-based over the best derivative-free optimizer {#sec-speedup}
+
+```{julia}
+#| label: tbl-speedup
+best(g, grad) = (w = skipmissing(g.work[g.gradient .== grad]);
+    isempty(w) ? missing : minimum(w))
+speedup = combine(groupby(filter(r -> r.tau == 1e-6, hits),
+    [:model, :family, :n, :ntheta])) do g
+    df, ld = best(g, false), best(g, true)
+    return (; derivfree_s=df, gradient_s=ld,
+        speedup=(ismissing(df) || ismissing(ld)) ? missing : df / ld)
+end
+sort!(speedup, [:ntheta, :n])
+sortable(speedup)
+```
+
+## Final accuracy and failures {#sec-failures}
+
+The number of evaluations and the relative excess of the returned optimum for every run.
+Click a column header to sort by it; click again to reverse the order.
+A relative excess above $10^{-6}$ means the optimizer stopped (by its own criteria) noticeably above the best value any optimizer found.
+
+```{julia}
+#| label: tbl-evals
+wide = unstack(select(summaries, :model, :ntheta, :n, :optimizer, :feval),
+    [:model, :ntheta, :n], :optimizer, :feval)
+sort!(wide, [:ntheta, :n])
+select!(wide, :model, :ntheta, :n, intersect(optorder, names(wide))...)
+sortable(wide)
+```
+
+```{julia}
+#| label: tbl-excess
+exc = select(summaries, :model, :ntheta, :optimizer, :excess => ByRow(x -> max(x, 0.0)) => :excess)
+wideexc = unstack(exc, [:model, :ntheta], :optimizer, :excess)
+sort!(wideexc, [:ntheta, :model])
+select!(wideexc, :model, :ntheta, intersect(optorder, names(wideexc))...)
+sortable(wideexc)
+```
+
+Runs that hit a limit, failed, or stopped with relative excess above $10^{-6}$:
+
+```{julia}
+#| label: tbl-problems
+problems = filter(summaries) do r
+    return r.returnvalue in ("MAXTIME_REACHED", "MAXEVAL_REACHED", "MAXFUN_REACHED",
+        "FAILURE", "ROUNDOFF_LIMITED") || !isempty(r.failed) || r.excess > 1e-6
+end
+sortable(select(problems, :model, :optimizer, :ntheta, :n, :feval, :returnvalue, :excess,
+    :maxgrad, :time, :failed))
+```
+
+## Environment {#sec-environment}
+
+```{julia}
+#| label: environment
+sortable(unique(select(summaries, :julia, :commit, :blasthreads, :ftol_rel, :ftol_abs,
+    :xtol_rel, :rhoend, :maxtime, :maxfeval)))
+```
