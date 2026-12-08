@@ -49,7 +49,7 @@ using Statistics: median
 
 CairoMakie.activate!(; type="png", px_per_unit=1)
 
-const RESULTS = joinpath(pwd(), "optimizer_convergence")
+const RESULTS = joinpath(@__DIR__, "optimizer_convergence")
 
 function readall(suffix)
     files = [joinpath(r, f) for (r, _, fs) in walkdir(RESULTS) for f in fs
