@@ -433,6 +433,68 @@ data(dat) *
 This is a somewhat simplified assumption, as the relative evaluation time depends on both the number of observations and the structure of L.
 Additionally, the computation of the gradient takes considerably more memory, which itself may also have a time cost in constrained systems.
 
+## Singular fits {#sec-singular}
+
+Below, a model counts as singular when the majority of its runs ended in a singular fit.
+Whether singularity slows convergence does not split along derivative-free versus gradient-based; it depends on the individual optimizer.
+
+The cleanest comparison is the pair of simulated designs that differ only in the number of levels, $m = 25$ and $m = 50$ (both with $r = 1$), for those $k$ where the smaller design is singular and the larger is not: with $k \ge 4$, 25 levels are too few to support a $k \times k$ covariance matrix.
+The ratio is the number of iterations to $\tau = 10^{-6}$ on the singular design divided by that on the nonsingular design.
+The smaller design also has less data, so the ratio is not purely an effect of singularity.
+
+```{julia}
+#| label: tbl-singular-pairs
+modelsingular = combine(groupby(summaries, :model),
+    :singular => (s -> 2 * count(s) > length(s)) => :msingular)
+issingular = Dict(zip(modelsingular.model, modelsingular.msingular))
+at6 = filter(r -> r.tau == 1e-6, hits)
+iters(model) = Dict(zip(at6.optimizer[at6.model .== model], at6.evals[at6.model .== model]))
+
+pairs6 = DataFrame()
+for k in sort!(unique(parse.(Int, getindex.(filter(!isnothing,
+        match.(r"^sim_k(\d+)_", summaries.model)), 1))))
+    small, large = "sim_k$(k)_m25_r1", "sim_k$(k)_m50_r1"
+    get(issingular, small, false) && !get(issingular, large, true) || continue
+    s, l = iters(small), iters(large)
+    for o in optorder
+        haskey(s, o) && haskey(l, o) || continue
+        push!(pairs6, (; k, optimizer=o, singular_m25=s[o], nonsingular_m50=l[o],
+            ratio=s[o] / l[o]); promote=true)
+    end
+end
+if isempty(pairs6)
+    "No simulated design pair with a singular m = 25 and a nonsingular m = 50 fit in the results so far."
+else
+    sortable(pairs6)
+end
+```
+
+Over all models, the effect of singularity at fixed $n_\theta$ is estimated per optimizer by the least-squares fit $\log(\text{iterations}) \approx \alpha + b \log n_\theta + \gamma\,[\text{singular}]$ to the runs that reached $\tau = 10^{-6}$; the table shows the factor $e^\gamma$.
+Singular models are few and mostly large real-data models, so this estimate is confounded with dataset and model structure.
+Runs that never reach $\tau$ cannot enter the fit, so the table also gives the fraction of such runs among singular and nonsingular models.
+
+```{julia}
+#| label: tbl-singular-effect
+at6.msingular = [issingular[m] for m in at6.model]
+singeffect = combine(groupby(at6, :optimizer)) do g
+    d = dropmissing(g, :evals)
+    unreached(mask) = any(mask) ? count(ismissing, g.evals[mask]) / count(mask) : NaN
+    X = [ones(nrow(d)) log.(d.ntheta) d.msingular]
+    ok = nrow(d) > 3 && any(d.msingular) && !all(d.msingular)
+    c = ok ? X \ log.(d.evals) : fill(NaN, 3)
+    return (; singular_models=count(g.msingular), nonsingular_models=count(!, g.msingular),
+        b=c[2], singular_factor=exp(c[3]),
+        unreached_singular=unreached(g.msingular),
+        unreached_nonsingular=unreached(.!g.msingular))
+end
+sort!(singeffect, :optimizer; by=o -> findfirst(==(o), optorder))
+sortable(singeffect)
+```
+
+A plausible explanation, not verified here, is how each method handles the active bound $\theta_j \ge 0$.
+COBYLA treats the bounds as general linear constraints and MMA approaches them through conservative approximations; both can creep slowly toward an active bound.
+In absolute terms the gradient-based optimizers remain far cheaper on singular models: tens of iterations against hundreds to thousands.
+
 ## Cost to convergence versus n {#sec-n}
 
 Iteration counts depend mostly on $n_\theta$ and the shape of the objective, but the cost of one evaluation depends on $n$ and on the structure of `L`.
