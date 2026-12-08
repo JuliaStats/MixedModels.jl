@@ -374,6 +374,50 @@ sort!(slopes, :optimizer; by=o -> findfirst(==(o), optorder))
 sortable(slopes)
 ```
 
+We can plot out the estimated growth based on these:
+
+```{julia}
+dat = repeat(slopes, 100)
+dat[!, :n_theta] = repeat(1:100, inner=nrow(slopes))
+transform!(dat, [:a, :b, :n_theta] => ByRow((a, b, n) -> a * n^b) => :iter)
+transform!(dat, :optimizer => ByRow(x -> split(x, ':')) => [:implementation, :algorithm])
+transform!(dat, :algorithm => ByRow(x -> startswith(x, "LD_") ? true : false) => "grad")
+transform!(dat, :algorithm => ByRow(x -> uppercase(last(split(x, '_')))) => :algorithm)
+```
+
+```{julia}
+data(dat) *
+    mapping(:n_theta, :iter;
+            color=:algorithm,
+            # marker=:grad,
+            marker=:implementation) *
+    visual(ScatterLines) |>
+    draw(; figure=(; size=(800, 600)),
+         axis=(; xscale=log10, yscale=log10),
+         legend=(; position=:bottom,
+                 tellwidth=false))
+```
+
+If we assume that the gradient-based optimization takes 10x as much time at each iteration (see below), then we can estimate fit time:
+
+```{julia}
+transform!(dat,
+           [:iter, :grad] => ByRow((iter, grad) -> (10^grad) *iter) => :time)
+data(dat) *
+    mapping(:n_theta, :time;
+            color=:algorithm,
+            # marker=:grad,
+            marker=:implementation) *
+    visual(ScatterLines) |>
+    draw(; figure=(; size=(800, 600)),
+         axis=(; xscale=log10, yscale=log10),
+         legend=(; position=:bottom,
+                 tellwidth=false))
+```
+
+This is a somewhat simplified assumption, as the relative evaluation time depends on both the number of observations and the structure of L.
+Additionally, the computation of the gradient takes considerably more memory, which itself may also have a time cost in constrained systems.
+
 ## Cost to convergence versus n {#sec-n}
 
 Iteration counts depend mostly on $n_\theta$ and the shape of the objective, but the cost of one evaluation depends on $n$ and on the structure of `L`.
