@@ -174,12 +174,12 @@ document.addEventListener("click", function (e) {
 The objective (−2 log-likelihood on the deviance scale) is not comparable across models, so each trace is rescaled.
 Two scalings are used.
 
-1. As requested, the objective $f_k$ at iteration $k$ is divided by the final objective of *the same run*, $\hat f$, i.e. `optsum.fmin`.
-   Because $f_k/\hat f$ is within a few parts per million of 1 for most of a run, it is plotted as $f_k/\hat f - 1$ on a logarithmic axis.
+1. As requested, the objective $f_i$ at iteration $i$ is divided by the final objective of *the same run*, $\hat f$, i.e. `optsum.fmin`.
+   Because $f_i/\hat f$ is within a few parts per million of 1 for most of a run, it is plotted as $f_i/\hat f - 1$ on a logarithmic axis.
    The ratio is only meaningful when $\hat f > 0$; models with a non-positive optimum are flagged below.
 2. For the rate comparisons, the *best value so far* is compared with a common reference $f^*$, the smallest objective any optimizer found for that model: the relative excess is
    $$
-   \frac{\min_{j \le k} f_j - f^*}{|f^*|} .
+   \frac{\min_{j \le i} f_j - f^*}{|f^*|} .
    $$
    Unlike scaling (1), this does not reward a run that stopped early, since such a run's own final value is not $f^*$.
 
@@ -378,7 +378,9 @@ sortable(slopes)
 
 Iteration counts depend mostly on $n_\theta$ and the shape of the objective, but the cost of one evaluation depends on $n$ and on the structure of `L`.
 The estimated time to reach $\tau = 10^{-6}$ is the number of evaluations times the cost of one evaluation at the optimum (`tobj` for the derivative-free optimizers, `tgrad` for the gradient-based ones, which includes the objective).
-The simulated ladders separate the two kinds of growth: along $r$ ($m = 50$) only $n$ grows, along $m$ both $n$ and $q$ grow.
+The simulated ladders separate the two kinds of growth.
+A simulated design crosses $m$ subjects with $m$ items, with $r$ observations per subject × item cell and $k$-dimensional random effects on both factors, so $n = r m^2$ and $q = 2km$.
+Along $r$ ($m = 50$; $r = 1, 4, 16, 64$) only $n$ grows; along $m$ ($r = 1$; $m = 25, 50, 100, 200$) both $n$ and $q$ grow.
 
 ```{julia}
 #| label: fig-cost-n
