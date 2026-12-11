@@ -12,7 +12,7 @@ Generalized linear mixed-effects model representation
   struct. It is `nothing` when ϕ is plugged in from the Pearson moment estimator
   (`fast=true`), when ϕ is fixed a priori, and for families without a dispersion
   parameter. It holds a value when ϕ is a free parameter of the outer optimization
-  (`fast=false` with a dispersion family). See [`_dispersion`](@ref).
+  (`fast=false` with a dispersion family). See [`dispersion`](@ref).
 - `b`: similar to `u`, equivalent to `broadcast!(*, b, LMM.Λ, u)`
 - `u`: a vector of matrices of random effects
 - `u₀`: similar to `u`.  Used in the PIRLS algorithm if step-halving is needed.
@@ -136,17 +136,14 @@ Adaptive Gauss-Hermite quadrature with `nAGQ > 1` is only available for models
 with a single, scalar random-effects term.
 
 If the distribution `D` does not have a scale parameter the Laplace approximation
-is the squared length of the conditional modes, ``u``, plus the determinant
-of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
+is the squared length of the conditional modes, ``u``, plus the logarithm of the
+determinant of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
 
-For distributions with a dispersion parameter ``ϕ``, the value of ϕ comes from
-`_dispersion` and is shared with `dispersion` and `loglikelihood`, so the three
-always agree. Depending on how the model was fit, that is either a free parameter
-of the outer optimization (`fast=false`) or the Pearson moment estimator
-``(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / n`` at the current state (`fast=true`),
-where ``n`` is `nobs(m)` or, for frequency weights, the sum of the weights,
-which equals ``pwrss(m) / nobs(m)`` once PIRLS has converged in an unweighted model. See the internal `_laplace_deviance` and
-`_agq_deviance` for the exact expressions.
+For distributions with a dispersion parameter ``ϕ``, the Laplace approximation is
+negative twice the conditional log-likelihood of the response, plus the squared length of
+the conditional modes divided by ϕ, plus the same log-determinant. The value of ϕ is the
+one returned by [`dispersion`](@ref) and is also used by `loglikelihood`, so the three
+always agree.
 """
 function StatsAPI.deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1) where {T}
     nAGQ == 1 && return _laplace_deviance(m)
@@ -378,6 +375,26 @@ function deviance!(m::GeneralizedLinearMixedModel, nAGQ=1)
     return deviance(m, nAGQ)
 end
 
+"""
+    dispersion(m::MixedModel, sqr::Bool=false)
+
+Return the estimate of the scale parameter σ = √ϕ or, if `sqr` is `true`, of the
+dispersion parameter ϕ = σ².
+
+For a [`LinearMixedModel`](@ref), these are the residual standard deviation and variance.
+
+For a [`GeneralizedLinearMixedModel`](@ref) without a dispersion parameter, the value is 1.
+Otherwise, ϕ is
+
+  - the value specified with the `σ` keyword argument, if any,
+  - the maximum-likelihood estimate from optimizing ϕ jointly with β and θ, if the model was
+    fit with `fast=false`, or
+  - the Pearson moment estimate, if the model was fit with `fast=true`. This is the sum of
+    the squared Pearson residuals and the squared length of the conditional modes, `u`,
+    divided by the number of observations (by the sum of the weights for frequency weights).
+
+See also [`sdest`](@ref), [`varest`](@ref).
+"""
 function GLM.dispersion(m::GeneralizedLinearMixedModel{T}, sqr::Bool=false) where {T}
     dispersion_parameter(m) || return one(T)
     # Either the Pearson moment estimator pwrss/n (which matches lme4's `sigma()`
@@ -605,6 +622,17 @@ function StatsAPI.fit!(
     return m
 end
 
+"""
+    fitted(m::MixedModel)
+
+Return the fitted values, i.e. the estimated conditional mean of the response given the
+random effects evaluated at their conditional modes.
+
+For a [`GeneralizedLinearMixedModel`](@ref), these are on the scale of the response and not
+of the linear predictor.
+
+See also [`predict`](@ref).
+"""
 StatsAPI.fitted(m::GeneralizedLinearMixedModel) = m.resp.mu
 
 function GeneralizedLinearMixedModel(
@@ -1075,7 +1103,7 @@ Set the parameter vector, `:βθ`, of `m` to `v`.
 
 `v` may carry one further element, `log(ϕ)`, after `θ`.  That element is recognized
 by the length of `v` alone, `length(β) + length(θ) + 1`; it makes ϕ a free parameter of
-the outer optimization (see [`_dispersion`](@ref)) and is only allowed for a family with
+the outer optimization (see [`dispersion`](@ref)) and is only allowed for a family with
 a dispersion parameter whose ϕ is not fixed a priori.  A `v` without it leaves `m.ϕ[]`
 unchanged.
 """
