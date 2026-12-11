@@ -121,6 +121,32 @@ end
             @test gmsim.σ ≈ gm.σ rtol = 0.25
         end
 
+        # refitting simulated data uses the same estimator of ϕ as the original fit
+        for fast in (true, false)
+            gm = fit(
+                MixedModel, @formula(reaction ~ 1 + days + (1 | subj)), sleepstudy,
+                Gamma(), LogLink(); fast, progress=false)
+            gmsim = simulate!(StableRNG(42), deepcopy(gm))
+            gmfit = refit!(deepcopy(gmsim); progress=false)
+            @test isnothing(gmfit.ϕ[]) == isnothing(gm.ϕ[]) == fast
+            @test length(gmfit.optsum.final) == length(gm.optsum.final)
+            # an explicit `fast` still wins
+            @test isnothing(refit!(deepcopy(gmsim); fast=!fast, progress=false).ϕ[]) != fast
+            boot = parametricbootstrap(StableRNG(42), 2, gm; progress=false)
+            @test isequal(first(boot.fits).σ, gmfit.σ)
+            # and so do the replicates after the first
+            @test isequal(
+                last(boot.fits).objective,
+                let rng = StableRNG(42), g = deepcopy(gm)
+                    for _ in 1:2
+                        simulate!(rng, g; gm.β, gm.σ, gm.θ)
+                        refit!(g; fast, progress=false)
+                    end
+                    g.objective
+                end,
+            )
+        end
+
         # parametricbootstrap rides on simulate!, so it works now too.  The
         # random effects must be scaled by σ when simulating (b = σΛu): without
         # that they would be too large by 1/σ ≈ 12 here, and θ̂ would come back
