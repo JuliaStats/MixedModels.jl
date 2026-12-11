@@ -95,6 +95,20 @@ end
         @test MixedModels._rand_dist(Poisson(), μ, missing) == Poisson(μ)
     end
 
+    @testset "weights only matter for the binomial" begin
+        # other families used to have the simulated response divided by the weights
+        sleepstudy = Tables.columntable(dataset(:sleepstudy))
+        form = @formula(reaction ~ 1 + days + (1 | subj))
+        wts = fill(4.0, length(sleepstudy.reaction))
+        for (d, l) in ((Gamma(), LogLink()), (Normal(), SqrtLink()), (Poisson(), LogLink()))
+            y = round.(sleepstudy.reaction)
+            gm = fit(MixedModel, form, (; sleepstudy..., reaction=y), d, l;
+                weights=wts, fast=true, progress=false)
+            @test mean(simulate(StableRNG(42), gm)) ≈ mean(y) rtol = 0.1
+        end
+        @test MixedModels._rand(StableRNG(42), Binomial(), 0.5, missing, 4) in 0:0.25:1
+    end
+
     @testset "dispersion families" begin
         # #206: these used to throw
         # ArgumentError("Families with a dispersion parameter not yet supported")

@@ -74,14 +74,16 @@ possible to avoid creating multiple `Distribution` objects.
 Note that `n` is the `n` parameter for the Binomial distribution,
 *not* the number of draws from the RNG. It is then used to change the
 random draw (an integer in [0, n]) into a probability (a float in [0,1]).
+It is ignored for all other distributions.
 
 `scale` is the standard deviation σ, so the dispersion parameter is `ϕ = σ²`.
 It is `missing` exactly for those families that have no dispersion parameter,
 where the location determines the variance on its own.
 """
 function _rand(rng::AbstractRNG, d::Distribution, location, scale=missing, n=1)
-    dist = d isa Binomial ? Binomial(Int(n), location) : _rand_dist(d, location, scale)
-    return rand(rng, dist) / n
+    # only for the binomial is the response a proportion, i.e. a draw divided by n
+    d isa Binomial && return rand(rng, Binomial(Int(n), location)) / n
+    return float(rand(rng, _rand_dist(d, location, scale)))
 end
 
 """
