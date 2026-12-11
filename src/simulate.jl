@@ -138,8 +138,9 @@ Unlike `predict`, there is no `type` parameter for `GeneralizedLinearMixedModel`
 because the noise term in the model and simulation is always on the response
 scale.
 
-The `wts` argument is currently ignored except for `GeneralizedLinearMixedModel`
-models with a `Binomial` distribution.
+The weights of `m` are ignored except for a `GeneralizedLinearMixedModel` with a `Binomial`
+distribution or with `weighttype=:precision`. The weights are always ignored when `newdata`
+is specified.
 
 !!! note
     Note that `simulate!` methods with a `y::AbstractVector` as the first argument
@@ -299,7 +300,9 @@ function _simulate!(
     # convert to the distribution / add in noise
     @inbounds for (idx, val) in enumerate(μ)
         n = isempty(m.wt) ? 1 : m.wt[idx]
-        y[idx] = _rand(rng, d, val, σ, n)
+        # with precision weights, the dispersion of an observation is ϕ / w
+        scale = m.weighttype == :precision ? σ / sqrt(T(n)) : σ
+        y[idx] = _rand(rng, d, val, scale, n)
     end
 
     return y

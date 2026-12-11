@@ -7,7 +7,7 @@ using StableRNGs
 using Tables
 using Test
 
-using GLM: Link, glm, glmvar
+using GLM: Link, PowerLink, glm, glmvar
 using JSON: JSON
 using LinearAlgebra: LowerTriangular
 using MixedModelsDatasets: dataset
@@ -676,6 +676,88 @@ end
             @test dispersion(gmw, true) ≈ dispersion(gmr, true) rtol = 1.0e-2
             @test stderror(gmw) ≈ stderror(gmr) rtol = 1.0e-2
         end
+    end
+
+    @testset "precision weights" begin
+        wform = @formula(reaction ~ 1 + days + (1 | subj))
+        wts = repeat([0.5, 2.0, 3.0]; outer=60)
+        glmmfit(args...; kwargs...) =
+            fit(MixedModel, wform, dat, args...; weighttype=:precision, progress=false,
+                kwargs...)
+
+        @testset "$(nameof(typeof(d))), fast=$fast" for (d, l) in (
+                (Gamma(), LogLink()), (InverseGaussian(), LogLink()), (Normal(), SqrtLink())
+            ), fast in (true, false)
+
+            gm = glmmfit(d, l; weights=wts, fast)
+            @test gm.weighttype == :precision
+            @test deviance(gm) ≈ -2 * loglikelihood(gm)
+            @test MixedModels._agq_deviance(gm, 1) ≈ MixedModels._laplace_deviance(gm)
+            # only relative weights matter: the scale is absorbed by ϕ
+            # (evaluated at matching parameters to avoid optimizer noise)
+            gm4 = GeneralizedLinearMixedModel(wform, dat, d, l;
+                weights=4 .* wts, weighttype=:precision)
+            x = copy(gm.optsum.final)
+            fast || (x[end] += log(4))
+            x[fast ? 1 : 3] /= 2
+            @test MixedModels.objective!(gm4, x; fast) ≈ deviance(gm) rtol = 1.0e-6
+            @test gm4.β ≈ gm.β rtol = 1.0e-4
+            @test dispersion(gm4, true) ≈ 4 * dispersion(gm, true) rtol = 1.0e-4
+            @test stderror(gm4) ≈ stderror(gm) rtol = 1.0e-4
+            # and unit weights are the same as no weights
+            gm1 = glmmfit(d, l; weights=ones(180), fast)
+            gm0 = fit(MixedModel, wform, dat, d, l; fast, progress=false)
+            @test deviance(gm1) ≈ deviance(gm0)
+            @test dispersion(gm1) ≈ dispersion(gm0) rtol = 1.0e-3
+        end
+
+        # same as the LMM: PowerLink(1) is the identity, but isn't an IdentityLink
+        lmm = fit(MixedModel, wform, dat; weights=wts, progress=false)
+        for fast in (true, false)
+            gm = glmmfit(Normal(), PowerLink(1.0); weights=wts, fast)
+            @test deviance(gm) ≈ objective(lmm) rtol = 1.0e-6
+            @test gm.β ≈ lmm.β rtol = 1.0e-3
+            @test abs.(gm.θ) ≈ lmm.θ rtol = 1.0e-2
+            @test gm.σ ≈ lmm.σ rtol = 1.0e-2
+            @test stderror(gm) ≈ stderror(lmm) rtol = 1.0e-2
+        end
+
+        # AGQ against numerical integration of the likelihood over the random effects
+        gm = glmmfit(Gamma(), LogLink(); weights=wts, nAGQ=9)
+        ϕ, η, refs = dispersion(gm, true), gm.X * gm.β, only(gm.reterms).refs
+        sdb = sqrt(ϕ) * abs(only(gm.θ))
+        grid = range(-8 * sdb, 8 * sdb; length=10_001)
+        ll = sum(1:18) do s
+            idx = findall(==(s), refs)
+            lf = map(grid) do b
+                return logpdf(Normal(0, sdb), b) + sum(idx) do i
+                    return logpdf(Gamma(wts[i] / ϕ, exp(η[i] + b) * ϕ / wts[i]), gm.y[i])
+                end
+            end
+            mx = maximum(lf)
+            return mx + log(sum(x -> exp(x - mx), lf) * step(grid))
+        end
+        @test deviance(gm) ≈ -2 * ll rtol = 1.0e-8
+
+        # the interpretation of the weights survives a refit
+        @test refit!(deepcopy(gm); progress=false).weighttype == :precision
+
+        # the weights scale the dispersion of the simulated response
+        gm = glmmfit(Gamma(), LogLink(); weights=repeat([1.0, 100.0]; outer=90))
+        μ = exp.(gm.X * gm.β)
+        rng = StableRNG(42)
+        ys = [simulate(rng, deepcopy(gm); θ=[0.0]) for _ in 1:50]
+        for (offs, w) in ((1, 1), (2, 100))
+            r = reduce(vcat, [(y ./ μ)[offs:2:end] for y in ys])
+            @test mean(r) ≈ 1 rtol = 0.01
+            @test var(r) ≈ dispersion(gm, true) / w rtol = 0.1
+        end
+
+        @test_throws ArgumentError glmmfit(Gamma(), LogLink(); weights=0 .* wts)
+        @test_throws ArgumentError fit(
+            MixedModel, wform, dat, Gamma(), LogLink(); weighttype=:analytic, progress=false
+        )
+        @test_throws ArgumentError glmmfit(Poisson(), LogLink(); weights=wts)
     end
 
     @testset "AGQ with nAGQ=1 == Laplace" begin
