@@ -91,7 +91,11 @@ function StatsAPI.predict(
 )
     type in (:linpred, :response) || throw(ArgumentError("Invalid value for type: $(type)"))
     # want pivoted but not truncated
-    y = _predict(m.LMM, newdata, _pivotbeta(m, β; truncate=false); new_re_levels)
+    # the conditional modes must come from the GLMM: those of m.LMM correspond to
+    # its own fixed-effects solution, which need not match β (e.g. when fast=false)
+    y = _predict(
+        m.LMM, newdata, _pivotbeta(m, β; truncate=false); new_re_levels, ranefs=ranef(m)
+    )
 
     return type == :linpred ? y : broadcast!(Base.Fix1(linkinv, Link(m)), y, y)
 end
@@ -143,7 +147,10 @@ end
 
 # β is separated out here because m.β != m.LMM.β depending on how β is estimated for GLMM
 # also β should already be pivoted but NOT truncated in the rank deficient case
-function _predict(m::MixedModel{T}, newdata, β; new_re_levels) where {T}
+# ranefs are the conditional modes (on the original scale) from the original fit
+function _predict(
+    m::MixedModel{T}, newdata, β; new_re_levels, ranefs=ranef(m)
+) where {T}
     new_re_levels in (:population, :missing, :error) ||
         throw(ArgumentError("Invalid value for new_re_levels: $(new_re_levels)"))
 
@@ -177,7 +184,7 @@ function _predict(m::MixedModel{T}, newdata, β; new_re_levels) where {T}
     oldlevels = levels.(oldre)
     newlevels = levels.(newre)
     oldlevelidx = _level_index.(oldlevels)
-    blupsold = ranef(m)[oldreperm]
+    blupsold = ranefs[oldreperm]
 
     if new_re_levels == :error
         for (grp, known_levels, data_levels) in zip(grps, oldlevelidx, newlevels)

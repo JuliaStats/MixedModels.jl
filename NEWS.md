@@ -1,4 +1,4 @@
-MixedModels v5.14.0 Release Notes
+MixedModels v5.15.0 Release Notes
 ================================
 - GLMMs for families with a dispersion parameter (`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link) are now fitted correctly.  How ϕ is estimated depends on `fast`:
   - `fast=true` plugs in the Pearson moment estimator `ϕ̂ = pwrss(m) / nobs(m)`, which is the estimator lme4's `sigma()` uses.
@@ -14,6 +14,19 @@ MixedModels v5.14.0 Release Notes
 - `GeneralizedLinearMixedModel` has gained a `ϕ` field, a zero- or one-element vector holding the free dispersion parameter when there is one.  This changes the positional argument list of the (internal) default constructor.
 - `simulate`, `simulate!`, and hence `parametricbootstrap` now support families with a dispersion parameter, where they previously threw `ArgumentError("Families with a dispersion parameter not yet supported")`.  Responses are drawn from `Normal(μ, σ)`, `Gamma(1/ϕ, μϕ)`, or `InverseGaussian(μ, 1/ϕ)` as appropriate, these being the parameterizations whose variances match the variance function GLM.jl uses for the family.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
+
+MixedModels v5.14.0 Release Notes
+================================
+- `savereplicates` now stores the structure of the bootstrap (`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the Arrow file's metadata, so `restorereplicates(f)` (optionally with an eltype or `MixedModelFitCollection` subtype) restores a bootstrap without the model. Files written by earlier versions still require a model. `savereplicates` also gains a `compress` keyword argument, passed to `Arrow.write`. The version of MixedModels.jl that saved the replicates is also stored in the metadata and can be queried with the new function `savedversion`; restoring replicates saved by a newer version of MixedModels.jl gives a warning. The compat bound for Arrow is now v2: Arrow v1.6 cannot be installed together with JSON v1.6+ and `Arrow.write` in earlier Arrow v1 releases fails on Julia 1.10+.[#863]
+
+MixedModels v5.13.1 Release Notes
+================================
+- Fitting a `GeneralizedLinearMixedModel` or evaluating its `deviance` with `nAGQ > 1` now throws an informative `ArgumentError` unless the model has a single, scalar random-effects term.
+  Previously, this failed with an obscure error and, for `fast=false`, left the model in a state from which it could not be refit. [#936]
+- `ranef` for a `GeneralizedLinearMixedModel` now returns the conditional modes determined by PIRLS, i.e. those in the linear predictor.
+  Previously, it recomputed them from the working linear mixed model, whose fixed-effects solution need not match the fitted fixed effects.
+  For models fitted with `fast=false`, the returned values were inconsistent with the fitted values. [#935]
+- `predict(::GeneralizedLinearMixedModel, newdata)` now uses these conditional modes and so reproduces `fitted` when `newdata` is the original data, including for models with a transformed response, such as `(incid / hsz) ~ ...`. [#935]
 
 MixedModels v5.13.0 Release Notes
 ================================
@@ -866,6 +879,7 @@ Package dependencies
 [#858]: https://github.com/JuliaStats/MixedModels.jl/issues/858
 [#860]: https://github.com/JuliaStats/MixedModels.jl/issues/860
 [#861]: https://github.com/JuliaStats/MixedModels.jl/issues/861
+[#863]: https://github.com/JuliaStats/MixedModels.jl/issues/863
 [#864]: https://github.com/JuliaStats/MixedModels.jl/issues/864
 [#865]: https://github.com/JuliaStats/MixedModels.jl/issues/865
 [#867]: https://github.com/JuliaStats/MixedModels.jl/issues/867
@@ -894,5 +908,7 @@ Package dependencies
 [#918]: https://github.com/JuliaStats/MixedModels.jl/issues/918
 [#919]: https://github.com/JuliaStats/MixedModels.jl/issues/919
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
-[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
+[#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
+[#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936

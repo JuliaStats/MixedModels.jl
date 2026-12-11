@@ -68,20 +68,31 @@ function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
            a.fcnames == b.fcnames
 end
 
+const _BOOTSTRAP_METADATA_MIN_VERSION = v"5.14"
+
 """
+    restorereplicates(f)
+    restorereplicates(f, ftype::Type{<:AbstractFloat})
+    restorereplicates(f, ctype::Type{<:MixedModelFitCollection{S}})
     restorereplicates(f, m::MixedModel{T})
     restorereplicates(f, m::MixedModel{T}, ftype::Type{<:AbstractFloat})
     restorereplicates(f, m::MixedModel{T}, ctype::Type{<:MixedModelFitCollection{S}})
 
-Restore replicates from `f`, using `m` to create the desired subtype of [`MixedModelFitCollection`](@ref).
+Restore replicates from `f`, creating the desired subtype of [`MixedModelFitCollection`](@ref).
 
-`f` can be any entity supported by `Arrow.Table`. `m` does not have to be fitted, but it must have
+`f` can be any entity supported by `Arrow.Table`.
+
+Without a model, the structure of the collection (`λ`, `inds`, `lowerbd` and `fcnames`) is
+restored from the metadata written by [`savereplicates`](@ref). Files written by
+MixedModels.jl versions before $(_BOOTSTRAP_METADATA_MIN_VERSION) lack this metadata and require a model.
+The default eltype is the eltype of the saved collection.
+
+With a model, the structure is taken from `m`, which does not have to be fitted, but must have
 been constructed with the same structure as the source of the saved replicates.
+The default eltype is the eltype of `m`.
 
-The two-argument method constructs a [`MixedModelBootstrap`](@ref) with the same eltype as `m`.
-If an eltype is specified as the third argument, then a `MixedModelBootstrap` is returned.
-If a subtype of `MixedModelFitCollection` is specified as the third argument, then that
-is the return type.
+If the final argument is a valid eltype, then a `MixedModelBootstrap` with that eltype is returned.
+If a subtype of `MixedModelFitCollection` is specified, then that is the return type.
 
 See also [`savereplicates`](@ref), [`restoreoptsum!`](@ref).
 """
@@ -98,6 +109,7 @@ function restorereplicates(
     f, m::MixedModel, ctype::Type{<:MixedModelFitCollection{T}}
 ) where {T}
     tbl = Arrow.Table(f)
+    _check_saved_version(tbl)
     # use a lazy iterator to get the first element for checks
     # before doing a conversion of the entire Arrow column table to row table
     rep = first(Tables.rows(tbl))
@@ -117,19 +129,143 @@ function restorereplicates(
     )
 end
 
+const _FITCOLLECTION_METADATA_KEY = "MixedModels.MixedModelFitCollection"
+const _VERSION_METADATA_KEY = "MixedModels.version"
+
+const _SERIALIZED_ELTYPES = Dict{String,DataType}(
+    "Float16" => Float16, "Float32" => Float32, "Float64" => Float64
+)
+
+function restorereplicates(f)
+    tbl = Arrow.Table(f)
+    _check_saved_version(tbl)
+    dict = _fitcollection_metadata(tbl)
+    ftype = get(_SERIALIZED_ELTYPES, dict["eltype"]) do
+        throw(ArgumentError("unsupported eltype $(dict["eltype"]) in saved replicates"))
+    end
+    return _restorereplicates(tbl, dict, MixedModelBootstrap{ftype})
+end
+
+function restorereplicates(f, ftype::Type{<:AbstractFloat})
+    return restorereplicates(f, MixedModelBootstrap{ftype})
+end
+
+function restorereplicates(f, ctype::Type{<:MixedModelFitCollection})
+    tbl = Arrow.Table(f)
+    _check_saved_version(tbl)
+    return _restorereplicates(tbl, _fitcollection_metadata(tbl), ctype)
+end
+
 """
-    savereplicates(f, b::MixedModelFitCollection)
+    savedversion(f)
+
+Return the version of MixedModels.jl that wrote the replicates in `f` (any entity supported
+by `Arrow.Table`, or an `Arrow.Table`), or `nothing` if `f` does not record it, as is the case
+for files written by MixedModels.jl versions before $(_BOOTSTRAP_METADATA_MIN_VERSION).
+
+See also [`savereplicates`](@ref), [`restorereplicates`](@ref).
+"""
+savedversion(f) = savedversion(Arrow.Table(f))
+
+function savedversion(tbl::Arrow.Table)
+    md = Arrow.getmetadata(tbl)
+    (isnothing(md) || !haskey(md, _VERSION_METADATA_KEY)) && return nothing
+    return VersionNumber(md[_VERSION_METADATA_KEY])
+end
+
+function _check_saved_version(tbl::Arrow.Table)
+    saved = savedversion(tbl)
+    current = pkgversion(@__MODULE__)
+    if !isnothing(saved) && saved > current
+        @warn "replicates were saved with a newer version of MixedModels.jl " *
+            "(v$saved) than the current version (v$current): consider upgrading."
+    end
+    return saved
+end
+
+function _fitcollection_metadata(tbl::Arrow.Table)
+    md = Arrow.getmetadata(tbl)
+    if isnothing(md) || !haskey(md, _FITCOLLECTION_METADATA_KEY)
+        throw(
+            ArgumentError(
+                "saved replicates do not contain structural metadata " *
+                "(they were probably written by MixedModels.jl < $(_BOOTSTRAP_METADATA_MIN_VERSION)): " *
+                "use `restorereplicates(f, m::MixedModel)`",
+            ),
+        )
+    end
+    return JSON.parse(md[_FITCOLLECTION_METADATA_KEY]; allownan=true)
+end
+
+function _restorereplicates(
+    tbl::Arrow.Table, dict::AbstractDict, ctype::Type{<:MixedModelFitCollection{T}}
+) where {T}
+    λ = map(dict["λ"]) do d
+        k = Int(d["size"])
+        data = convert(Vector{T}, d["data"])
+        if d["type"] == "Diagonal"
+            return Diagonal(data)
+        elseif d["type"] == "LowerTriangular"
+            return LowerTriangular(reshape(data, k, k))
+        end
+        throw(ArgumentError("unsupported λ type $(d["type"]) in saved replicates"))
+    end
+    inds = [convert(Vector{Int}, v) for v in dict["inds"]]
+    lb = convert(Vector{T}, dict["lowerbd"])
+    fcnames = NamedTuple{Tuple(Symbol(d["group"]) for d in dict["fcnames"])}(
+        Tuple(Tuple(String.(d["cnames"])) for d in dict["fcnames"])
+    )
+    return ctype(Tables.rowtable(tbl), λ, inds, lb, fcnames)
+end
+
+function _λ_to_dict(λ::Diagonal)
+    return Dict{String,Any}(
+        "type" => "Diagonal", "size" => size(λ, 1), "data" => collect(λ.diag)
+    )
+end
+function _λ_to_dict(λ::LowerTriangular)
+    return Dict{String,Any}(
+        "type" => "LowerTriangular", "size" => size(λ, 1), "data" => vec(collect(parent(λ)))
+    )
+end
+
+function _fitcollection_to_dict(b::MixedModelFitCollection{T}) where {T}
+    return Dict{String,Any}(
+        "type" => string(nameof(typeof(b))),
+        "eltype" => string(T),
+        "λ" => [_λ_to_dict(λ) for λ in b.λ],
+        "inds" => b.inds,
+        "lowerbd" => b.lowerbd,
+        "fcnames" => [
+            Dict{String,Any}("group" => string(k), "cnames" => collect(v))
+            for (k, v) in pairs(b.fcnames)
+        ],
+    )
+end
+
+"""
+    savereplicates(f, b::MixedModelFitCollection; compress=nothing)
 
 Save the replicates associated with a [`MixedModelFitCollection`](@ref),
 e.g. [`MixedModelBootstrap`](@ref) as an Arrow file.
 
-See also [`restorereplicates`](@ref), [`saveoptsum`](@ref)
+The replicates are stored as the table and the remaining structure of the collection
+(`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the file-level metadata, so that
+`restorereplicates(f)` can restore the collection without a model.
+The version of MixedModels.jl used to save the replicates is also stored in the metadata and
+is available via [`savedversion`](@ref).
+`compress` is passed to `Arrow.write`.
 
-!!! note
-    **Only** the replicates are saved, not the entire contents of the `MixedModelFitCollection`.
-    `restorereplicates` requires a model compatible with the bootstrap to restore the full object.
+See also [`restorereplicates`](@ref), [`saveoptsum`](@ref)
 """
-savereplicates(f, b::MixedModelFitCollection) = Arrow.write(f, b.fits)
+function savereplicates(f, b::MixedModelFitCollection; compress=nothing)
+    metadata = Dict{String,String}(
+        _VERSION_METADATA_KEY => string(pkgversion(@__MODULE__)),
+        _FITCOLLECTION_METADATA_KEY =>
+            JSON.json(_fitcollection_to_dict(b); allownan=true),
+    )
+    return Arrow.write(f, b.fits; compress, metadata)
+end
 
 # TODO: write methods for GLMM
 function Base.vcat(b1::MixedModelBootstrap{T}, b2::MixedModelBootstrap{T}) where {T}

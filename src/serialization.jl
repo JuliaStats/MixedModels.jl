@@ -1,5 +1,5 @@
 # the first version whose objective for families with a dispersion parameter is correct
-const _DISPERSION_OBJECTIVE_VERSION = v"5.14.0"
+const _DISPERSION_OBJECTIVE_VERSION = v"5.15.0"
 
 """
     restoreoptsum!(m::MixedModel, io::IO; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)
@@ -227,5 +227,3 @@ function saveoptsum(filename, m::MixedModel)
         return saveoptsum(io, m)
     end
 end
-
-# TODO, maybe: something nice for the MixedModelBootstrap
