@@ -50,6 +50,37 @@ end
             @test length(simulate(fmzc)) == length(response(fmzc))
         end
     end
+    @testset "weighted LMM" begin
+        sleepstudy = Tables.columntable(dataset(:sleepstudy))
+        wts = repeat([1.0, 100.0]; outer=90)
+        fm = fit(MixedModel, @formula(reaction ~ 1 + days + (1 | subj)), sleepstudy;
+            weights=wts, progress=false)
+        Xβ = fm.X * fm.β
+        # residual variance is σ²/w
+        for kwargs in ((;), (; newdata=sleepstudy, weights=wts))
+            rng = StableRNG(42)
+            resid = map(1:100) do _
+                haskey(kwargs, :newdata) || return simulate(rng, deepcopy(fm); θ=[0]) - Xβ
+                return simulate(rng, fm, kwargs.newdata; θ=[0], kwargs.weights) - Xβ
+            end
+            @test std(reduce(vcat, r[1:2:end] for r in resid)) ≈ fm.σ rtol = 0.05
+            @test std(reduce(vcat, r[2:2:end] for r in resid)) ≈ fm.σ / 10 rtol = 0.05
+        end
+        # without weights, new data have unit weights
+        rng = StableRNG(42)
+        resid = [simulate(rng, fm, sleepstudy; θ=[0]) - Xβ for _ in 1:100]
+        @test std(reduce(vcat, resid)) ≈ fm.σ rtol = 0.05
+
+        # the bootstrap recovers the parameters. With the weights ignored in
+        # simulation, the estimate of σ was several times too large
+        boot = parametricbootstrap(StableRNG(42), 200, fm; progress=false)
+        @test mean(boot.σ) ≈ fm.σ rtol = 0.05
+        @test mean(boot.tbl.σ1) ≈ only(fm.θ) * fm.σ rtol = 0.1
+        for (i, se) in enumerate(fm.stderror)
+            @test std(getproperty(boot.tbl, Symbol(:β, i))) ≈ se rtol = 0.2
+        end
+    end
+
     @testset "Poisson" begin
         center(v::AbstractVector) = v .- (sum(v) / length(v))
         grouseticks = DataFrame(dataset(:grouseticks))
@@ -80,11 +111,86 @@ end
         @test isapprox(gm2.β, gm2sim.β; atol=norm(stderror(gm2)))
     end
     @testset "_rand with dispersion" begin
-        @test_throws ArgumentError MixedModels._rand(StableRNG(42), Normal(), 1, 1, 1)
-        @test_throws ArgumentError MixedModels._rand(StableRNG(42), Gamma(), 1, 1, 1)
-        @test_throws ArgumentError MixedModels._rand(
-            StableRNG(42), InverseGaussian(), 1, 1, 1
-        )
+        # the parameterisations have to reproduce the variance function GLM.jl
+        # uses for each family, with ϕ = σ²
+        μ, σ = 3.0, 0.5
+        ϕ = abs2(σ)
+        @test var(MixedModels._rand_dist(Normal(), μ, σ)) ≈ ϕ
+        @test var(MixedModels._rand_dist(Gamma(), μ, σ)) ≈ ϕ * μ^2
+        @test var(MixedModels._rand_dist(InverseGaussian(), μ, σ)) ≈ ϕ * μ^3
+        for d in (Normal(), Gamma(), InverseGaussian())
+            @test mean(MixedModels._rand_dist(d, μ, σ)) ≈ μ
+            @test MixedModels._rand(StableRNG(42), d, μ, σ) isa Float64
+        end
+        # families without a dispersion parameter still take the location alone
+        @test MixedModels._rand_dist(Poisson(), μ, missing) == Poisson(μ)
+    end
+
+    @testset "weights only matter for the binomial" begin
+        # other families used to have the simulated response divided by the weights
+        sleepstudy = Tables.columntable(dataset(:sleepstudy))
+        form = @formula(reaction ~ 1 + days + (1 | subj))
+        wts = fill(4.0, length(sleepstudy.reaction))
+        for (d, l) in ((Gamma(), LogLink()), (Normal(), SqrtLink()), (Poisson(), LogLink()))
+            y = round.(sleepstudy.reaction)
+            gm = fit(MixedModel, form, (; sleepstudy..., reaction=y), d, l;
+                weights=wts, fast=true, progress=false)
+            @test mean(simulate(StableRNG(42), gm)) ≈ mean(y) rtol = 0.1
+        end
+        @test MixedModels._rand(StableRNG(42), Binomial(), 0.5, missing, 4) in 0:0.25:1
+    end
+
+    @testset "dispersion families" begin
+        # #206: these used to throw
+        # ArgumentError("Families with a dispersion parameter not yet supported")
+        form = @formula(reaction ~ 1 + days + (1 + days | subj))
+        sleepstudy = dataset(:sleepstudy)
+        for (D, L) in ((Gamma(), LogLink()), (Normal(), SqrtLink()))
+            gm = fit(MixedModel, form, sleepstudy, D, L; progress=false)
+            gmsim = refit!(simulate!(StableRNG(42), deepcopy(gm)); progress=false)
+            @test gmsim.β ≈ gm.β atol = 2 * norm(stderror(gm))
+            @test gmsim.σ ≈ gm.σ rtol = 0.25
+        end
+
+        # refitting simulated data uses the same estimator of ϕ as the original fit
+        for fast in (true, false)
+            gm = fit(
+                MixedModel, @formula(reaction ~ 1 + days + (1 | subj)), sleepstudy,
+                Gamma(), LogLink(); fast, progress=false)
+            gmsim = simulate!(StableRNG(42), deepcopy(gm))
+            gmfit = refit!(deepcopy(gmsim); progress=false)
+            @test isnothing(gmfit.ϕ[]) == isnothing(gm.ϕ[]) == fast
+            @test length(gmfit.optsum.final) == length(gm.optsum.final)
+            # an explicit `fast` still wins
+            @test isnothing(refit!(deepcopy(gmsim); fast=!fast, progress=false).ϕ[]) != fast
+            boot = parametricbootstrap(StableRNG(42), 2, gm; progress=false)
+            @test isequal(first(boot.fits).σ, gmfit.σ)
+            # and so do the replicates after the first
+            @test isequal(
+                last(boot.fits).objective,
+                let rng = StableRNG(42), g = deepcopy(gm)
+                    for _ in 1:2
+                        simulate!(rng, g; gm.β, gm.σ, gm.θ)
+                        refit!(g; fast, progress=false)
+                    end
+                    g.objective
+                end,
+            )
+        end
+
+        # parametricbootstrap rides on simulate!, so it works now too.  The
+        # random effects must be scaled by σ when simulating (b = σΛu): without
+        # that they would be too large by 1/σ ≈ 12 here, and θ̂ would come back
+        # inflated by the same factor rather than recovering the truth.
+        gm = fit(MixedModel, form, sleepstudy, Gamma(), LogLink(); progress=false)
+        boot = parametricbootstrap(StableRNG(1), 25, gm; progress=false)
+        @test all(!ismissing, boot.tbl.σ)
+        @test mean(boot.tbl.β1) ≈ gm.β[1] rtol = 0.01
+        @test mean(boot.tbl.σ) ≈ gm.σ rtol = 0.15
+        θs = reduce(hcat, boot.θ)
+        # median rather than mean: ML estimates of the small slope component
+        # pile up near the boundary and drag the mean down
+        @test median(θs[1, :]) ≈ gm.θ[1] rtol = 0.2
     end
 end
 

@@ -92,7 +92,9 @@ function StatsAPI.fit(
     args...;
     kwargs...,
 )
-    throw(ArgumentError("Expected a Distribution instance (`$d()`), got a type (`$d`)."))
+    return throw(
+        ArgumentError("Expected a Distribution instance (`$d()`), got a type (`$d`).")
+    )
 end
 
 function StatsAPI.fit(
@@ -103,7 +105,7 @@ function StatsAPI.fit(
     l::Type;
     kwargs...,
 )
-    throw(ArgumentError("Expected a Link instance (`$l()`), got a type (`$l`)."))
+    return throw(ArgumentError("Expected a Link instance (`$l()`), got a type (`$l`)."))
 end
 
 StatsAPI.meanresponse(m::MixedModel) = mean(m.y)
@@ -170,7 +172,7 @@ function StatsAPI.r2(m::MixedModel)
          the warnings there and in the FAQ should be taken seriously!
          """
     )
-    throw(MethodError(r2, (m,)))
+    return throw(MethodError(r2, (m,)))
 end
 
 """
@@ -205,12 +207,30 @@ function StatsAPI.responsename(m::MixedModel)
     return isa(cnm, Vector{String}) ? first(cnm) : cnm
 end
 
+"""
+    σs(m::MixedModel)
+
+Return the estimated standard deviations of the random effects as a `NamedTuple` with one
+element per grouping factor, each of which is a `NamedTuple` with one element per column.
+
+These are on the scale of the (linear predictor of the) response, i.e. they include the
+factor `dispersion(m)`, unlike the relative covariance factors `λ`.
+
+See also [`σρs`](@ref), [`VarCorr`](@ref).
+"""
 function σs(m::MixedModel)
     σ = dispersion(m)
     fn = _unique_fnames(m)
     return NamedTuple{fn}(((σs(t, σ) for t in m.reterms)...,))
 end
 
+"""
+    σρs(m::MixedModel)
+
+Return the estimated standard deviations and correlations of the random effects as a
+`NamedTuple` with one element per grouping factor, each of which is a `NamedTuple` with
+elements `σ`, as in [`σs`](@ref), and `ρ`, a tuple of the correlations in the lower triangle.
+"""
 function σρs(m::MixedModel)
     σ = dispersion(m)
     fn = _unique_fnames(m)

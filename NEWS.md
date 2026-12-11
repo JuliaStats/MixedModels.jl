@@ -1,3 +1,34 @@
+MixedModels v5.15.0 Release Notes
+================================
+- GLMMs for families with a dispersion parameter (`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link) are now fitted correctly.  How ϕ is estimated depends on `fast`:
+  - `fast=true` plugs in the Pearson moment estimator `ϕ̂ = pwrss(m) / nobs(m)`, which is the estimator lme4's `sigma()` uses.
+  - `fast=false` (the default) treats ϕ as a parameter of the outer optimization alongside β and θ, so it converges to the conditional MLE.  For `Normal` the two coincide, since there the moment estimator *is* the MLE; for `Gamma` and `InverseGaussian` the two answers differ.  ϕ is optimized on the log scale, so `optsum.final` for such a fit is `[β; θ; log ϕ]` and carries one more element than before.
+- `Geometric` and `NegativeBinomial` GLMMs are treated as having no dispersion parameter: `dispersion_parameter(m)` is `false`, `dispersion(m)` is 1, and `m.σ` is `missing`.
+  Previously, they reported a moment estimate that their likelihood does not use.
+  They can now also be simulated.
+- The new keyword argument `weighttype` specifies how the prior weights in a GLMM with a dispersion parameter are interpreted.
+  The default is `:frequency`, as in GLM.jl: fitting with integer weights gives the same estimates as repeating the observations.
+  Accordingly, the moment estimator in such a model is `pwrss(m) / sum(weights(m))`.
+  With `weighttype=:precision`, an observation with weight `w` has dispersion `ϕ / w`, which matches the interpretation of the weights in a `LinearMixedModel`.
+- ϕ can now be fixed a priori for a GLMM, via the `σ` keyword argument to `GeneralizedLinearMixedModel` (or to `fit`/`glmm`), giving `ϕ = σ²`.  This is the same mechanism `LinearMixedModel` already used for a known residual standard deviation: the value lives in `optsum.sigma`, and when it is set ϕ is not estimated and does not appear in the parameter vector.  Passing `σ` for a family without a dispersion parameter is an `ArgumentError`.  Note that, as for `LinearMixedModel` with a fixed `σ`, `dof` still counts the dispersion parameter.
+- The random-effects penalty in the Laplace/AGQ objective is now `sum(u²)/ϕ` rather than `sum(u²)`.  θ is *relative* to the scale parameter in this package (`Var(b) = ϕΛΛ'`, matching the `σ` factor that `σs` and `VarCorr` already applied), so the penalty is on the ϕ scale too.  Specializing the corrected expression to a `Normal` response with an identity link and either no prior weights or precision weights now reproduces `objective(::LinearMixedModel)` exactly; the previous expression did not, and consequently reported both θ̂ and ϕ̂ incorrectly for dispersion families.
+- `deviance`, `loglikelihood`, and `dispersion` now all read ϕ from one place, so they are mutually consistent under either estimator.  Previously `loglikelihood` used a `deviance(r) / sum(wts)` heuristic that did not agree with the quantity being optimized.
+- Both the Laplace approximation (`nAGQ=1`) and adaptive Gauss-Hermite quadrature (`nAGQ>1`) handle the dispersion parameter; for AGQ the quadrature nodes are also spaced on the ϕ scale.
+- The warning previously emitted when *constructing* a `GeneralizedLinearMixedModel` for a dispersion family has been removed.  Neither construction nor fitting emits anything now; instead `show` reports which of the two estimators produced the ϕ of the fitted model.  Putting it in `show` rather than in `fit!` keeps it available for as long as the model is, and stops it repeating once per replicate when `parametricbootstrap` refits in a loop.
+- `saveoptsum` now records the version of MixedModels.jl that wrote the file, as `MixedModels_version`.
+  `restoreoptsum!` refuses an `optsum` for a GLMM with a dispersion parameter that was saved by an earlier version (which is every file without a recorded version) with an `ArgumentError` saying so: those fits used the incorrect objective described above, so their stored optimum is not an optimum of the current objective and the model has to be refit.
+  Files for other models are unaffected.
+- `GeneralizedLinearMixedModel` has gained a `ϕ` field, a `Ref` holding the free dispersion parameter when there is one and `nothing` otherwise, and a `weighttype` field.  This changes the positional argument list of the (internal) default constructor.
+- `simulate`, `simulate!`, and hence `parametricbootstrap` now support families with a dispersion parameter, where they previously threw `ArgumentError("Families with a dispersion parameter not yet supported")`.  Responses are drawn from `Normal(μ, σ)`, `Gamma(1/ϕ, μϕ)`, or `InverseGaussian(μ, 1/ϕ)` as appropriate, these being the parameterizations whose variances match the variance function GLM.jl uses for the family.
+- Simulating from a GLMM with prior weights no longer divides the simulated response by the weights unless the family is `Binomial`.
+  With `weighttype=:precision`, the weights instead scale the dispersion of the simulated response.
+- Refitting simulated data from a GLMM with a dispersion parameter, including in `parametricbootstrap`, estimates ϕ the same way as the original fit did.
+- `simulate` and hence `parametricbootstrap` now use the weights of a `LinearMixedModel`: the residual variance of an observation with weight `w` is `σ² / w`.
+  Previously, the weights were ignored, so bootstrapping a weighted model gave incorrect results.
+  The weights for simulating from new data can be specified with the keyword argument `weights`.
+- Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.
+- Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
+
 MixedModels v5.14.0 Release Notes
 ================================
 - `savereplicates` now stores the structure of the bootstrap (`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the Arrow file's metadata, so `restorereplicates(f)` (optionally with an eltype or `MixedModelFitCollection` subtype) restores a bootstrap without the model. Files written by earlier versions still require a model. `savereplicates` also gains a `compress` keyword argument, passed to `Arrow.write`. The version of MixedModels.jl that saved the replicates is also stored in the metadata and can be queried with the new function `savedversion`; restoring replicates saved by a newer version of MixedModels.jl gives a warning. The compat bound for Arrow is now v2: Arrow v1.6 cannot be installed together with JSON v1.6+ and `Arrow.write` in earlier Arrow v1 releases fails on Julia 1.10+.[#863]

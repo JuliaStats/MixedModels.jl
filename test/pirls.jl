@@ -7,7 +7,8 @@ using StableRNGs
 using Tables
 using Test
 
-using GLM: Link
+using GLM: Link, PowerLink, glm, glmvar
+using JSON: JSON
 using LinearAlgebra: LowerTriangular
 using MixedModelsDatasets: dataset
 using RectangularFullPacked: TriangularRFP
@@ -100,6 +101,7 @@ end
     # looser tolerance than the refit! above: fitting from the default starting values
     # lands on a slightly different point than restarting from the fast=true fit
     @test deviance(gm1) ≈ 2360.8760880739255 atol = 0.01
+    @test deviance(gm0) ≈ deviance(gm1) atol = 0.01
     @test gm1.β == gm1.beta
     @test gm1.θ == gm1.theta
     gm1y = gm1.y
@@ -313,23 +315,529 @@ end
     form = @formula(reaction ~ 1 + days + (1 + days | subj))
     dat = dataset(:sleepstudy)
 
-    @test_logs (:warn, r"dispersion parameter") GeneralizedLinearMixedModel(
-        form, dat, Gamma()
-    )
-    @test_logs (:warn, r"dispersion parameter") GeneralizedLinearMixedModel(
-        form, dat, InverseGaussian()
-    )
-    @test_logs (:warn, r"dispersion parameter") GeneralizedLinearMixedModel(
-        form, dat, Normal(), SqrtLink()
-    )
+    # Neither constructing nor fitting a dispersion-family model emits anything:
+    # how ϕ was estimated is reported by `show` instead, so it does not repeat
+    # once per replicate when `parametricbootstrap` refits in a loop.
+    @test_logs GeneralizedLinearMixedModel(form, dat, Gamma())
+    @test_logs fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
 
-    # notes for future tests when GLMM with dispersion works
-    # @test dispersion_parameter(gm)
-    # @test dispersion(gm, false) == val
-    # @test dispersion(gm, true) == val
-    # @test sdest(gm) == dispersion(gm, false) == gm.σ
-    # @test varest(gm) == dispersion(gm, true)
+    @testset "show reports how ϕ was estimated" begin
+        gmfree = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        gmplug = fit(MixedModel, form, dat, Gamma(), LogLink(); fast=true, progress=false)
+        @test occursin("estimated jointly with β and θ", sprint(show, gmfree))
+        @test occursin("Pearson moment estimator", sprint(show, gmplug))
+        # families without a dispersion parameter say nothing about ϕ
+        gmb = fit(MixedModel, first(gfms[:contra]), dataset(:contra), Bernoulli();
+            fast=true, progress=false)
+        @test !occursin("Dispersion parameter", sprint(show, gmb))
+    end
 
+    # Minimise the Laplace deviance over ϕ alone, holding β and θ (and hence the
+    # conditional modes, which do not depend on ϕ) at their fitted values.  This
+    # is the conditional MLE of ϕ, found by golden section on log ϕ so that no
+    # family-specific score equation is needed.
+    function condmle_ϕ(gm)
+        uss = sum(u -> sum(abs2, u), gm.u)
+        ld = logdet(gm)
+        obj(ϕ) = -2 * MixedModels._loglik_data(gm.resp, ϕ) + uss / ϕ + ld
+        r = (sqrt(5) - 1) / 2
+        a = log(MixedModels.pwrss(gm) / nobs(gm)) - 4
+        b = a + 8
+        for _ in 1:300
+            c, d = b - r * (b - a), a + r * (b - a)
+            obj(exp(c)) < obj(exp(d)) ? (b = d) : (a = c)
+        end
+        return exp((a + b) / 2)
+    end
+
+    @testset "normalisation of the u penalty" begin
+        # `_laplace_deviance` carries the random-effects penalty as `uss/ϕ`,
+        # because θ is relative to the scale parameter (Var(b) = ϕΛΛ', so
+        # u ~ N(0, ϕI)) exactly as in LinearMixedModel.  The check that pins
+        # this down: for a Normal family, pwrss/n is the conditional MLE of ϕ,
+        # so profiling the objective over ϕ at fixed β and θ has to return
+        # pwrss/n.  With the penalty left as `uss` it misses by ~16%.
+        gm = fit(MixedModel, form, dat, Normal(), SqrtLink(); progress=false)
+        # the tolerance is set by how tightly PIRLS converged (`pwrss` comes
+        # from the linearised problem, and only coincides with Σ(y-μ)² + uss at
+        # the exact PIRLS fixed point), not by the identity itself -- which is
+        # exact for any β and θ.  16% vs 1e-4 is still three orders of margin.
+        @test condmle_ϕ(gm) ≈ MixedModels.pwrss(gm) / nobs(gm) rtol = 1.0e-4
+    end
+
+    @testset "Gamma + LogLink" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        @test dispersion_parameter(gm)
+        # ϕ is a free parameter of the outer optimisation for fast=false, so the
+        # parameter vector is [β; θ; log ϕ]
+        @test length(gm.optsum.final) == length(gm.β) + length(gm.θ) + 1
+        @test exp(last(gm.optsum.final)) ≈ dispersion(gm, true)
+        # Self-consistency: deviance == -2 * loglikelihood, both at the same ϕ.
+        @test deviance(gm) ≈ -2 * loglikelihood(gm) atol = 1.0e-8
+        # σ accessors agree
+        @test isequal(sdest(gm), gm.σ)
+        @test sdest(gm) ≈ sqrt(varest(gm))
+        @test varest(gm) ≈ dispersion(gm, true)
+        @test sdest(gm) ≈ dispersion(gm, false)
+        # Regression refs for the joint (β, θ, ϕ) optimum.
+        @test deviance(gm) ≈ 1732.0017 rtol = 1.0e-4
+        @test loglikelihood(gm) ≈ -866.0008 rtol = 1.0e-4
+        @test gm.β ≈ [5.532039, 0.033836] rtol = 1.0e-3
+        @test gm.θ ≈ [1.247843, -0.006328, 0.216549] rtol = 1.0e-2
+        @test sdest(gm) ≈ 0.080848 rtol = 1.0e-3
+        # ϕ̂ itself only has a loose regression lock: the joint (β, θ, ϕ) optimum
+        # wanders by ~0.15% between runs -- and even between a fit and its own
+        # refit! -- because β and θ do, and ϕ̂ follows them.
+        @test dispersion(gm, true) ≈ 0.0065364 rtol = 1.0e-2
+
+        # What is tight, and what actually distinguishes this estimator from the
+        # fast=true one, is *conditional* on the fitted β and θ: the free
+        # parameter is the conditional MLE, which for Gamma solves a digamma
+        # equation rather than the moment condition pwrss/n.  Comparing within
+        # a single fit sidesteps the scatter above.
+        mle = condmle_ϕ(gm)
+        moment = MixedModels.pwrss(gm) / nobs(gm)
+        # Not tighter than this: NEWUOA's `FTOL_REACHED` fires on a single small
+        # step rather than at the optimum, and the deviance is so flat in ϕ that
+        # ϕ̂ is left up to ~1e-4 (relative) short of its conditional MLE,
+        # depending on nothing more than a 1e-4 change in the starting log ϕ.
+        @test dispersion(gm, true) ≈ mle rtol = 5.0e-4
+        # ...and the moment estimator is a genuinely different answer, about
+        # 0.18% away -- several times the optimizer noise above, so this gap is
+        # signal, not noise.
+        @test !isapprox(moment, mle; rtol=1.0e-3)
+        @test moment ≈ mle rtol = 1.0e-2
+    end
+
+    @testset "Gamma + LogLink, fast=true plugs ϕ in" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); fast=true, progress=false)
+        # θ only: ϕ is not a free parameter here
+        @test length(gm.optsum.final) == length(gm.θ)
+        @test isnothing(gm.ϕ[])
+        # and `dispersion` falls back to the moment estimator
+        @test dispersion(gm, true) ≈ MixedModels.pwrss(gm) / nobs(gm)
+        @test deviance(gm) ≈ -2 * loglikelihood(gm) atol = 1.0e-8
+        @test deviance(gm) ≈ 1732.0019 rtol = 1.0e-4
+        @test gm.β ≈ [5.532041, 0.033835] rtol = 1.0e-3
+        @test gm.θ ≈ [1.247817, -0.006347, 0.216551] rtol = 1.0e-2
+        @test sdest(gm) ≈ 0.080777 rtol = 1.0e-3
+
+        # Away from the PIRLS fixed point -- e.g. at the trial u of a step-halving --
+        # the plug-in is still the Pearson estimate at the *current* u and μ.
+        # `pwrss` is not: it is re-minimized over u and β whenever the working
+        # weights are installed, so it hardly moves when u does.
+        pearson(m) = (sum(@. abs2(m.resp.y - m.resp.mu) /
+                             glmvar(m.resp.d, m.resp.mu)) +
+                      sum(u -> sum(abs2, u), m.u)) / nobs(m)
+        for s in (0.5, 0.0)
+            gm.u[1] .*= s
+            MixedModels.deviance!(gm)
+            @test dispersion(gm, true) ≈ pearson(gm) rtol = 1.0e-12
+            @test !isapprox(dispersion(gm, true), MixedModels.pwrss(gm) / nobs(gm); rtol=0.1)
+        end
+    end
+
+    @testset "Normal + SqrtLink" begin
+        gm = fit(MixedModel, form, dat, Normal(), SqrtLink(); progress=false)
+        @test dispersion_parameter(gm)
+        @test deviance(gm) ≈ -2 * loglikelihood(gm) atol = 1.0e-8
+        @test sdest(gm) ≈ sqrt(varest(gm))
+        @test deviance(gm) ≈ 1751.9094 rtol = 1.0e-4
+        @test gm.β ≈ [15.880180, 0.297900] rtol = 1.0e-3
+        @test sdest(gm) ≈ 25.531009 rtol = 1.0e-3
+        # Normal is the case where the moment estimator *is* the conditional
+        # MLE, so the free parameter has to reproduce pwrss/n.
+        @test dispersion(gm, true) ≈ MixedModels.pwrss(gm) / nobs(gm) rtol = 1.0e-3
+    end
+
+    @testset "ϕ fixed a priori" begin
+        # mirrors `σ` for LinearMixedModel: it lives in `optsum.sigma` and means
+        # "do not estimate this", so ϕ = σ² exactly and drops out of the
+        # parameter vector
+        free = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        gm = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink(); σ=0.09)
+        fit!(gm; progress=false)
+
+        @test gm.optsum.sigma == 0.09
+        @test dispersion(gm, true) == 0.09^2
+        @test sdest(gm) == 0.09
+        @test varest(gm) == 0.09^2
+        @test isnothing(gm.ϕ[])
+        # β and θ only -- no trailing log ϕ
+        @test length(gm.optsum.final) == length(gm.β) + length(gm.θ)
+        # a constrained fit cannot beat the one that optimises over ϕ too
+        @test deviance(gm) > deviance(free)
+        @test deviance(gm) ≈ -2 * loglikelihood(gm) atol = 1.0e-8
+        @test occursin("fixed a priori", sprint(show, gm))
+
+        # the regime survives a refit
+        refit!(gm; progress=false)
+        @test dispersion(gm, true) == 0.09^2
+        @test isnothing(gm.ϕ[])
+
+        # `fit` and `glmm` forward `σ` to the constructor
+        for gmf in (fit(MixedModel, form, dat, Gamma(), LogLink(); σ=0.09, progress=false),
+            glmm(form, dat, Gamma(), LogLink(); σ=0.09, progress=false))
+            @test gmf.optsum.sigma == 0.09
+            @test isnothing(gmf.ϕ[])
+            @test deviance(gmf) ≈ deviance(gm) rtol = 1.0e-6
+        end
+
+        # fixing σ is meaningless without a dispersion parameter
+        @test_throws ArgumentError GeneralizedLinearMixedModel(
+            first(gfms[:contra]), dataset(:contra), Bernoulli(); σ=1.0
+        )
+    end
+
+    @testset "ϕ regime survives refit! and saveoptsum" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        nfree = length(gm.optsum.final)
+        ϕfree = dispersion(gm, true)
+
+        io = IOBuffer()
+        saveoptsum(io, gm)
+        seekstart(io)
+        gm2 = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink())
+        restoreoptsum!(gm2, io)
+        @test dispersion(gm2, true) ≈ ϕfree
+        @test gm2.optsum.fmin ≈ gm.optsum.fmin
+
+        # toggling `fast` moves between the two regimes cleanly
+        refit!(gm; fast=true, progress=false)
+        @test isnothing(gm.ϕ[])
+        @test length(gm.optsum.final) == length(gm.θ)
+        refit!(gm; fast=false, progress=false)
+        @test !isnothing(gm.ϕ[])
+        @test length(gm.optsum.final) == nfree
+        # loose: the joint optimum moves by ~0.15% between a fit and its refit
+        @test dispersion(gm, true) ≈ ϕfree rtol = 1.0e-2
+    end
+
+    @testset "restoreoptsum! rejects dispersion fits from before the objective fix" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); fast=true, progress=false)
+        io = IOBuffer()
+        saveoptsum(io, gm)
+        dict = JSON.parse(String(take!(io)))
+        @test dict["MixedModels_version"] == string(pkgversion(MixedModels))
+
+        # files saved before the fix carry no version, or (hypothetically) an older one
+        cutoff = MixedModels._DISPERSION_OBJECTIVE_VERSION
+        for (ver, msg) in ((nothing, "before v$cutoff"), ("5.11.1", "v5.11.1"))
+            old = copy(dict)
+            isnothing(ver) ? delete!(old, "MixedModels_version") :
+            (old["MixedModels_version"] = ver)
+            gm2 = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink())
+            err = try
+                restoreoptsum!(gm2, IOBuffer(JSON.json(old)))
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            @test occursin(msg, err.msg)
+            @test occursin("refit", err.msg)
+            # rejected before anything is restored
+            @test gm2.optsum.feval == -1
+        end
+
+        # families without a dispersion parameter still restore from unversioned files
+        gb = fit(MixedModel, first(gfms[:contra]), dataset(:contra), Bernoulli();
+            fast=true, progress=false)
+        saveoptsum(io, gb)
+        dict = JSON.parse(String(take!(io)))
+        delete!(dict, "MixedModels_version")
+        gb2 = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
+        restoreoptsum!(gb2, IOBuffer(JSON.json(dict)))
+        @test gb2.optsum.fmin == gb.optsum.fmin
+    end
+
+    @testset "PIRLS with a negative objective" begin
+        # Rescaling a Gamma response by c makes the densities exceed 1 and hence
+        # the objective (which contains -2 loglik) negative.  For LogLink the
+        # rescaling is absorbed by the intercept, so at the same θ and ϕ the
+        # objective shifts by exactly 2n log(c).  PIRLS used to inflate its
+        # starting bound by multiplying by 1.0001, which for a negative value
+        # tightens it, and then threw on small θ where u barely moves.
+        c = 1.0e-4
+        scalar_re = @formula(r ~ 1 + days + (1 | subj))
+        sdat = (; r=dat.reaction, days=dat.days, subj=dat.subj)
+        gm1 = GeneralizedLinearMixedModel(scalar_re, sdat, Gamma(), LogLink())
+        gmc = GeneralizedLinearMixedModel(scalar_re, (; sdat..., r=c .* sdat.r),
+            Gamma(), LogLink())
+        for θ in (0.0, 1.0e-3, 1.0)
+            MixedModels.pirls!(setθ!(gm1, [θ]), true)
+            MixedModels.pirls!(setθ!(gmc, [θ]), true)
+            @test deviance(gmc) < 0
+            @test deviance(gmc) ≈ deviance(gm1) + 2 * nobs(gm1) * log(c) rtol = 1.0e-6
+        end
+    end
+
+    @testset "βθ setter: log ϕ is recognised by length" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        ϕ = gm.ϕ[]
+        β, θ = copy(gm.β), copy(gm.θ)
+        # without a trailing log ϕ: β and θ are set in full, ϕ is untouched
+        gm.βθ = vcat(β, 1.1 .* θ)
+        @test gm.θ == 1.1 .* θ
+        @test isequal(gm.ϕ[], ϕ)
+        # with one: ϕ is set too
+        gm.βθ = vcat(β, θ, log(0.01))
+        @test gm.θ == θ
+        @test gm.ϕ[] ≈ 0.01
+        @test_throws DimensionMismatch gm.βθ = vcat(β, θ, 0.0, 0.0)
+
+        # a trailing log ϕ is an error where ϕ is not a free parameter
+        gmσ = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink(); σ=0.09)
+        @test_throws DimensionMismatch gmσ.βθ = vcat(β, θ, 0.0)
+        gmb = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
+        @test_throws DimensionMismatch gmb.βθ = vcat(gmb.β, gmb.θ, 0.0)
+    end
+
+    @testset "simulate leaves the fitted ϕ alone" begin
+        gm = fit(MixedModel, form, dat, Gamma(), LogLink(); progress=false)
+        ϕ = gm.ϕ[]
+        σ = gm.σ
+        dev = deviance(gm)
+        simulate(StableRNG(42), gm)
+        @test isequal(gm.ϕ[], ϕ)
+        @test gm.σ == σ
+        @test deviance(gm) == dev
+        @test occursin("estimated jointly with β and θ", sprint(show, gm))
+
+        simulate!(StableRNG(42), similar(response(gm)), gm)
+        @test isequal(gm.ϕ[], ϕ)
+        @test gm.σ == σ
+    end
+
+    @testset "constructor no longer warns" begin
+        # Issue #786 - warning removed
+        @test_logs GeneralizedLinearMixedModel(form, dat, InverseGaussian())
+        @test_logs GeneralizedLinearMixedModel(form, dat, Normal(), SqrtLink())
+    end
+
+    @testset "non-dispersion family unaffected" begin
+        # the optimisation objective for Bernoulli is unchanged from the
+        # pre-fix form `sum(devresid) + uss + logdet`.
+        gm = fit(MixedModel,
+            @formula(use ~ 1 + urban + livch * age + (1 | dist)),
+            dataset(:contra), Bernoulli(); progress=false)
+        @test !dispersion_parameter(gm)
+        @test dispersion(gm) == 1
+        @test sdest(gm) === missing
+        @test varest(gm) === missing
+        @test deviance(gm) ≈ 2403.4078 rtol = 1.0e-6
+    end
+
+    @testset "$(nameof(typeof(d))) has no dispersion parameter" for (d, f) in (
+        (NegativeBinomial(2.0), μ -> NegativeBinomial(2.0, 2 / (2 + μ))),
+        (Geometric(), μ -> Geometric(1 / (1 + μ))),
+    )
+        # GLM.dispersion_parameter is `true` for these, but their likelihood does not
+        # depend on ϕ: estimating it used to send ϕ and the RE variance off to infinity
+        rng = StableRNG(3)
+        g = repeat(string.(1:30); inner=20)
+        x = randn(rng, 600)
+        η = 1 .+ 0.3 .* x .+ repeat(0.6 .* randn(rng, 30); inner=20)
+        nbdat = (; x, g, y=Float64.(rand.(Ref(rng), f.(exp.(η)))))
+        nbform = @formula(y ~ 1 + x + (1 | g))
+        for fast in (true, false)
+            gm = fit(MixedModel, nbform, nbdat, d, LogLink(); fast, progress=false)
+            @test !dispersion_parameter(gm)
+            @test dispersion(gm) == 1
+            @test ismissing(gm.σ)
+            @test isnothing(gm.ϕ[])
+            @test only(gm.θ) ≈ 0.6 atol = 0.15
+            @test gm.β ≈ [1, 0.3] atol = 0.3  # true values
+            # comparable to the GLM
+            glm0 = glm(@formula(y ~ 1 + x), nbdat, d, LogLink())
+            @test dof(gm) == dof(glm0) + 1
+            @test all(isinteger, simulate(StableRNG(1), gm))
+        end
+        @test_throws ArgumentError GeneralizedLinearMixedModel(
+            nbform, nbdat, d, LogLink(); σ=1.0
+        )
+        @test mean(MixedModels._rand_dist(d, 3.0, missing)) ≈ 3.0
+        @test var(MixedModels._rand_dist(d, 3.0, missing)) ≈ glmvar(d, 3.0)
+    end
+
+    @testset "prior weights are frequency weights" begin
+        # a weight of w is the same as repeating the observation w times, under both
+        # ways of estimating ϕ, so in particular the two agree about what weights mean
+        wform = @formula(reaction ~ 1 + days + (1 | subj))
+        wts = repeat([1.0, 2.0, 3.0]; outer=60)
+        idx = reduce(vcat, fill(i, Int(w)) for (i, w) in pairs(wts))
+        rep = map(col -> col[idx], Tables.columntable(dat))
+        for (d, l) in ((Gamma(), LogLink()), (Normal(), SqrtLink())), fast in (true, false)
+            gmw = fit(MixedModel, wform, dat, d, l; weights=wts, fast, progress=false)
+            gmr = fit(MixedModel, wform, rep, d, l; fast, progress=false)
+            @test deviance(gmw) ≈ deviance(gmr) rtol = 1.0e-6
+            @test gmw.β ≈ gmr.β rtol = 1.0e-3
+            @test abs.(gmw.θ) ≈ abs.(gmr.θ) rtol = 1.0e-2
+            @test dispersion(gmw, true) ≈ dispersion(gmr, true) rtol = 1.0e-2
+            @test stderror(gmw) ≈ stderror(gmr) rtol = 1.0e-2
+        end
+    end
+
+    @testset "precision weights" begin
+        wform = @formula(reaction ~ 1 + days + (1 | subj))
+        wts = repeat([0.5, 2.0, 3.0]; outer=60)
+        glmmfit(args...; kwargs...) =
+            fit(MixedModel, wform, dat, args...; weighttype=:precision, progress=false,
+                kwargs...)
+
+        @testset "$(nameof(typeof(d))), fast=$fast" for (d, l) in (
+                (Gamma(), LogLink()), (InverseGaussian(), LogLink()), (Normal(), SqrtLink())
+            ), fast in (true, false)
+
+            gm = glmmfit(d, l; weights=wts, fast)
+            @test gm.weighttype == :precision
+            @test deviance(gm) ≈ -2 * loglikelihood(gm)
+            @test MixedModels._agq_deviance(gm, 1) ≈ MixedModels._laplace_deviance(gm)
+            # only relative weights matter: the scale is absorbed by ϕ
+            # (evaluated at matching parameters to avoid optimizer noise)
+            gm4 = GeneralizedLinearMixedModel(wform, dat, d, l;
+                weights=4 .* wts, weighttype=:precision)
+            x = copy(gm.optsum.final)
+            fast || (x[end] += log(4))
+            x[fast ? 1 : 3] /= 2
+            @test MixedModels.objective!(gm4, x; fast) ≈ deviance(gm) rtol = 1.0e-6
+            @test gm4.β ≈ gm.β rtol = 1.0e-4
+            @test dispersion(gm4, true) ≈ 4 * dispersion(gm, true) rtol = 1.0e-4
+            @test stderror(gm4) ≈ stderror(gm) rtol = 1.0e-4
+            # and unit weights are the same as no weights
+            gm1 = glmmfit(d, l; weights=ones(180), fast)
+            gm0 = fit(MixedModel, wform, dat, d, l; fast, progress=false)
+            @test deviance(gm1) ≈ deviance(gm0)
+            @test dispersion(gm1) ≈ dispersion(gm0) rtol = 1.0e-3
+        end
+
+        # same as the LMM: PowerLink(1) is the identity, but isn't an IdentityLink
+        lmm = fit(MixedModel, wform, dat; weights=wts, progress=false)
+        for fast in (true, false)
+            gm = glmmfit(Normal(), PowerLink(1.0); weights=wts, fast)
+            @test deviance(gm) ≈ objective(lmm) rtol = 1.0e-6
+            @test gm.β ≈ lmm.β rtol = 1.0e-3
+            @test abs.(gm.θ) ≈ lmm.θ rtol = 1.0e-2
+            @test gm.σ ≈ lmm.σ rtol = 1.0e-2
+            @test stderror(gm) ≈ stderror(lmm) rtol = 1.0e-2
+        end
+
+        # AGQ against numerical integration of the likelihood over the random effects
+        gm = glmmfit(Gamma(), LogLink(); weights=wts, nAGQ=9)
+        ϕ, η, refs = dispersion(gm, true), gm.X * gm.β, only(gm.reterms).refs
+        sdb = sqrt(ϕ) * abs(only(gm.θ))
+        grid = range(-8 * sdb, 8 * sdb; length=10_001)
+        ll = sum(1:18) do s
+            idx = findall(==(s), refs)
+            lf = map(grid) do b
+                return logpdf(Normal(0, sdb), b) + sum(idx) do i
+                    return logpdf(Gamma(wts[i] / ϕ, exp(η[i] + b) * ϕ / wts[i]), gm.y[i])
+                end
+            end
+            mx = maximum(lf)
+            return mx + log(sum(x -> exp(x - mx), lf) * step(grid))
+        end
+        @test deviance(gm) ≈ -2 * ll rtol = 1.0e-8
+
+        # the interpretation of the weights survives a refit
+        @test refit!(deepcopy(gm); progress=false).weighttype == :precision
+
+        # the weights scale the dispersion of the simulated response
+        gm = glmmfit(Gamma(), LogLink(); weights=repeat([1.0, 100.0]; outer=90))
+        μ = exp.(gm.X * gm.β)
+        rng = StableRNG(42)
+        ys = [simulate(rng, deepcopy(gm); θ=[0.0]) for _ in 1:50]
+        for (offs, w) in ((1, 1), (2, 100))
+            r = reduce(vcat, [(y ./ μ)[offs:2:end] for y in ys])
+            @test mean(r) ≈ 1 rtol = 0.01
+            @test var(r) ≈ dispersion(gm, true) / w rtol = 0.1
+        end
+
+        @test_throws ArgumentError glmmfit(Gamma(), LogLink(); weights=0 .* wts)
+        @test_throws ArgumentError fit(
+            MixedModel, wform, dat, Gamma(), LogLink(); weighttype=:analytic, progress=false
+        )
+        @test_throws ArgumentError glmmfit(Poisson(), LogLink(); weights=wts)
+    end
+
+    @testset "AGQ with nAGQ=1 == Laplace" begin
+        # The Laplace approximation is AGQ with n=1 by construction, so
+        # `_agq_deviance(m, 1)` and `_laplace_deviance(m)` must agree.
+        # Tests one dispersion and one non-dispersion family.
+        scalar_re = @formula(reaction ~ 1 + days + (1 | subj))
+
+        gm_d = fit(MixedModel, scalar_re, dat, Gamma(), LogLink(); progress=false)
+        @test MixedModels._agq_deviance(gm_d, 1) ≈ MixedModels._laplace_deviance(gm_d) atol =
+            1.0e-9
+
+        mmec = dataset(:mmec)
+        gm_p = fit(MixedModel,
+            @formula(deaths ~ 1 + uvb + (1 | region)),
+            mmec, Poisson(); offset=log.(mmec.expected), progress=false)
+        @test MixedModels._agq_deviance(gm_p, 1) ≈ MixedModels._laplace_deviance(gm_p) atol =
+            1.0e-9
+    end
+
+    @testset "Cϕ μ-invariance" begin
+        # `_agq_deviance` profiles Cϕ once at the mode, relying on the
+        # identity that -2·loglik_obs - devresid/ϕ depends only on (y, w, ϕ),
+        # not on μ. Smoke test by shifting β (which propagates to μ via
+        # updateη!) and checking that Cϕ is unchanged.
+        scalar_re = @formula(reaction ~ 1 + days + (1 | subj))
+        gm = fit(MixedModel, scalar_re, dat, Gamma(), LogLink(); progress=false)
+        r = gm.resp
+        ϕ = MixedModels._dispersion(gm)
+        nu = length(first(gm.u))
+        Cϕ(rr) = -2 * MixedModels._loglik_data(rr, ϕ) - sum(rr.devresid) / ϕ + nu * log(ϕ)
+        Cϕ_at_mode = Cϕ(r)
+
+        β_orig = copy(gm.β)
+        gm.β[1] += 0.1
+        MixedModels.updateη!(gm)
+        Cϕ_perturbed = Cϕ(r)
+        @test Cϕ_perturbed ≈ Cϕ_at_mode atol = 1.0e-9
+
+        # Restore the model state so this test doesn't leak side effects.
+        copyto!(gm.β, β_orig)
+        MixedModels.updateη!(gm)
+    end
+
+    @testset "Gamma + LogLink, nAGQ > 1" begin
+        # Use scalar RE so AGQ is well-defined. NB: lme4 hits a singular fit
+        # (θ → 0) on this configuration; our optimiser finds a non-degenerate
+        # interior optimum, so no tight lme4 cross-check here.
+        scalar_re = @formula(reaction ~ 1 + days + (1 | subj))
+        gm = fit(MixedModel, scalar_re, dat, Gamma(), LogLink();
+            nAGQ=5, progress=false)
+        @test dispersion_parameter(gm)
+        @test gm.optsum.nAGQ == 5
+
+        # Regression refs (captured from this fit). loglikelihood is Laplace-
+        # only, so it differs from deviance by the AGQ correction.
+        @test deviance(gm) ≈ 1767.1545 rtol = 1.0e-4
+        @test gm.β ≈ [5.533943, 0.033845] rtol = 1.0e-3
+        @test only(gm.θ) ≈ 1.289160 rtol = 1.0e-2
+        @test sdest(gm) ≈ 0.096642 rtol = 1.0e-3
+
+        # Laplace logLik at the AGQ-converged params should agree with
+        # `_laplace_deviance`: both read the fitted ϕ̂ (here the free outer
+        # parameter) through `_dispersion`.
+        @test -2 * loglikelihood(gm) ≈ MixedModels._laplace_deviance(gm) atol = 1.0e-8
+    end
+
+    @testset "Gamma + LogLink, nAGQ > 1, fast=true plugs ϕ in" begin
+        scalar_re = @formula(reaction ~ 1 + days + (1 | subj))
+        gm = fit(MixedModel, scalar_re, dat, Gamma(), LogLink();
+            nAGQ=5, fast=true, progress=false)
+        @test gm.optsum.nAGQ == 5
+        @test isnothing(gm.ϕ[])
+        @test length(gm.optsum.final) == length(gm.θ)
+        @test dispersion(gm, true) ≈ MixedModels._pearson_pwrss(gm) / nobs(gm)
+        @test deviance(gm) ≈ MixedModels._agq_deviance(gm, 5)
+        @test MixedModels._agq_deviance(gm, 1) ≈ MixedModels._laplace_deviance(gm) atol =
+            1.0e-9
+        @test -2 * loglikelihood(gm) ≈ MixedModels._laplace_deviance(gm) atol = 1.0e-8
+    end
 end
 
 @testset "mmec" begin

@@ -187,10 +187,10 @@ model matrix and response), a vector of `AbstractReMat` (the random-effects
 model matrices), the formula and the weights. Everything else in the structure
 can be derived from these quantities.
 
-When `sortlevels` is `true`, [`_sortlevels!`](@ref) is applied to every non-leading term (and
-to a leading term that shares its grouping factor with a later term, as can happen with
+When `sortlevels` is `true`, the levels are sorted for every non-leading term (and
+for a leading term that shares its grouping factor with a later term, as can happen with
 `amalgamate=false`), so that all terms for a grouping factor use one frequency-descending level
-order; the stored `form` is then updated via `_syncgrouping` to keep its grouping terms in sync.
+order; the stored `form` is then updated to keep its grouping terms in sync.
 `RFPthreshold` is forwarded to `createAL` to select Rectangular Full Packed storage for
 sufficiently large filled-in diagonal blocks of `L`, and `densethreshold` to select dense
 storage for off-diagonal blocks with a sufficiently high proportion of nonzeros. See
