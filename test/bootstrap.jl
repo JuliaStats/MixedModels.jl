@@ -50,6 +50,37 @@ end
             @test length(simulate(fmzc)) == length(response(fmzc))
         end
     end
+    @testset "weighted LMM" begin
+        sleepstudy = Tables.columntable(dataset(:sleepstudy))
+        wts = repeat([1.0, 100.0]; outer=90)
+        fm = fit(MixedModel, @formula(reaction ~ 1 + days + (1 | subj)), sleepstudy;
+            weights=wts, progress=false)
+        Xβ = fm.X * fm.β
+        # residual variance is σ²/w
+        for kwargs in ((;), (; newdata=sleepstudy, weights=wts))
+            rng = StableRNG(42)
+            resid = map(1:100) do _
+                haskey(kwargs, :newdata) || return simulate(rng, deepcopy(fm); θ=[0]) - Xβ
+                return simulate(rng, fm, kwargs.newdata; θ=[0], kwargs.weights) - Xβ
+            end
+            @test std(reduce(vcat, r[1:2:end] for r in resid)) ≈ fm.σ rtol = 0.05
+            @test std(reduce(vcat, r[2:2:end] for r in resid)) ≈ fm.σ / 10 rtol = 0.05
+        end
+        # without weights, new data have unit weights
+        rng = StableRNG(42)
+        resid = [simulate(rng, fm, sleepstudy; θ=[0]) - Xβ for _ in 1:100]
+        @test std(reduce(vcat, resid)) ≈ fm.σ rtol = 0.05
+
+        # the bootstrap recovers the parameters. With the weights ignored in
+        # simulation, the estimate of σ was several times too large
+        boot = parametricbootstrap(StableRNG(42), 200, fm; progress=false)
+        @test mean(boot.σ) ≈ fm.σ rtol = 0.05
+        @test mean(boot.tbl.σ1) ≈ only(fm.θ) * fm.σ rtol = 0.1
+        for (i, se) in enumerate(fm.stderror)
+            @test std(getproperty(boot.tbl, Symbol(:β, i))) ≈ se rtol = 0.2
+        end
+    end
+
     @testset "Poisson" begin
         center(v::AbstractVector) = v .- (sum(v) / length(v))
         grouseticks = DataFrame(dataset(:grouseticks))

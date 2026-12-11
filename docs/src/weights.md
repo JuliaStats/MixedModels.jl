@@ -86,9 +86,11 @@ The residual variance of an observation is then ``1 / w_i``, i.e. exactly its kn
 fit(MixedModel, @formula(effect ~ 1 + (1 | study)), data; weights=1 ./ abs2.(data.se), σ=1)
 ```
 
-!!! warning "Simulation and the bootstrap ignore the weights"
-    [`simulate`](@ref) and hence [`parametricbootstrap`](@ref) currently ignore the weights of a `LinearMixedModel`: all responses are simulated with standard deviation ``\sigma``.
-    The parametric bootstrap is thus not appropriate for a weighted linear mixed model.
+### Simulation and the bootstrap
+
+[`simulate`](@ref) and [`parametricbootstrap`](@ref) use the weights: the residual for an observation with weight ``w_i`` is simulated with variance ``\sigma^2 / w_i``.
+When simulating for new data, specify the weights for the new data with the `weights` keyword argument of [`simulate`](@ref).
+Otherwise, all the simulated observations have a weight of 1.
 
 ## Binomial generalized linear mixed models
 

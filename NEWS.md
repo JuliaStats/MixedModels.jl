@@ -23,6 +23,9 @@ MixedModels v5.15.0 Release Notes
 - Simulating from a GLMM with prior weights no longer divides the simulated response by the weights unless the family is `Binomial`.
   With `weighttype=:precision`, the weights instead scale the dispersion of the simulated response.
 - Refitting simulated data from a GLMM with a dispersion parameter, including in `parametricbootstrap`, estimates ϕ the same way as the original fit did.
+- `simulate` and hence `parametricbootstrap` now use the weights of a `LinearMixedModel`: the residual variance of an observation with weight `w` is `σ² / w`.
+  Previously, the weights were ignored, so bootstrapping a weighted model gave incorrect results.
+  The weights for simulating from new data can be specified with the keyword argument `weights`.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
 
 MixedModels v5.14.0 Release Notes

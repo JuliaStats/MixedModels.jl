@@ -38,7 +38,6 @@ corresponding to redundant columns will be ignored.
 function simulate!(
     rng::AbstractRNG, m::LinearMixedModel{T}; β=fixef(m), σ=m.σ, θ=T[]
 ) where {T}
-    # XXX should we add support for doing something with weights?
     simulate!(rng, m.y, m; β, σ, θ)
     return unfit!(m)
 end
@@ -122,9 +121,9 @@ end
 
 """
     simulate!([rng::AbstractRNG,] y::AbstractVector, m::MixedModel{T}[, newdata];
-                    β = coef(m), σ = m.σ, θ = T[], wts=m.wts)
+                    β = coef(m), σ = m.σ, θ = T[])
     simulate([rng::AbstractRNG,] m::MixedModel{T}[, newdata];
-                    β = coef(m), σ = m.σ, θ = T[], wts=m.wts)
+                    β = coef(m), σ = m.σ, θ = T[])
 
 Simulate a new response vector, optionally overwriting a pre-allocated vector.
 
@@ -138,9 +137,11 @@ Unlike `predict`, there is no `type` parameter for `GeneralizedLinearMixedModel`
 because the noise term in the model and simulation is always on the response
 scale.
 
-The weights of `m` are ignored except for a `GeneralizedLinearMixedModel` with a `Binomial`
-distribution or with `weighttype=:precision`. The weights are always ignored when `newdata`
-is specified.
+The simulation takes precision weights, i.e. those of a `LinearMixedModel` or of a
+`GeneralizedLinearMixedModel` with `weighttype=:precision`, and the number of trials in a
+`Binomial` model into account. Other weights are frequency weights and do not affect the
+simulated values. The weights of `m` do not apply to `newdata`; for a `LinearMixedModel`,
+the weights for `newdata` can be specified with the keyword argument `weights`.
 
 !!! note
     Note that `simulate!` methods with a `y::AbstractVector` as the first argument
@@ -156,6 +157,7 @@ function simulate!(
     β=fixef(m),
     σ=m.σ,
     θ=m.θ,
+    weights=[],
 )
     # the easiest thing here is to just assemble a new model and
     # pass that to the other simulate methods....
@@ -165,7 +167,7 @@ function simulate!(
     # (as part of the applied schema)
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
-    mnew = LinearMixedModel(f, newdata; contrasts=contr)
+    mnew = LinearMixedModel(f, newdata; contrasts=contr, weights)
     # XXX why not do simulate!(rng, y, mnew; β=β, σ=σ, θ=θ)
     # instead of simulating the model and then copying?
     # Well, it turns out that the call to randn!(rng, y)
@@ -188,6 +190,9 @@ function simulate!(
 
     # initialize y to standard normal
     randn!(rng, y)
+
+    # the variance of an observation with weight w is σ²/w
+    isempty(m.sqrtwts) || (y ./= m.sqrtwts)
 
     # add the unscaled random effects
     for trm in m.reterms
