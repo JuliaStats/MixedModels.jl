@@ -140,8 +140,9 @@ scale.
 The simulation takes precision weights, i.e. those of a `LinearMixedModel` or of a
 `GeneralizedLinearMixedModel` with `weighttype=:precision`, and the number of trials in a
 `Binomial` model into account. Other weights are frequency weights and do not affect the
-simulated values. The weights of `m` do not apply to `newdata`; for a `LinearMixedModel`,
-the weights for `newdata` can be specified with the keyword argument `weights`.
+simulated values. The weights of `m` do not apply to `newdata`; instead, the weights for
+`newdata` can be specified with the keyword argument `weights`. They are required for a
+`Binomial` model.
 
 !!! note
     Note that `simulate!` methods with a `y::AbstractVector` as the first argument
@@ -211,7 +212,17 @@ function simulate!(
     β=fixef(m),
     σ=m.σ,
     θ=m.θ,
+    weights=[],
 )
+    # without weights, the new model would be Bernoulli
+    if m.resp.d isa Binomial && isempty(weights)
+        throw(
+            ArgumentError(
+                "simulating new data from a Binomial model requires the number of trials, " *
+                "specified with the keyword argument `weights`",
+            ),
+        )
+    end
     # the easiest thing here is to just assemble a new model and
     # pass that to the other simulate methods....
     # this can probably be made much more efficient
@@ -220,7 +231,10 @@ function simulate!(
     # (as part of the applied schema)
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
-    mnew = GeneralizedLinearMixedModel(f, newdata, m.resp.d, Link(m.resp); contrasts=contr)
+    mnew = GeneralizedLinearMixedModel(
+        f, newdata, m.resp.d, Link(m.resp);
+        contrasts=contr, weights, weighttype=m.weighttype,
+    )
     # XXX why not do simulate!(rng, y, mnew; β, σ, θ)
     # instead of simulating the model and then copying?
     # Well, it turns out that the call to randn!(rng, y)

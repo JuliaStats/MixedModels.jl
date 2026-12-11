@@ -118,7 +118,7 @@ Note that
 
 - the weights must be whole numbers, as must the product of the response and the weights. The model can be fitted otherwise, but the log-likelihood and hence displaying the model will fail.
 - the weights are required. A `Binomial` model without weights is treated as a `Bernoulli` model, for which the response must be 0 or 1.
-- [`simulate`](@ref) and [`parametricbootstrap`](@ref) use the weights as the number of trials and yield proportions. Simulating for new data is not supported, because there is no way to specify the number of trials.
+- [`simulate`](@ref) and [`parametricbootstrap`](@ref) use the weights as the number of trials and yield proportions. When simulating for new data, the number of trials must be specified with the `weights` keyword argument of [`simulate`](@ref).
 - [`predict`](@ref) (by default) and [`fitted`](@ref) yield probabilities and not the number of successes.
 
 ### Equivalence to Bernoulli models
