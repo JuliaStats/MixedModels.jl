@@ -7,7 +7,7 @@ using StableRNGs
 using Tables
 using Test
 
-using GLM: Link, glmvar
+using GLM: Link, glm, glmvar
 using JSON: JSON
 using LinearAlgebra: LowerTriangular
 using MixedModelsDatasets: dataset
@@ -626,6 +626,38 @@ end
         @test sdest(gm) === missing
         @test varest(gm) === missing
         @test deviance(gm) ≈ 2403.4078 rtol = 1.0e-6
+    end
+
+    @testset "$(nameof(typeof(d))) has no dispersion parameter" for (d, f) in (
+        (NegativeBinomial(2.0), μ -> NegativeBinomial(2.0, 2 / (2 + μ))),
+        (Geometric(), μ -> Geometric(1 / (1 + μ))),
+    )
+        # GLM.dispersion_parameter is `true` for these, but their likelihood does not
+        # depend on ϕ: estimating it used to send ϕ and the RE variance off to infinity
+        rng = StableRNG(3)
+        g = repeat(string.(1:30); inner=20)
+        x = randn(rng, 600)
+        η = 1 .+ 0.3 .* x .+ repeat(0.6 .* randn(rng, 30); inner=20)
+        nbdat = (; x, g, y=Float64.(rand.(Ref(rng), f.(exp.(η)))))
+        nbform = @formula(y ~ 1 + x + (1 | g))
+        for fast in (true, false)
+            gm = fit(MixedModel, nbform, nbdat, d, LogLink(); fast, progress=false)
+            @test !dispersion_parameter(gm)
+            @test dispersion(gm) == 1
+            @test ismissing(gm.σ)
+            @test isnothing(gm.ϕ[])
+            @test only(gm.θ) ≈ 0.6 atol = 0.15
+            @test gm.β ≈ [1, 0.3] atol = 0.3  # true values
+            # comparable to the GLM
+            glm0 = glm(@formula(y ~ 1 + x), nbdat, d, LogLink())
+            @test dof(gm) == dof(glm0) + 1
+            @test all(isinteger, simulate(StableRNG(1), gm))
+        end
+        @test_throws ArgumentError GeneralizedLinearMixedModel(
+            nbform, nbdat, d, LogLink(); σ=1.0
+        )
+        @test mean(MixedModels._rand_dist(d, 3.0, missing)) ≈ 3.0
+        @test var(MixedModels._rand_dist(d, 3.0, missing)) ≈ glmvar(d, 3.0)
     end
 
     @testset "AGQ with nAGQ=1 == Laplace" begin

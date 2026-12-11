@@ -96,6 +96,11 @@ function GLM.jl uses for the family, with `ϕ = scale²`: `ϕ` for `Normal`, `ϕ
 for `Gamma`, and `ϕμ³` for `InverseGaussian`.
 """
 _rand_dist(d::Distribution, location, ::Missing) = typeof(d)(location)
+# these are not parameterized by their mean; cf. GLM.loglik_obs
+_rand_dist(::Geometric, location, ::Missing) = Geometric(inv(1 + location))
+function _rand_dist(d::NegativeBinomial, location, ::Missing)
+    return NegativeBinomial(d.r, d.r / (d.r + location))
+end
 _rand_dist(::Normal, location, scale) = Normal(location, scale)
 _rand_dist(::Gamma, location, scale) = Gamma(inv(abs2(scale)), location * abs2(scale))
 function _rand_dist(::InverseGaussian, location, scale)

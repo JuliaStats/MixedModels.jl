@@ -59,7 +59,7 @@ function restoreoptsum!(
     # the outer optimization)
     theta_beta_len = length(m.θ) + length(m.β)
     m.ϕ[] = nothing
-    if length(dict["initial"]) == theta_beta_len + 1 && dispersion_parameter(m.resp.d)
+    if length(dict["initial"]) == theta_beta_len + 1 && dispersion_parameter(m)
         setpar! = setβθ!   # sets `m.ϕ[]` from the trailing log ϕ
         varyβ = false
     elseif length(dict["initial"]) == theta_beta_len # fast=false

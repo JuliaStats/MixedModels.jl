@@ -165,7 +165,7 @@ where ϕ ≡ 1.
 function _laplace_deviance(m::GeneralizedLinearMixedModel{T}) where {T}
     uss = sum(u -> sum(abs2, u), m.u)
     ld = logdet(m)
-    if dispersion_parameter(m.resp.d)
+    if dispersion_parameter(m)
         ϕ = _dispersion(m)
         return T(-2 * _loglik_data(m.resp, ϕ) + uss / ϕ + ld)
     end
@@ -199,7 +199,7 @@ estimator is then a genuinely different (and lme4-compatible) answer.
 In every case ϕ does not affect the conditional modes; see [`deviance!`](@ref).
 """
 function _dispersion(m::GeneralizedLinearMixedModel{T}) where {T}
-    dispersion_parameter(m.resp.d) || return one(T)
+    dispersion_parameter(m) || return one(T)
     σ = m.optsum.sigma
     isnothing(σ) || return T(abs2(σ))
     ϕ = m.ϕ[]
@@ -257,7 +257,7 @@ function _agq_deviance(m::GeneralizedLinearMixedModel{T}, nAGQ) where {T}
     copyto!(u₀, u)
     ra = RaggedArray(m.resp.devresid, first(m.LMM.reterms).refs)
 
-    has_disp = dispersion_parameter(m.resp.d)
+    has_disp = dispersion_parameter(m)
     ϕ = _dispersion(m)
     # Cϕ is the μ-independent part of -2·Σ loglik_obs(d, y, μ, w, ϕ); the
     # identity -2·loglik_obs = devresid/ϕ + c(y, w, ϕ) lets us evaluate it
@@ -343,7 +343,7 @@ function deviance!(m::GeneralizedLinearMixedModel, nAGQ=1)
 end
 
 function GLM.dispersion(m::GeneralizedLinearMixedModel{T}, sqr::Bool=false) where {T}
-    dispersion_parameter(m.resp.d) || return one(T)
+    dispersion_parameter(m) || return one(T)
     # Either the Pearson moment estimator pwrss/n (which matches lme4's `sigma()`
     # and the LMM convention at `varest(::LinearMixedModel)`) or the free outer
     # parameter, depending on how the model was fit.  See `_dispersion`.
@@ -351,7 +351,27 @@ function GLM.dispersion(m::GeneralizedLinearMixedModel{T}, sqr::Bool=false) wher
     return sqr ? s2 : sqrt(s2)
 end
 
-GLM.dispersion_parameter(m::GeneralizedLinearMixedModel) = dispersion_parameter(m.resp.d)
+"""
+    _has_dispersion(d::Distribution)
+
+Return `true` for the families for which a GLMM has a dispersion parameter ϕ.
+
+This is stricter than `GLM.dispersion_parameter(d)`, which is `true` for every family
+that is not explicitly excluded, including `Geometric` and `NegativeBinomial`.
+Their log-likelihood (`GLM.loglik_obs`) does not depend on ϕ, so estimating one
+as though they were scale families yields a meaningless objective.
+"""
+_has_dispersion(::Distribution) = false
+_has_dispersion(::Union{Gamma,InverseGaussian,Normal}) = true
+
+GLM.dispersion_parameter(m::GeneralizedLinearMixedModel) = _has_dispersion(m.resp.d)
+
+# follow GLM.jl in what counts as a dispersion parameter, so that the degrees of freedom
+# are comparable between a GLM and a GLMM (cf. `lrtest`). This differs from
+# `dispersion_parameter(m)` for e.g. `NegativeBinomial`.
+function StatsAPI.dof(m::GeneralizedLinearMixedModel)
+    return rank(m) + length(m.LMM.parmap) + dispersion_parameter(m.resp.d)
+end
 
 Distributions.Distribution(m::GeneralizedLinearMixedModel{T,D}) where {T,D} = D
 
@@ -471,7 +491,7 @@ function StatsAPI.fit!(
         throw(ArgumentError("This model has already been fitted. Use refit!() instead."))
     end
 
-    disp = dispersion_parameter(m.resp.d)
+    disp = dispersion_parameter(m)
 
     if all(==(first(m.y)), m.y)
         throw(ArgumentError("The response is constant and thus model fitting has failed"))
@@ -621,7 +641,7 @@ function GeneralizedLinearMixedModel(
     (isa(d, Normal) && isa(l, IdentityLink)) && throw(
         ArgumentError("use LinearMixedModel for Normal distribution with IdentityLink")
     )
-    if !isnothing(σ) && !dispersion_parameter(d)
+    if !isnothing(σ) && !_has_dispersion(d)
         throw(
             ArgumentError(
                 "σ can only be fixed a priori for a family with a dispersion parameter"
