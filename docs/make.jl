@@ -24,6 +24,7 @@ makedocs(;
         "optimization.md", #
         "GaussHermite.md",
         "prediction.md",
+        "weights.md",
         "bootstrap.md",
         "rankdeficiency.md",
         "mime.md",
