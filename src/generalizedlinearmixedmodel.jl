@@ -47,7 +47,8 @@ The `GeneralizedLinearMixedModel(f, tbl, d, l; ...)` constructor (and
 * `weights`: a vector of prior weights; defaults to equal weights. For a `Binomial`
   distribution, these are the number of trials at each observation and the response is
   the proportion of successes, as in GLM.jl. A `Binomial` model without weights is fit as
-  `Bernoulli`.
+  `Bernoulli`. For a family with a dispersion parameter, these are frequency weights: a
+  weight of `w` is equivalent to `w` identical observations.
 * `offset`: a vector of offsets added to the linear predictor; defaults to no offset.
 * `σ`: fixes the dispersion parameter a priori at `ϕ = σ²` instead of estimating it;
   defaults to `nothing` (estimate ϕ). Only allowed for a family with a dispersion
@@ -132,8 +133,8 @@ For distributions with a dispersion parameter ``ϕ``, the value of ϕ comes from
 `_dispersion` and is shared with `dispersion` and `loglikelihood`, so the three
 always agree. Depending on how the model was fit, that is either a free parameter
 of the outer optimization (`fast=false`) or the Pearson moment estimator
-``(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / nobs(m)`` at the current state (`fast=true`),
-which equals ``pwrss(m) / nobs(m)`` once PIRLS has converged. See the internal `_laplace_deviance` and
+``(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / Σᵢ wtᵢ`` at the current state (`fast=true`),
+which equals ``pwrss(m) / nobs(m)`` once PIRLS has converged in an unweighted model. See the internal `_laplace_deviance` and
 `_agq_deviance` for the exact expressions.
 """
 function StatsAPI.deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1) where {T}
@@ -184,13 +185,13 @@ regimes, checked in this order:
     estimated at all, exactly as `optsum.sigma` fixes σ for a
     [`LinearMixedModel`](@ref).
   - `isnothing(m.ϕ[])` — ϕ is plugged in from the Pearson moment estimator
-    `(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / nobs(m)` at the current state, see
-    [`_pearson_pwrss`](@ref). This is the `fast=true` regime, and it is what every
+    `(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / Σᵢ wtᵢ` at the current state, see
+    [`_pearson_pwrss`](@ref) and [`_sumwts`](@ref). This is the `fast=true` regime, and it is what every
     dispersion fit did before ϕ became an outer parameter.
   - otherwise — ϕ is a free parameter of the outer optimization and `m.ϕ[]` is
     its current value. This is the `fast=false` regime.
 
-The latter two coincide only for `Normal`: there `pwrss/n` really is the
+The latter two coincide only for `Normal`: there `pwrss/Σwt` really is the
 conditional MLE of ϕ, so the outer optimization just rediscovers it. For `Gamma`
 and `InverseGaussian` the conditional MLE solves a digamma equation rather than a
 moment condition, and the free parameter converges to that instead — the moment
@@ -203,7 +204,7 @@ function _dispersion(m::GeneralizedLinearMixedModel{T}) where {T}
     σ = m.optsum.sigma
     isnothing(σ) || return T(abs2(σ))
     ϕ = m.ϕ[]
-    isnothing(ϕ) && return max(_pearson_pwrss(m) / nobs(m), eps(T))
+    isnothing(ϕ) && return max(_pearson_pwrss(m) / _sumwts(m), eps(T))
     return max(ϕ, eps(T))
 end
 
@@ -223,6 +224,19 @@ function _pearson_pwrss(m::GeneralizedLinearMixedModel{T}) where {T}
     wrkwt, wrkresid = m.resp.wrkwt, m.resp.wrkresid
     pearson = sum(i -> wrkwt[i] * abs2(wrkresid[i]), eachindex(wrkwt, wrkresid); init=zero(T))
     return pearson + sum(u -> sum(abs2, u), m.u)
+end
+
+"""
+    _sumwts(m::GeneralizedLinearMixedModel)
+
+The sum of the prior weights, which is `nobs(m)` for a model without prior weights.
+
+This is the denominator of the plug-in estimate of ϕ because `GLM.loglik_obs` treats
+prior weights as frequency weights: a response with weight `w` contributes `w` times the
+log-likelihood of a single observation.
+"""
+function _sumwts(m::GeneralizedLinearMixedModel{T}) where {T}
+    return isempty(m.wt) ? T(nobs(m)) : sum(m.wt)
 end
 
 """
@@ -521,7 +535,7 @@ function StatsAPI.fit!(
             # plug-in of `_dispersion`: the two differ slightly here (PIRLS ran
             # with β fixed, `pwrss` also minimizes over β), and the free-ϕ
             # optimum is sensitive enough to its start to make that visible
-            m.ϕ[] = max(pwrss(m) / nobs(m), eps(T))
+            m.ϕ[] = max(pwrss(m) / _sumwts(m), eps(T))
             optsum.initial = vcat(optsum.initial, log(m.ϕ[]))
         end
         optsum.final = copy(optsum.initial)
@@ -820,7 +834,7 @@ computed from the current state, which also holds away from the PIRLS fixed poin
 
 This holds regardless of how ϕ is being estimated, since PIRLS does not depend on
 ϕ (see [`deviance!`](@ref)). For a model fit with `fast=false` and a dispersion
-family, comparing `pwrss(m) / nobs(m)` against [`dispersion`](@ref) contrasts the
+family and no prior weights, comparing `pwrss(m) / nobs(m)` against [`dispersion`](@ref) contrasts the
 moment estimator with the conditional MLE that the outer optimization finds.
 """
 pwrss(m::GeneralizedLinearMixedModel) = pwrss(m.LMM)
@@ -1106,6 +1120,8 @@ function Base.show(
         println(io, "  Dispersion parameter ϕ: ",
             if !isnothing(m.optsum.sigma)
                 "fixed a priori at σ² = $(abs2(m.optsum.sigma))"
+            elseif isnothing(m.ϕ[]) && !isempty(m.wt)
+                "Pearson moment estimator pwrss/sum(weights)"
             elseif isnothing(m.ϕ[])
                 "Pearson moment estimator pwrss/n, as in lme4's `sigma()`"
             else

@@ -660,6 +660,24 @@ end
         @test var(MixedModels._rand_dist(d, 3.0, missing)) ≈ glmvar(d, 3.0)
     end
 
+    @testset "prior weights are frequency weights" begin
+        # a weight of w is the same as repeating the observation w times, under both
+        # ways of estimating ϕ, so in particular the two agree about what weights mean
+        wform = @formula(reaction ~ 1 + days + (1 | subj))
+        wts = repeat([1.0, 2.0, 3.0]; outer=60)
+        idx = reduce(vcat, fill(i, Int(w)) for (i, w) in pairs(wts))
+        rep = map(col -> col[idx], Tables.columntable(dat))
+        for (d, l) in ((Gamma(), LogLink()), (Normal(), SqrtLink())), fast in (true, false)
+            gmw = fit(MixedModel, wform, dat, d, l; weights=wts, fast, progress=false)
+            gmr = fit(MixedModel, wform, rep, d, l; fast, progress=false)
+            @test deviance(gmw) ≈ deviance(gmr) rtol = 1.0e-6
+            @test gmw.β ≈ gmr.β rtol = 1.0e-3
+            @test abs.(gmw.θ) ≈ abs.(gmr.θ) rtol = 1.0e-2
+            @test dispersion(gmw, true) ≈ dispersion(gmr, true) rtol = 1.0e-2
+            @test stderror(gmw) ≈ stderror(gmr) rtol = 1.0e-2
+        end
+    end
+
     @testset "AGQ with nAGQ=1 == Laplace" begin
         # The Laplace approximation is AGQ with n=1 by construction, so
         # `_agq_deviance(m, 1)` and `_laplace_deviance(m)` must agree.
