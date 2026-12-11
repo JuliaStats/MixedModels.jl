@@ -10,9 +10,9 @@ Generalized linear mixed-effects model representation
 - `θ`: covariance parameter vector
 - `ϕ`: dispersion parameter, in a `Ref` so that it can be updated within this immutable
   struct. It is `nothing` when ϕ is plugged in from the Pearson moment estimator
-  (`fast=true`, and always for families without a dispersion parameter) and holds a
-  value when ϕ is a free parameter of the outer optimization (`fast=false` with a
-  dispersion family). See [`_dispersion`](@ref).
+  (`fast=true`), when ϕ is fixed a priori, and for families without a dispersion
+  parameter. It holds a value when ϕ is a free parameter of the outer optimization
+  (`fast=false` with a dispersion family). See [`_dispersion`](@ref).
 - `b`: similar to `u`, equivalent to `broadcast!(*, b, LMM.Λ, u)`
 - `u`: a vector of matrices of random effects
 - `u₀`: similar to `u`.  Used in the PIRLS algorithm if step-halving is needed.
@@ -34,7 +34,7 @@ In addition to the fieldnames, the following names are also accessible through t
 
 - `theta`: synonym for `θ`
 - `beta`: synonym for `β`
-- `σ` or `sigma`: common scale parameter (value is `NaN` for distributions without a scale parameter)
+- `σ` or `sigma`: common scale parameter (value is `missing` for distributions without a scale parameter)
 - `formula`, `trms`, `A`, `L`, and `optsum`: fields of the `LMM` field
 - `X`: fixed-effects model matrix
 - `y`: response vector
@@ -151,7 +151,7 @@ StatsAPI.deviance(m::GeneralizedLinearMixedModel) = deviance(m, m.optsum.nAGQ)
 Internal Laplace-approximation deviance (equivalent to AGQ with `nAGQ == 1`)
 used as the NLopt/PRIMA objective when fitting with the Laplace approximation.
 
-For non-dispersion families (Bernoulli, Binomial, Poisson) this is
+For families without a dispersion parameter this is
 `sum(devresid) + sum(u²) + logdet(m)`. For dispersion families it is
 
     -2 · Σ loglik_obs(d, yᵢ, μᵢ, wᵢ, ϕ) + sum(u²)/ϕ + logdet(m)
@@ -159,9 +159,12 @@ For non-dispersion families (Bernoulli, Binomial, Poisson) this is
 Note the `1/ϕ` on the penalty: `u ~ N(0, ϕI)` under this package's relative
 covariance parameterization (see [`deviance!`](@ref)), so `sum(u²)` is on the ϕ
 scale too. Specializing the expression to `Normal` with an identity link recovers
-`objective(::LinearMixedModel)` exactly, which is the check that fixes the
-normalization. The two branches are byte-equivalent for non-dispersion families,
-where ϕ ≡ 1.
+`objective(::LinearMixedModel)` in the absence of prior weights, which is the check
+that fixes the normalization.
+
+The two expressions are not interchangeable: for families without a dispersion
+parameter, the first omits the saturated log-likelihood, a constant which is zero for
+Bernoulli but not for e.g. Poisson.
 """
 function _laplace_deviance(m::GeneralizedLinearMixedModel{T}) where {T}
     uss = sum(u -> sum(abs2, u), m.u)
@@ -192,10 +195,11 @@ regimes, checked in this order:
     its current value. This is the `fast=false` regime.
 
 The latter two coincide only for `Normal`: there `pwrss/Σwt` really is the
-conditional MLE of ϕ, so the outer optimization just rediscovers it. For `Gamma`
-and `InverseGaussian` the conditional MLE solves a digamma equation rather than a
-moment condition, and the free parameter converges to that instead — the moment
-estimator is then a genuinely different (and lme4-compatible) answer.
+conditional MLE of ϕ, so the outer optimization just rediscovers it. For
+`InverseGaussian` the conditional MLE replaces the Pearson statistic by the deviance
+residuals, `(Σᵢ devresidᵢ + ‖u‖²) / Σᵢ wtᵢ`, and for `Gamma` it solves a digamma
+equation. The free parameter converges to that instead — the moment estimator is then
+a genuinely different (and lme4-compatible) answer.
 
 In every case ϕ does not affect the conditional modes; see [`deviance!`](@ref).
 """
@@ -1087,10 +1091,9 @@ end
 """
     sdest(m::GeneralizedLinearMixedModel)
 
-Return the estimate of the dispersion, i.e. the standard deviation of the per-observation noise.
+Return the estimate of √ϕ, the square root of the dispersion parameter.
 
-For models with a dispersion parameter ϕ, this is simply ϕ. For models without a
-dispersion parameter, this value is `missing`. This differs from `disperion`,
+For models without a dispersion parameter, this value is `missing`. This differs from `dispersion`,
 which returns `1` for models without a dispersion parameter.
 
 For Gaussian models, this parameter is often called σ.
@@ -1218,10 +1221,12 @@ end
 """
     varest(m::GeneralizedLinearMixedModel)
 
-Returns the estimate of ϕ², the variance of the conditional distribution of Y given B.
+Return the estimate of the dispersion parameter ϕ.
 
-For models with a dispersion parameter ϕ, this is simply ϕ². For models without a
-dispersion parameter, this value is `missing`. This differs from `disperion`,
+The variance of the conditional distribution of Y given B is ϕ times the variance function
+of the family, so it is ϕ itself only for Gaussian models.
+
+For models without a dispersion parameter, this value is `missing`. This differs from `dispersion`,
 which returns `1` for models without a dispersion parameter.
 
 For Gaussian models, this parameter is often called σ².

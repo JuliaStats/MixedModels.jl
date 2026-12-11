@@ -610,14 +610,14 @@ end
     end
 
     @testset "constructor no longer warns" begin
-        # Issue #786 - warning moved to fit-time and weakened
+        # Issue #786 - warning removed
         @test_logs GeneralizedLinearMixedModel(form, dat, InverseGaussian())
         @test_logs GeneralizedLinearMixedModel(form, dat, Normal(), SqrtLink())
     end
 
     @testset "non-dispersion family unaffected" begin
-        # Bit-identical invariant: the optimisation objective for Bernoulli
-        # is unchanged from the pre-fix form `sum(devresid) + uss + logdet`.
+        # the optimisation objective for Bernoulli is unchanged from the
+        # pre-fix form `sum(devresid) + uss + logdet`.
         gm = fit(MixedModel,
             @formula(use ~ 1 + urban + livch * age + (1 | dist)),
             dataset(:contra), Bernoulli(); progress=false)
