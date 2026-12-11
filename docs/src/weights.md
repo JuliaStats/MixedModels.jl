@@ -41,14 +41,14 @@ For example, we can fit a model to the trial-level data in the `kb07` dataset an
 ```@example Weights
 kb07 = DataFrame(MixedModelsDatasets.dataset(:kb07))
 form = @formula(rt_trunc ~ 1 + prec + load + (1 | subj))
-trials = fit(MixedModel, form, kb07; progress=false)
+trials = lmm(form, kb07; progress=false)
 DisplayAs.Text(ans) # hide
 ```
 ```@example Weights
 kb07means = combine(
     groupby(kb07, [:subj, :spkr, :prec, :load]), :rt_trunc => mean => :rt_trunc, nrow => :n
 )
-means = fit(MixedModel, form, kb07means; weights=kb07means.n, progress=false)
+means = lmm(form, kb07means; weights=kb07means.n, progress=false)
 DisplayAs.Text(ans) # hide
 ```
 The estimates of the fixed effects and of the standard deviation of the random effects are similar, and in both cases the residual standard deviation describes a single trial.
@@ -60,7 +60,7 @@ For the same reason, the log-likelihoods of the two models are not comparable.
 Multiplying all the weights by a constant ``c`` multiplies the estimate of ``\sigma^2`` by ``c`` and changes nothing else about the fit.
 (The parameter ``\boldsymbol{\theta}`` does change, but only because it is expressed relative to ``\sigma``.)
 ```@example Weights
-rescaled = fit(MixedModel, form, kb07means; weights=10 .* kb07means.n, progress=false)
+rescaled = lmm(form, kb07means; weights=10 .* kb07means.n, progress=false)
 (; objective=objective(means) ≈ objective(rescaled),
     stderror=isapprox(stderror(means), stderror(rescaled); rtol=1e-4),
     variance=isapprox(10 * varest(means), varest(rescaled); rtol=1e-4))
@@ -69,10 +69,8 @@ rescaled = fit(MixedModel, form, kb07means; weights=10 .* kb07means.n, progress=
 In particular, the weights in a linear mixed model are **not** frequency weights.
 Setting all the weights to 2 is not the same as including every observation twice, which would (inappropriately) reduce the standard errors:
 ```@example Weights
-doubleweight = fit(
-    MixedModel, form, kb07means; weights=fill(2, nrow(kb07means)), progress=false
-)
-twice = fit(MixedModel, form, vcat(kb07means, kb07means); progress=false)
+doubleweight = lmm(form, kb07means; weights=fill(2, nrow(kb07means)), progress=false)
+twice = lmm(form, vcat(kb07means, kb07means); progress=false)
 DataFrame(; coefficient=coefnames(twice), doubleweight=stderror(doubleweight),
     twice=stderror(twice))
 DisplayAs.Text(ans) # hide
@@ -83,7 +81,7 @@ DisplayAs.Text(ans) # hide
 When the sampling variance of each observation is known, as in a meta-analysis, fix the residual standard deviation at 1 with the `σ` keyword argument and use the inverse of the variances as the weights.
 The residual variance of an observation is then ``1 / w_i``, i.e. exactly its known variance.
 ```julia
-fit(MixedModel, @formula(effect ~ 1 + (1 | study)), data; weights=1 ./ abs2.(data.se), σ=1)
+lmm(@formula(effect ~ 1 + (1 | study)), data; weights=1 ./ abs2.(data.se), σ=1)
 ```
 
 ### Simulation and the bootstrap
@@ -105,7 +103,7 @@ first(cbpp, 5)
 DisplayAs.Text(ans) # hide
 ```
 ```@example Weights
-binomial = fit(MixedModel, @formula((incid / hsz) ~ 1 + period + (1 | herd)), cbpp, Binomial();
+binomial = glmm(@formula((incid / hsz) ~ 1 + period + (1 | herd)), cbpp, Binomial();
     weights=cbpp.hsz, progress=false)
 DisplayAs.Text(ans) # hide
 ```
@@ -129,16 +127,14 @@ cattle = DataFrame([
     (; row.herd, row.period, sick=Int(i <= row.incid))
     for row in eachrow(cbpp) for i in 1:(row.hsz)
 ])
-bernoulli = fit(
-    MixedModel, @formula(sick ~ 1 + period + (1 | herd)), cattle, Bernoulli(); progress=false
-)
+bernoulli = glmm(@formula(sick ~ 1 + period + (1 | herd)), cattle, Bernoulli(); progress=false)
 DisplayAs.Text(ans) # hide
 ```
 
 The third possibility is a `Bernoulli` model of the 0/1 response with the number of times each row occurred as frequency weights:
 ```@example Weights
 counts = combine(groupby(cattle, [:herd, :period, :sick]), nrow => :n)
-frequency = fit(MixedModel, @formula(sick ~ 1 + period + (1 | herd)), counts, Bernoulli();
+frequency = glmm(@formula(sick ~ 1 + period + (1 | herd)), counts, Bernoulli();
     weights=counts.n, progress=false)
 DisplayAs.Text(ans) # hide
 ```
@@ -168,7 +164,7 @@ For families with a dispersion parameter (`Gamma`, `InverseGaussian` and `Normal
 
 For example, if the response is a mean of `n` gamma-distributed reaction times, then
 ```julia
-fit(MixedModel, form, data, Gamma(), LogLink(); weights=data.n, weighttype=:precision)
+glmm(form, data, Gamma(), LogLink(); weights=data.n, weighttype=:precision)
 ```
 yields the dispersion of a single reaction time.
 By default, the weights would instead mean that each mean had been observed `n` times, resulting in standard errors that are too small.
