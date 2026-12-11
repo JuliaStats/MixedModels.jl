@@ -240,7 +240,9 @@ the objective at a trial `u` (in PIRLS step-halving, say) depend on a different 
 """
 function _pearson_pwrss(m::GeneralizedLinearMixedModel{T}) where {T}
     wrkwt, wrkresid = m.resp.wrkwt, m.resp.wrkresid
-    pearson = sum(i -> wrkwt[i] * abs2(wrkresid[i]), eachindex(wrkwt, wrkresid); init=zero(T))
+    pearson = sum(
+        i -> wrkwt[i] * abs2(wrkresid[i]), eachindex(wrkwt, wrkresid); init=zero(T)
+    )
     return pearson + sum(u -> sum(abs2, u), m.u)
 end
 
@@ -1085,13 +1087,13 @@ function setβθ!(m::GeneralizedLinearMixedModel, v)
     if hasϕ
         dispersion_parameter(m) && isnothing(m.optsum.sigma) || throw(
             DimensionMismatch(
-                "length(v) = $(length(v)) includes log(ϕ), but ϕ is not a free parameter of this model",
+                "length(v) = $(length(v)) includes log(ϕ), but ϕ is not a free parameter of this model"
             ),
         )
     elseif length(v) > nβ + nθ
         throw(
             DimensionMismatch(
-                "length(v) = $(length(v)), expected at most length(β) + length(θ) + 1 = $(nβ + nθ + 1)",
+                "length(v) = $(length(v)), expected at most length(β) + length(θ) + 1 = $(nβ + nθ + 1)"
             ),
         )
     end

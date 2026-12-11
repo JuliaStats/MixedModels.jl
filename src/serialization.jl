@@ -91,7 +91,13 @@ function _check_dispersion_version(dict::AbstractDict)
         throw(
             ArgumentError(
                 "optsum was saved by MixedModels.jl " *
-                (isnothing(saved) ? "before v$(_DISPERSION_OBJECTIVE_VERSION)" : "v$saved") *
+                (
+                    if isnothing(saved)
+                        "before v$(_DISPERSION_OBJECTIVE_VERSION)"
+                    else
+                        "v$saved"
+                    end
+                ) *
                 ". Versions before v$(_DISPERSION_OBJECTIVE_VERSION) fit GLMMs for families " *
                 "with a dispersion parameter with an incorrect objective, so the saved " *
                 "optimum is not valid and cannot be restored: refit the model instead.",
