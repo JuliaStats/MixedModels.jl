@@ -495,8 +495,15 @@ end
         optsum = LinearMixedModel(last(fms[:sleepstudy]), dataset(:sleepstudy)).optsum
         # NLopt reports 0 when its (memory-hungry) default heuristic is in use
         optsum.optimizer = :LD_LBFGS
-        @test NLopt.vector_storage(NLopt.Opt(optsum)) ==
-            MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE
+        storage = MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE
+        @test NLopt.vector_storage(NLopt.Opt(optsum)) == storage[] == 256
+        default = storage[]
+        try
+            storage[] = 10
+            @test NLopt.vector_storage(NLopt.Opt(optsum)) == 10
+        finally
+            storage[] = default
+        end
         optsum.optimizer = :LN_BOBYQA
         @test iszero(NLopt.vector_storage(NLopt.Opt(optsum)))
     end

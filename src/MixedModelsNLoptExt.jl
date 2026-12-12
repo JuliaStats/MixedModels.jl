@@ -173,8 +173,8 @@ end
 # for each optimization, which can dominate the fitting time for small models, e.g. in the
 # bootstrap. Each iteration adds at most one update, so as long as a fit takes fewer than
 # this many evaluations (in practice < 100), no update is discarded and the iterates are
-# identical to those with NLopt's default.
-const LBFGS_VECTOR_STORAGE = 256
+# identical to those with NLopt's default. To use NLopt's default, set this to 0.
+const LBFGS_VECTOR_STORAGE = Ref(256)
 
 function NLopt.Opt(optsum::OptSummary, optimizer::Symbol=optsum.optimizer)
     n = length(optsum.initial)
@@ -191,7 +191,7 @@ function NLopt.Opt(optsum::OptSummary, optimizer::Symbol=optsum.optimizer)
     end
     NLopt.maxeval!(opt, optsum.maxfeval)
     NLopt.maxtime!(opt, optsum.maxtime)
-    optimizer == :LD_LBFGS && NLopt.vector_storage!(opt, LBFGS_VECTOR_STORAGE)
+    optimizer == :LD_LBFGS && NLopt.vector_storage!(opt, LBFGS_VECTOR_STORAGE[])
     if isempty(optsum.initial_step)
         optsum.initial_step = NLopt.initial_step(opt, optsum.initial)
     else
