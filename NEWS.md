@@ -1,3 +1,9 @@
+MixedModels v5.14.1 Release Notes
+================================
+- Fits with `optimizer=:LD_LBFGS` now limit the number of previous updates that NLopt stores to 256, instead of NLopt's default, which allocates several megabytes for every fit. This default may change in the future without being considered a breaking release.
+  This removes about 1–5 ms from each fit without changing the iterates, as fits need far fewer than 256 iterations.
+  It matters for small models fitted many times, e.g. in a parametric bootstrap: for models with one or two covariance parameters, `:LD_LBFGS` is now about as fast as the derivative-free optimizers instead of 2–50 times slower. [#937]
+
 MixedModels v5.14.0 Release Notes
 ================================
 - `savereplicates` now stores the structure of the bootstrap (`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the Arrow file's metadata, so `restorereplicates(f)` (optionally with an eltype or `MixedModelFitCollection` subtype) restores a bootstrap without the model. Files written by earlier versions still require a model. `savereplicates` also gains a `compress` keyword argument, passed to `Arrow.write`. The version of MixedModels.jl that saved the replicates is also stored in the metadata and can be queried with the new function `savedversion`; restoring replicates saved by a newer version of MixedModels.jl gives a warning. The compat bound for Arrow is now v2: Arrow v1.6 cannot be installed together with JSON v1.6+ and `Arrow.write` in earlier Arrow v1 releases fails on Julia 1.10+.[#863]
@@ -895,3 +901,4 @@ Package dependencies
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
+[#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
