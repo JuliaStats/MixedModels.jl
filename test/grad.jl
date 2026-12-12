@@ -2,6 +2,7 @@ using CategoricalArrays
 using FiniteDiff
 using ForwardDiff
 using LinearAlgebra
+using NLopt: NLopt
 using SparseArrays
 using StableRNGs
 using MixedModels
@@ -489,6 +490,16 @@ end
     end
 
     @test :LD_LBFGS in MixedModels.optimizers(Val(:nlopt))
+
+    @testset "LBFGS vector storage" begin
+        optsum = LinearMixedModel(last(fms[:sleepstudy]), dataset(:sleepstudy)).optsum
+        # NLopt reports 0 when its (memory-hungry) default heuristic is in use
+        optsum.optimizer = :LD_LBFGS
+        @test NLopt.vector_storage(NLopt.Opt(optsum)) ==
+            MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE
+        optsum.optimizer = :LN_BOBYQA
+        @test iszero(NLopt.vector_storage(NLopt.Opt(optsum)))
+    end
 
     @testset "gradient=:forwarddiff" begin
         m = last(models(:sleepstudy))
