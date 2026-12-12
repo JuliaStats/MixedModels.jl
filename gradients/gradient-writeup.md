@@ -330,6 +330,7 @@ per parameter with 1–7 θ, and 30–80 per parameter with 20–48 θ. The tabl
 848914ab). The fggk21 models follow SMLP2026: `fggk21s_*` are fitted to a subsample of
 2000 children (n = 9695), `fggk21_*` to the full data, and `fggk21_pub` is the published
 model of Fühner et al. (2021).
+These timings predate the limit on the LBFGS vector storage (`LBFGS_VECTOR_STORAGE`), so each LBFGS time includes 1–5 ms of allocation; this matters only for the fits that take less than about 0.1 s.
 
 | model | nθ | n | ∇/obj | evals DF / LBFGS | best DF (s) | LBFGS (s) | speed-up |
 |---|--:|--:|--:|--:|--:|--:|--:|
@@ -355,8 +356,11 @@ model of Fühner et al. (2021).
   deviance 0.03 above the best fit found.
 - **Three or fewer parameters:** the derivative-free optimizers need too few evaluations
   for the gradient to pay off. The exception is `ml1m`, where both are slow and LBFGS
-  needs a quarter of the evaluations. The small models (sleepstudy, pastes, penicillin,
-  oxide) run at 0.7–0.8×, but every fit there takes 20 ms or less.
+  needs a quarter of the evaluations.
+  With the storage limit, the small models with one or two parameters (sleepstudy, pastes, penicillin, oxide) run at 0.86–1.06×, against 0.02–0.42× with NLopt's default storage, and every fit there takes less than 1 ms.
+  With three parameters LBFGS is 1.5–3.6× faster on all five models timed, e.g. 2.1× on `sleepstudy` with a correlated random slope.
+  `fggk21_ovi` moves from 0.83× to 0.95×.
+  These numbers come from the storage timings of `gradients/optimizer_convergence.jl` (commit ca11683d, same machine and BLAS threads); the break-even moves from about three parameters to about two.
 - **A costly gradient changes the threshold:** `insteval` (sparse crossed blocks, whose
   contraction is BLAS-1 bound) has ∇/obj ≈ 6 and loses even at 5θ. `elp_ldt` has
   ∇/obj ≈ 15, and its 512 MiB workspace is about the size of a dense 814 × 80962 block
