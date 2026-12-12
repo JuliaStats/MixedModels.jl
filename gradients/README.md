@@ -49,7 +49,8 @@ quarto render gradients/optimizer_convergence.qmd
 ```
 
 The script writes one `<optimizer>.trace.arrow` and one `<optimizer>.summary.arrow` per model into `optimizer_convergence/<model>/`.
-It skips pairs whose summary already exists (pass `--force` to redo them), so an interrupted run can be resumed.
+It also times `LD_LBFGS` with several vector storage sizes and writes `lbfgs_storage.arrow` there (`--storages=` skips this), which the report summarizes in its section on the fixed cost of an LBFGS fit.
+It skips results that already exist (pass `--force` to redo them), so an interrupted run can be resumed.
 The report reads whatever results are present, so it also renders after a partial run.
 `optimizer_convergence/` is ignored by git.
 

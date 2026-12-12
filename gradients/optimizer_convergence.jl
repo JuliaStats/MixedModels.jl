@@ -37,6 +37,11 @@
 #     --ftol_rel=default               override `optsum.ftol_rel` (also ftol_abs,
 #                                      xtol_rel, rhoend); `default` keeps the package's
 #     --seconds=2                      time budget for timing one evaluation at the optimum
+#     --storages=0,10,50,256,1000      LBFGS vector storage sizes to time (see below); 0 is
+#                                      NLopt's own default, and an empty list skips this
+#     --storagemaxfit=1                skip that timing for models which `LD_LBFGS` takes
+#                                      more than this many seconds to fit
+#     --storageseconds=5               time budget per model for that timing
 #     --blasthreads=0                  BLAS threads in the workers; 0 = BLAS default
 #     --force                          rerun configurations that already have results
 #     --list                           list the selected suite and exit
@@ -47,15 +52,23 @@
 # interrupted run resumes where it stopped; `--force` recomputes.  Each fit is preceded by a short warm-up fit of the
 # same configuration and then timed as a `refit!` from the default starting values,
 # so the reported time excludes compilation.
+#
+# The number of previous updates that `LD_LBFGS` stores (NLopt's `vector_storage`)
+# determines the fixed cost of a fit and, if it is small, limits the history used to
+# approximate the Hessian.  A further process per model therefore times complete
+# fits with each of `--storages` and, for comparison, with `LN_NEWUOA` and `LN_BOBYQA`,
+# and writes `<model>/lbfgs_storage.arrow` with one row per configuration.
 
 using MixedModels
 using MixedModels: FormulaTerm, GradientWorkspace
 using MixedModelsDatasets: dataset
+using NLopt: NLopt
 using StatsModels: term
 using Arrow
 using PRIMA, PRIMA_jll   # loads MixedModelsPRIMAExt
 using LinearAlgebra: BLAS, cholesky, Symmetric
-using Random: Xoshiro, randn
+using Random: Xoshiro, randn, shuffle!
+using Statistics: median
 using Tables
 using Printf: @sprintf
 using Logging: with_logger, NullLogger
@@ -501,6 +514,125 @@ function fitone(cm::ConvModel, data, optimizer::AbstractString, opts)
     return nothing
 end
 
+#####
+##### worker: LBFGS vector storage
+#####
+
+# MixedModels calls `NLopt.vector_storage!` with a fixed value for `LD_LBFGS`.  This
+# method is more specific than NLopt's own and replaces that value, so that sizes can be
+# compared without a user-facing option in the package.  It is inert until
+# `STORAGE[]` is set, so the convergence traces use the package's value.
+const STORAGE = Ref{Union{Int,Nothing}}(nothing)
+const STORAGE_APPLIED = Ref(false)
+
+# XXX PIRACY XXX
+function NLopt.vector_storage!(opt::NLopt.Opt, val::Int)
+    STORAGE_APPLIED[] = true
+    return invoke(NLopt.vector_storage!, Tuple{NLopt.Opt,Integer}, opt,
+        something(STORAGE[], val))
+end
+
+# `storage` is `missing` for the derivative-free optimizers
+function storagefit!(m, alg::Symbol, storage)
+    STORAGE[] = coalesce(storage, nothing)
+    STORAGE_APPLIED[] = false
+    t = @elapsed refit!(m; progress=false, backend=:nlopt, optimizer=alg)
+    ismissing(storage) || STORAGE_APPLIED[] ||
+        error("this version of MixedModels does not set the LBFGS vector storage, " *
+              "so it cannot be varied")
+    return t
+end
+
+"""
+    storageworker(name, opts)
+
+Time complete fits of model `name` with `LD_LBFGS` at each vector storage size and with
+the derivative-free optimizers.  Every configuration is fitted once per round, in random
+order, so that drift in the speed of the machine affects all of them alike.
+"""
+function storageworker(name::AbstractString, opts)
+    nblas = parse(Int, opts["blasthreads"])
+    nblas > 0 && BLAS.set_num_threads(nblas)
+    storages = parse.(Int, split_list(opts["storages"]))
+    maxfit = parse(Float64, opts["storagemaxfit"])
+    seconds = parse(Float64, opts["storageseconds"])
+    configs = Tuple{Symbol,Union{Int,Missing}}[(:LD_LBFGS, s) for s in storages]
+    push!(configs, (:LN_NEWUOA, missing), (:LN_BOBYQA, missing))
+
+    cm = getconvmodel(name)
+    data = cm.data()
+    function newmodel()
+        m = buildmodel(cm, data)
+        settolerances!(m.optsum, opts)
+        m.optsum.maxfeval = parse(Int, opts["maxfeval"])
+        m.optsum.maxtime = parse(Float64, opts["maxtime"])
+        return m
+    end
+
+    with_logger(NullLogger()) do
+        # each configuration gets its own model, as a fit stores e.g. the initial step
+        m1 = newmodel()
+        storagefit!(m1, first(configs)...)   # compilation
+        tfirst = storagefit!(m1, first(configs)...)
+        skipped = tfirst > maxfit
+        times = [Float64[] for _ in configs]
+        models = [m1]
+        if !skipped
+            append!(models, [newmodel() for _ in configs[2:end]])
+            for (m, c) in zip(models, configs)
+                storagefit!(m, c...)
+            end
+            start = time()
+            while length(first(times)) < 5 ||
+                (time() - start < seconds && length(first(times)) < 1000)
+                for i in shuffle!(collect(eachindex(configs)))
+                    push!(times[i], storagefit!(models[i], configs[i]...))
+                end
+            end
+        end
+        # a skipped model gets a row without timings, which marks it as done
+        done = eachindex(models)
+        optsums = [m.optsum for m in models]
+        traces = [copy(o.fitlog.objective) for o in optsums]
+        ref = findfirst(c -> isequal(c, (:LD_LBFGS, 0)), configs[done])
+        function sametrace(i)
+            (isnothing(ref) || ismissing(last(configs[i]))) && return missing
+            return traces[i] == traces[ref]
+        end
+        nr = length(done)
+        tbl = (;
+            model=fill(cm.name, nr), dataset=fill(cm.dataset, nr),
+            family=fill(string(cm.family), nr),
+            n=fill(nobs(m1), nr), ntheta=fill(length(m1.θ), nr),
+            algorithm=[string(first(configs[i])) for i in done],
+            storage=[last(configs[i]) for i in done],
+            skipped=fill(skipped, nr),
+            samples=length.(times[done]),
+            time=[isempty(t) ? missing : median(t) for t in times[done]],
+            mintime=[isempty(t) ? missing : minimum(t) for t in times[done]],
+            feval=length.(traces), fmin=[o.fmin for o in optsums],
+            returnvalue=[string(o.returnvalue) for o in optsums],
+            # did the optimizer evaluate the same objective values as with storage 0?
+            sametrace=[sametrace(i) for i in done],
+            blasthreads=fill(BLAS.get_num_threads(), nr),
+            julia=fill(string(VERSION), nr), commit=fill(gitcommit(), nr))
+        mkpath(dirname(storagefile(cm.name)))
+        Arrow.write(storagefile(cm.name), tbl)
+        if skipped
+            println(@sprintf("%-22s LBFGS storage: skipped, one fit takes %.2fs", cm.name,
+                tfirst))
+        else
+            for i in done
+                println(@sprintf("%-22s %-10s storage=%-8s feval=%-5d time=%.3fms%s",
+                    cm.name, first(configs[i]), coalesce(last(configs[i]), "—"),
+                    length(traces[i]), 1e3 * tbl.time[i],
+                    isequal(tbl.sametrace[i], false) ? "  (different trace)" : ""))
+            end
+        end
+    end
+    return nothing
+end
+
 function gitcommit()
     return try
         strip(read(`git -C $(dirname(@__DIR__)) rev-parse --short HEAD`, String))
@@ -512,6 +644,7 @@ end
 # results always go to gradients/optimizer_convergence/, where optimizer_convergence.qmd reads them
 const OUTDIR = joinpath(@__DIR__, "optimizer_convergence")
 
+storagefile(model) = joinpath(OUTDIR, model, "lbfgs_storage.arrow")
 configstem(model, optimizer) = joinpath(OUTDIR, model, replace(optimizer, ':' => '_'))
 
 #####
@@ -531,6 +664,9 @@ const DEFAULTS = Dict{String,String}(
     "xtol_rel" => "default",
     "rhoend" => "default",
     "seconds" => "2",
+    "storages" => "0,10,50,256,1000",
+    "storagemaxfit" => "1",
+    "storageseconds" => "5",
     "blasthreads" => "0",
     "force" => "false",
     "list" => "false",
@@ -575,15 +711,24 @@ Fit `model` with each of `optimizers` in one fresh process, killing it after
 per optimizer, so after a kill a rerun resumes with the optimizers that are missing.
 """
 function runworker(model, optimizers, opts)
-    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(@__DIR__) $(@__FILE__)
-        worker $model $(join(optimizers, ',')) $(optionargs(opts))`
-    proc = run(pipeline(cmd; stdout, stderr); wait=false)
     killafter = parse(Float64, opts["killafter"]) * length(optimizers)
+    return runsubprocess(["worker", model, join(optimizers, ',')], opts, killafter)
+end
+
+# time the LBFGS vector storage sizes for `model` in one fresh process
+function runstorageworker(model, opts)
+    return runsubprocess(["storage", model], opts, parse(Float64, opts["killafter"]))
+end
+
+function runsubprocess(args, opts, killafter)
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(@__DIR__) $(@__FILE__)
+        $args $(optionargs(opts))`
+    proc = run(pipeline(cmd; stdout, stderr); wait=false)
     timer = Timer(_ -> process_running(proc) && kill(proc), killafter)
     wait(proc)
     close(timer)
     success(proc) && return true
-    @warn "worker failed or was killed after $(killafter) s" model optimizers
+    @warn "worker failed or was killed after $(killafter) s" args
     return false
 end
 
@@ -606,8 +751,13 @@ function driver(args)
         todo = filter(optimizers) do o
             return force || !isfile(configstem(cm.name, o) * ".summary.arrow")
         end
-        isempty(todo) && continue
-        runworker(cm.name, todo, opts) || push!(failures, cm.name)
+        if !isempty(todo)
+            runworker(cm.name, todo, opts) || push!(failures, cm.name)
+        end
+        if !isempty(split_list(opts["storages"])) &&
+            (force || !isfile(storagefile(cm.name)))
+            runstorageworker(cm.name, opts) || push!(failures, cm.name * " (storage)")
+        end
     end
     isempty(failures) || println("# failed: ", join(failures, "; "))
     return nothing
@@ -619,6 +769,8 @@ end
 
 if !isempty(ARGS) && first(ARGS) == "worker"
     worker(ARGS[2], split_list(ARGS[3]), parseoptions(ARGS[4:end]))
+elseif !isempty(ARGS) && first(ARGS) == "storage"
+    storageworker(ARGS[2], parseoptions(ARGS[3:end]))
 else
     driver(ARGS)
 end

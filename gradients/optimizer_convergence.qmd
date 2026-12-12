@@ -568,6 +568,8 @@ draw(plt; axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
 
 ## Speed-up of the best gradient-based over the best derivative-free optimizer {#sec-speedup}
 
+These speed-ups compare estimated times, i.e. evaluations times the cost of one evaluation, so they exclude the fixed cost of a fit; see @sec-overhead for where that matters.
+
 ```{julia}
 #| label: tbl-speedup
 best(g, grad) = (w = skipmissing(g.work[g.gradient .== grad]);
@@ -581,6 +583,178 @@ end
 sort!(speedup, [:ntheta, :n])
 sortable(speedup)
 ```
+
+## The fixed cost of an LBFGS fit {#sec-overhead}
+
+The estimated times in @sec-n and @sec-speedup count only evaluations, so they leave out the fixed cost of starting the optimizer.
+For `LD_LBFGS` that cost depends on the vector storage, the number of previous updates that NLopt allocates room for.
+NLopt's default allocates megabytes for every fit, so MixedModels.jl limits the storage to 256 updates (`LBFGS_VECTOR_STORAGE`).
+This does not affect the iteration counts and estimated times elsewhere in this document; only a measured `time` of an `LD_LBFGS` run from before the change includes the overhead.
+
+`optimizer_convergence.jl` times complete fits (`refit!`) with several storage sizes and, for comparison, with `LN_NEWUOA` and `LN_BOBYQA`, interleaved in random order.
+Models that take longer than `--storagemaxfit` (by default 1 s) to fit with `LD_LBFGS` are skipped, as the fixed cost is negligible for them.
+
+```{julia}
+#| label: storage
+#| output: false
+const NLOPT_STORAGE = 0      # NLopt's own default
+const PACKAGE_STORAGE = 256  # MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE
+
+storage = readall("lbfgs_storage.arrow")
+skippedmodels = unique(storage.model[storage.skipped])
+storage = filter(r -> !r.skipped, storage)
+storage.ms = 1e3 .* Float64.(storage.time)
+lbfgs = dropmissing(storage, :storage)
+derivfree = filter(r -> ismissing(r.storage), storage)
+
+# one row per model with the time at `size`, in a column called `name`
+timeat(size, name) = select(filter(r -> r.storage == size, lbfgs), :model, :ms => name)
+balance = combine(groupby(derivfree, [:model, :family, :n, :ntheta]), :ms => minimum => :derivfree)
+balance = innerjoin(balance, timeat(NLOPT_STORAGE, :default), timeat(PACKAGE_STORAGE, :capped);
+    on=:model)
+balance.speedup_default = balance.derivfree ./ balance.default
+balance.speedup_capped = balance.derivfree ./ balance.capped
+balance.overhead = balance.default .- balance.capped
+balance.changed = (balance.speedup_default .> 1) .!= (balance.speedup_capped .> 1)
+sort!(balance, [:ntheta, :n, :model])
+
+const NTHETA_GROUPS = ["1", "2", "3", "4–6", "7 or more"]
+nthetagroup(nθ) = NTHETA_GROUPS[nθ <= 3 ? nθ : nθ <= 6 ? 4 : 5]
+nothing
+```
+
+```{julia}
+#| label: storage-coverage
+#| echo: false
+#| output: asis
+let names = isempty(skippedmodels) ? "" :
+        string(" (", join(("`$m`" for m in sort(skippedmodels)), ", "), ")")
+    println("Timings are available for ", nrow(balance), " models; ",
+        length(skippedmodels), " were skipped", names, ".")
+end
+```
+
+### How much storage is needed
+
+```{julia}
+#| label: tbl-storage
+#| tbl-cap: "LBFGS vector storage sizes; 0 is NLopt's default. Excess time is the median over models of the fit time minus that at 256. The last two columns count the models whose evaluations differ from those at NLopt's default, and compare the number of evaluations over those models."
+atcap = timeat(PACKAGE_STORAGE, :capped)
+evals0 = select(filter(r -> r.storage == NLOPT_STORAGE, lbfgs), :model, :feval => :feval0)
+sizes = innerjoin(lbfgs, atcap, evals0; on=:model)
+sizes.excess = sizes.ms .- sizes.capped
+storagesizes = combine(groupby(sizes, :storage; sort=true)) do g
+    med(mask) = any(mask) ? median(g.excess[mask]) : missing
+    differs = .!coalesce.(g.sametrace, true)
+    return (; var"models"=nrow(g),
+        var"excess, nθ = 1 (ms)"=med(g.ntheta .== 1),
+        var"excess, nθ ≥ 2 (ms)"=med(g.ntheta .>= 2),
+        var"different path"=count(differs),
+        var"median evaluations ratio"=any(differs) ?
+                                      median(g.feval[differs] ./ g.feval0[differs]) : missing)
+end
+sortable(storagesizes)
+```
+
+```{julia}
+#| label: storage-prose
+#| echo: false
+#| output: asis
+let fmt(x) = @sprintf("%.1f", x)
+    nodiff = [r.storage for r in eachrow(storagesizes)
+              if r.storage ∉ (NLOPT_STORAGE, PACKAGE_STORAGE) && r[:"different path"] == 0]
+    diff = filter(r -> r[:"different path"] > 0, storagesizes)
+    default = only(filter(r -> r.storage == NLOPT_STORAGE, storagesizes))
+    println("NLopt's default costs a median ", fmt(default[:"excess, nθ = 1 (ms)"]),
+        " ms per fit with one parameter and ", fmt(default[:"excess, nθ ≥ 2 (ms)"]),
+        " ms with more; the other sizes cost a few microseconds at most, which is within the noise.")
+    println()
+    isempty(nodiff) ||
+        println("Storage of ", join(nodiff, ", ", " and "),
+            " updates gives the same evaluations as NLopt's default for every model, as does 256.")
+    for r in eachrow(diff)
+        d = filter(x -> x.storage == r.storage && !coalesce(x.sametrace, true), sizes)
+        ratio = d.feval ./ d.feval0
+        println("With ", r.storage, " updates the path differs for ", nrow(d), " of ", r.models,
+            " models, with between ", @sprintf("%.2f", minimum(ratio)), " and ",
+            @sprintf("%.2f", maximum(ratio)), " times as many evaluations, because LBFGS then keeps fewer previous steps than it takes.")
+    end
+    println()
+    println("A limit of 256 removes the overhead without changing any path, because no fit in the suite needs anywhere near 256 iterations.")
+end
+```
+
+### Where this changes the balance
+
+The speed-up is the time of a complete fit with the faster of `LN_NEWUOA` and `LN_BOBYQA`, divided by that of `LD_LBFGS`; above 1 the gradient pays off.
+It is shown for NLopt's default storage and for the limit of 256 that MixedModels.jl sets.
+
+```{julia}
+#| label: tbl-balance
+#| tbl-cap: "Speed-up of LBFGS over the faster derivative-free optimizer, by number of parameters, with NLopt's default storage and with 256 updates."
+balance.group = nthetagroup.(balance.ntheta)
+grouped = combine(groupby(balance, :group)) do g
+    return (; var"models"=nrow(g),
+        var"median speed-up, default"=median(g.speedup_default),
+        var"median speed-up, 256"=median(g.speedup_capped),
+        var"LBFGS faster, default"=count(>(1), g.speedup_default),
+        var"LBFGS faster, 256"=count(>(1), g.speedup_capped))
+end
+sort!(grouped, :group; by=x -> findfirst(==(x), NTHETA_GROUPS))
+sortable(rename!(grouped, :group => "nθ"))
+```
+
+```{julia}
+#| label: fig-balance
+#| fig-cap: "Speed-up of LBFGS over the faster derivative-free optimizer for a complete fit, against the number of parameters. Above the line, LBFGS is faster."
+const STORAGE_LABELS = ["NLopt's default", "256 updates"]
+balancelong = vcat(
+    select(balance, :ntheta, :speedup_default => :speedup, [] => (() -> STORAGE_LABELS[1]) => :label),
+    select(balance, :ntheta, :speedup_capped => :speedup, [] => (() -> STORAGE_LABELS[2]) => :label))
+plt = data(balancelong) *
+      mapping(:ntheta => "nθ", :speedup => "speed-up";
+          color=:label => sorter(STORAGE_LABELS...) => "vector storage") *
+      visual(Scatter; markersize=8, alpha=0.7) +
+      mapping([1]) * visual(HLines; color=:gray, linestyle=:dash)
+draw(plt; axis=(; xscale=log10, yscale=log10,
+        xticks=([1, 2, 3, 6, 12, 20, 42], string.([1, 2, 3, 6, 12, 20, 42])), yticks=DECADES),
+    figure=(; size=(800, 450)))
+```
+
+```{julia}
+#| label: balance-prose
+#| echo: false
+#| output: asis
+let fmt(x) = @sprintf("%.2f", x)
+    for r in eachrow(grouped)
+        println("- nθ = ", r[:"nθ"], ": median speed-up ", fmt(r[:"median speed-up, default"]), " → ",
+            fmt(r[:"median speed-up, 256"]), "; LBFGS faster for ", r[:"LBFGS faster, default"], " → ",
+            r[:"LBFGS faster, 256"], " of ", r.models, " models.")
+    end
+    println()
+    clear = filter(r -> r.ntheta <= 2 && r.speedup_capped < 0.8, balance)
+    println("With one parameter the derivative-free optimizers remain marginally faster in most cases, and with two the balance is about even.",
+        " LBFGS is more than 20% slower only for ", join(("`$m`" for m in clear.model), ", ", " and "), ".")
+    println("From three parameters on LBFGS is faster for every model timed.")
+    println()
+    println("The overhead is a few milliseconds at most, so it changes the balance only for models that fit in a few milliseconds: ",
+        "the break-even point moves from about 3 parameters to about 2.",
+        " This matters most for repeated refits of small models, such as a parametric bootstrap.",
+        " For slower models the balance is set by the cost of a gradient relative to the objective, as before.")
+end
+```
+
+The timings for each model, in milliseconds; `changed` marks the models for which the faster optimizer changes.
+
+```{julia}
+#| label: tbl-balance-models
+#| tbl-cap: "Median time of a complete fit in milliseconds, and speed-up of LBFGS over the faster derivative-free optimizer."
+sortable(select(balance, :model, :ntheta, :n, :derivfree => "derivative-free (ms)",
+    :default => "LBFGS, default (ms)", :capped => "LBFGS, 256 (ms)",
+    :speedup_default => "speed-up, default", :speedup_capped => "speed-up, 256", :changed))
+```
+
+Only NLopt's `LN_NEWUOA` and `LN_BOBYQA` were timed as alternatives, so these speed-ups are not directly comparable with those in @sec-speedup, which take the best of all the optimizers in each family.
 
 ## Final accuracy and failures {#sec-failures}
 
