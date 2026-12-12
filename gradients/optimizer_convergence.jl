@@ -518,29 +518,30 @@ end
 ##### worker: LBFGS vector storage
 #####
 
-# MixedModels calls `NLopt.vector_storage!` with a fixed value for `LD_LBFGS`.  This
-# method is more specific than NLopt's own and replaces that value, so that sizes can be
-# compared without a user-facing option in the package.  It is inert until
-# `STORAGE[]` is set, so the convergence traces use the package's value.
-const STORAGE = Ref{Union{Int,Nothing}}(nothing)
-const STORAGE_APPLIED = Ref(false)
-
-# XXX PIRACY XXX
-function NLopt.vector_storage!(opt::NLopt.Opt, val::Int)
-    STORAGE_APPLIED[] = true
-    return invoke(NLopt.vector_storage!, Tuple{NLopt.Opt,Integer}, opt,
-        something(STORAGE[], val))
+# The number of previous updates that MixedModels has NLopt store for `LD_LBFGS`, an
+# internal `Ref` of its NLopt backend (a submodule, not a package extension).  Each LBFGS
+# fit sets it and restores it after, so the convergence traces use the package's value.
+function packagestorage()
+    backend = MixedModels.MixedModelsNLoptExt
+    ref = isdefined(backend, :LBFGS_VECTOR_STORAGE) ? backend.LBFGS_VECTOR_STORAGE : nothing
+    ref isa Base.RefValue{Int} ||
+        error("this version of MixedModels does not have an adjustable LBFGS vector " *
+              "storage, so it cannot be varied")
+    return ref
 end
 
 # `storage` is `missing` for the derivative-free optimizers
 function storagefit!(m, alg::Symbol, storage)
-    STORAGE[] = coalesce(storage, nothing)
-    STORAGE_APPLIED[] = false
-    t = @elapsed refit!(m; progress=false, backend=:nlopt, optimizer=alg)
-    ismissing(storage) || STORAGE_APPLIED[] ||
-        error("this version of MixedModels does not set the LBFGS vector storage, " *
-              "so it cannot be varied")
-    return t
+    ismissing(storage) &&
+        return @elapsed refit!(m; progress=false, backend=:nlopt, optimizer=alg)
+    ref = packagestorage()
+    default = ref[]
+    try
+        ref[] = storage
+        return @elapsed refit!(m; progress=false, backend=:nlopt, optimizer=alg)
+    finally
+        ref[] = default
+    end
 end
 
 """

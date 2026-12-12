@@ -598,7 +598,7 @@ Models that take longer than `--storagemaxfit` (by default 1 s) to fit with `LD_
 #| label: storage
 #| output: false
 const NLOPT_STORAGE = 0      # NLopt's own default
-const PACKAGE_STORAGE = 256  # MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE
+const PACKAGE_STORAGE = 256  # MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE[]
 
 storage = readall("lbfgs_storage.arrow")
 skippedmodels = unique(storage.model[storage.skipped])
