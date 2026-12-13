@@ -20,18 +20,18 @@ jobs:
         strategy:
           fail-fast: false
         steps:
-          - uses: actions/checkout@v4
-          - uses: julia-actions/setup-julia@v2
+          - uses: actions/checkout@v7
+          - uses: julia-actions/setup-julia@v3
             with:
               version: "1"
-          - uses: julia-actions/cache@v2
+          - uses: julia-actions/cache@v3
           - uses: julia-actions/julia-buildpkg@v1
           - name: Benchmark run
             run: |
               git fetch origin +:refs/remotes/origin/HEAD --depth=1
               julia --project=benchmark benchmark/run.jl
           - name: Comment PR
-            uses: thollander/actions-comment-pull-request@v2
+            uses: thollander/actions-comment-pull-request@v3
             with:
               filePath: "benchmark.md"
               comment_tag: benchmark

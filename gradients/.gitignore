@@ -1,0 +1,8 @@
+*.html
+*\~
+*.swp
+
+
+/.quarto/
+**/*.quarto_ipynb
+optimizer_convergence/

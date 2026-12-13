@@ -4,42 +4,49 @@ using Arrow: Arrow
 using Base: Ryu, require_one_based_indexing
 using BSplineKit: BSplineKit, BSplineOrder, Natural, Derivative, SplineInterpolation
 using BSplineKit: interpolate
+using Compat: @compat
 using DataAPI: DataAPI, levels, refpool, refarray, refvalue
 using Distributions: Distributions, Bernoulli, Binomial, Chisq, Distribution, Gamma
 using Distributions: InverseGaussian, Normal, Poisson, ccdf
 using GLM: GLM, GeneralizedLinearModel, IdentityLink, InverseLink, LinearModel
 using GLM: Link, LogLink, LogitLink, ProbitLink, SqrtLink
 using GLM: canonicallink, glm, linkinv, dispersion, dispersion_parameter
-using JSON3: JSON3
+using IrrationalConstants: log2π
+using JSON: JSON
 using LinearAlgebra: LinearAlgebra, Adjoint, BLAS, BlasFloat, ColumnNorm
 using LinearAlgebra: Diagonal, Hermitian, HermOrSym, I, LAPACK, LowerTriangular
 using LinearAlgebra: PosDefException, SVD, SymTridiagonal, Symmetric
-using LinearAlgebra: UpperTriangular, cond, diag, diagind, dot, eigen, isdiag
-using LinearAlgebra: ldiv!, lmul!, logdet, mul!, norm, normalize, normalize!, qr
-using LinearAlgebra: rank, rdiv!, rmul!, svd, tril!
+using LinearAlgebra: UpperTriangular, cholesky!, cond, diag, diagind, dot, eigen, isdiag
+using LinearAlgebra: inv!, ldiv!, lmul!, logdet, mul!, norm, normalize, normalize!, qr
+using LinearAlgebra: rank, rdiv!, rmul!, svd, transpose!, tril!
 using Markdown: Markdown
-using MixedModelsDatasets: dataset, datasets
-using NLopt: NLopt, Opt
+using MixedModelsDatasets: dataset
 using PooledArrays: PooledArrays, PooledArray
+using NLopt: NLopt
 using PrecompileTools: PrecompileTools, @setup_workload, @compile_workload
-using ProgressMeter: ProgressMeter, Progress, ProgressUnknown, finish!, next!
+using Printf: @sprintf
+using ProgressMeter: ProgressMeter, Progress, finish!, next!
 using Random: Random, AbstractRNG, randn!
-using SparseArrays: SparseArrays, SparseMatrixCSC, SparseVector, dropzeros!, nnz
-using SparseArrays: nonzeros, nzrange, rowvals, sparse
-using StaticArrays: StaticArrays, SVector
+using RectangularFullPacked: HermitianRFP, TriangularRFP
+using RectangularFullPacked.LAPACK_RFP: sfrk!
+using RegressionFormulae: fulldummy
+using SparseArrays: SparseArrays, SparseMatrixCSC, SparseVector, dropzeros!
+using SparseArrays: nnz, nonzeros, nzrange, rowvals, sparse
+using StaticArrays: StaticArrays, SMatrix, SVector
 using Statistics: Statistics, mean, quantile, std
-using StatsAPI: StatsAPI, aic, aicc, bic, coef, coefnames, coeftable, confint, deviance
+using StatsAPI: StatsAPI, aic, aicc, bic, coef, coefnames, coeftable, confint
+using StatsAPI: cooksdistance, deviance
 using StatsAPI: dof, dof_residual, fit, fit!, fitted, isfitted, islinear, leverage
-using StatsAPI: loglikelihood, meanresponse, modelmatrix, nobs, predict, r2, residuals
+using StatsAPI:
+    loglikelihood, meanresponse, modelmatrix, nobs, pvalue, predict, r2, residuals
 using StatsAPI: response, responsename, stderror, vcov, weights
-using StatsBase: StatsBase, CoefTable, model_response, summarystats
-using StatsFuns: log2π, normccdf
+using StatsBase: StatsBase, CoefTable, model_response, summarystats, FrequencyWeights
+using StatsBase: CovarianceEstimator, SimpleCovariance
 using StatsModels: StatsModels, AbstractContrasts, AbstractTerm, CategoricalTerm
 using StatsModels: ConstantTerm, DummyCoding, EffectsCoding, FormulaTerm, FunctionTerm
 using StatsModels: HelmertCoding, HypothesisCoding, InteractionTerm, InterceptTerm
-using StatsModels: MatrixTerm, SeqDiffCoding, TableRegressionModel, Term
-using StatsModels: apply_schema, drop_term, formula, lrtest, modelcols, term, @formula
-using StructTypes: StructTypes
+using StatsModels: MatrixTerm, SeqDiffCoding, TableRegressionModel
+using StatsModels: apply_schema, drop_term, formula, lrtest, modelcols, isnested, @formula
 using Tables: Tables, columntable
 using TypedTables: TypedTables, DictTable, FlexTable, Table
 
@@ -89,8 +96,7 @@ export @formula,
     condVar,
     condVartables,
     confint,
-    dataset,
-    datasets,
+    cooksdistance,
     deviance,
     dispersion,
     dispersion_parameter,
@@ -106,11 +112,13 @@ export @formula,
     fulldummy,
     fnames,
     GHnorm,
+    glmm,
     isfitted,
     islinear,
     issingular,
     leverage,
     levels,
+    lmm,
     logdet,
     loglikelihood,
     lowerbd,
@@ -121,12 +129,15 @@ export @formula,
     nobs,
     objective,
     objective!,
+    objective_gradient!,
     parametricbootstrap,
     pirls!,
     predict,
     profile,
     profileσ,
+    profilesigma,
     profilevc,
+    pvalue,
     pwrss,
     ranef,
     raneftables,
@@ -144,9 +155,11 @@ export @formula,
     shortestcovint,
     sdest,
     setθ!,
+    settheta!,
     simulate,
     simulate!,
     sparse,
+    sparseA,
     sparseL,
     std,
     stderror,
@@ -158,7 +171,9 @@ export @formula,
     zerocorr
 
 # TODO: move this to the correct spot in list once we've decided on name
-export savereplicates, restorereplicates
+export savereplicates, restorereplicates, savedversion
+
+@compat public dataset, rePCA, PCA, opt_params, optimizers
 
 """
     MixedModel
@@ -203,29 +218,71 @@ include("blockdescription.jl")
 include("grouping.jl")
 include("mimeshow.jl")
 include("serialization.jl")
+include("gradient.jl")
 include("profile/profile.jl")
+include("MixedModelsNLoptExt.jl")
+using .MixedModelsNLoptExt
 
+include("derivatives.jl")
+
+# aliases with non-unicode function names
+const settheta! = setθ!
+const profilesigma = profileσ
+
+# COV_EXCL_START
 @setup_workload begin
     # Putting some things in `setup` can reduce the size of the
     # precompile file and potentially make loading faster.
-    sleepstudy = MixedModels.dataset(:sleepstudy)
-    contra = MixedModels.dataset(:contra)
+
+    # small simulated datasets, so that precompilation doesn't depend on
+    # downloading or reading external data
+    rng = Random.Xoshiro(42)
+
+    # vector-valued random effects for a linear mixed model
+    nsubj, ndays = 12, 10
+    subj = repeat(["S$(lpad(i, 2, '0'))" for i in 1:nsubj]; inner=ndays)
+    days = repeat(0.0:(ndays - 1); outer=nsubj)
+    b0 = repeat(25 .* randn(rng, nsubj); inner=ndays)
+    b1 = repeat(5 .* randn(rng, nsubj); inner=ndays)
+    reaction = 250 .+ b0 .+ (10 .+ b1) .* days .+ 25 .* randn(rng, length(days))
+    lmmdat = (; reaction, days, subj)
+
+    # scalar random effects for an interaction grouping in a Bernoulli GLMM
+    ndist, nper = 20, 30
+    n = ndist * nper
+    dist = repeat(["D$(lpad(i, 2, '0'))" for i in 1:ndist]; inner=nper)
+    urban = rand(rng, ["N", "Y"], n)
+    livch = rand(rng, ["0", "1", "2", "3+"], n)
+    age = randn(rng, n)
+    bdist = Dict(g => 0.5 * randn(rng) for g in unique(zip(urban, dist)))
+    η = [
+        -0.5 + 0.3 * a - 0.2 * abs2(a) + (u == "Y") * 0.5 + bdist[(u, d)]
+        for (a, u, d) in zip(age, urban, dist)
+    ]
+    use = Float64.(rand(rng, n) .< inv.(1 .+ exp.(-η)))
+    glmmdat = (; use, age, urban, livch, dist)
+
     progress = false
+    io = IOBuffer()
     @compile_workload begin
         # all calls in this block will be precompiled, regardless of whether
         # they belong to your package or not (on Julia 1.8 and higher)
 
         # these are relatively small models and so shouldn't increase precompile times all that much
         # while still massively boosting load and TTFX times
-        fit(MixedModel,
+        m = fit(MixedModel,
             @formula(reaction ~ 1 + days + (1 + days | subj)),
-            sleepstudy; progress)
+            lmmdat; progress)
+        show(io, m)
+        show(io, m.PCA.subj)
+        show(io, m.rePCA)
         fit(MixedModel,
             @formula(use ~ 1 + age + abs2(age) + urban + livch + (1 | urban & dist)),
-            contra,
+            glmmdat,
             Bernoulli();
             progress)
     end
 end
+# COV_EXCL_STOP
 
 end # module

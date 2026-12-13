@@ -58,7 +58,7 @@ function StatsAPI.dof_residual(m::MixedModel)
 end
 
 """
-    issingular(m::MixedModel, θ=m.θ)
+    issingular(m::MixedModel, θ=m.θ; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)
 
 Test whether the model `m` is singular if the parameter vector is `θ`.
 
@@ -68,8 +68,18 @@ Equality comparisons are used b/c small non-negative θ values are replaced by 0
     For `GeneralizedLinearMixedModel`, the entire parameter vector (including
     β in the case `fast=false`) must be specified if the default is not used.
 """
-issingular(m::MixedModel, θ=m.θ) = any(lowerbd(m) .== θ)
-issingular(m::GeneralizedLinearMixedModel, θ=m.optsum.final) = any(lowerbd(m) .== θ)
+function issingular(
+    m::MixedModel{T}, θ=m.θ; atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps()
+) where {T}
+    lb = lowerbd(m)
+    return _issingular(lb, θ; atol, rtol)
+end
+
+function _issingular(v, w; atol, rtol)
+    return any(zip(v, w)) do (x, y)
+        return isapprox(x, y; atol, rtol)
+    end
+end
 
 # FIXME: better to base this on m.optsum.returnvalue
 StatsAPI.isfitted(m::MixedModel) = m.optsum.feval > 0
@@ -103,12 +113,38 @@ StatsAPI.meanresponse(m::MixedModel) = mean(m.y)
 
 Returns the model matrix `X` for the fixed-effects parameters, as returned by [`coef`](@ref).
 
-This is always the full model matrix in the original column order and from a field in the model
-struct.  It should be copied if it is to be modified.
+This always allocates a copy. For full-rank models it copies from shared internal storage;
+for rank-deficient models it reconstructs the full pivoted matrix from stored parts.
+
+See also [`fullrankx`](@ref).
 """
-StatsAPI.modelmatrix(m::MixedModel) = m.feterm.x
+function StatsAPI.modelmatrix(m::MixedModel)
+    fe = m.feterm
+    xfr = getfield(fe, :fullrankx)
+    xrd = getfield(fe, :xrankdef)
+    return isempty(xrd) ? copy(xfr) : hcat(xfr, xrd)
+end
 
 StatsAPI.nobs(m::MixedModel) = length(m.y)
+
+"""
+    objective!(m::MixedModel, θ)
+    objective!(m::MixedModel)
+
+Equivalent to `objective(updateL!(setθ!(m, θ)))`.
+
+When `m` has a single, scalar random-effects term, `θ` can be a scalar.
+
+The one-argument method curries and returns a single-argument function of `θ`.
+
+Note that these methods modify `m`.
+The calling function is responsible for restoring the optimal `θ`.
+"""
+function objective! end
+
+function objective!(m::MixedModel)
+    return Base.Fix1(objective!, m)
+end
 
 StatsAPI.predict(m::MixedModel) = fitted(m)
 
@@ -124,13 +160,13 @@ StatsAPI.adjr2(m::MixedModel) = r2(m)
 function StatsAPI.r2(m::MixedModel)
     @error (
         """There is no uniquely defined coefficient of determination for mixed models
-         that has all the properties of the corresponding value for classical 
+         that has all the properties of the corresponding value for classical
          linear models. The GLMM FAQ provides more detail:
-         
+
          https://bbolker.github.io/mixedmodels-misc/glmmFAQ.html#how-do-i-compute-a-coefficient-of-determination-r2-or-an-analogue-for-glmms
 
 
-         Alternatively, MixedModelsExtras provides a naive implementation, but 
+         Alternatively, MixedModelsExtras provides a naive implementation, but
          the warnings there and in the FAQ should be taken seriously!
          """
     )
@@ -141,7 +177,7 @@ end
     raneftables(m::MixedModel; uscale = false)
 
 Return the conditional means of the random effects as a `NamedTuple` of Tables.jl-compliant tables.
-	
+
 !!! note
     The API guarantee is only that the NamedTuple contains Tables.jl tables and not on the particular concrete type of each table.
 """
@@ -200,24 +236,62 @@ Returns the variance-covariance matrix of the fixed effects.
 If `corr` is `true`, the correlation of the fixed effects is returned instead.
 """
 function StatsAPI.vcov(m::MixedModel; corr=false)
-    Xtrm = m isa GeneralizedLinearMixedModel ? m.LMM.feterm : m.feterm
-    iperm = invperm(Xtrm.piv)
-    p = length(iperm)
-    r = Xtrm.rank
+    piv = pivot(m)
+    p = length(piv)
+    r = rank(m)
     Linv = inv(feL(m))
     T = eltype(Linv)
     permvcov = dispersion(m, true) * (Linv'Linv)
-    if p == Xtrm.rank
-        vv = permvcov[iperm, iperm]
+    if r == p
+        vv = permvcov
     else
-        covmat = fill(zero(T) / zero(T), (p, p))
-        for j in 1:r, i in 1:r
-            covmat[i, j] = permvcov[i, j]
-        end
-        vv = covmat[iperm, iperm]
+        # NaN for pivoted-out (rank-deficient) columns
+        vv = fill(zero(T) / zero(T), (p, p))
+        # the first r entries of piv are the original indices of the retained columns,
+        # so scatter directly into the original order instead of permuting afterwards
+        kept = view(piv, 1:r)
+        vv[kept, kept] = permvcov
     end
 
     return corr ? StatsBase.cov2cor!(vv, stderror(m)) : vv
+end
+
+"""
+    vcov(m::MixedModel, ::StatsBase.SimpleCovariance; corr=false)
+
+Returns the variance-covariance matrix of the fixed effects.
+If `corr` is `true`, the correlation of the fixed effects is returned instead.
+
+`StatsBase.SimpleCovariance()` denotes this model-based estimator and is the default
+covariance estimator for [`stderror`](@ref), `coeftable` and `show`.
+The bias correction `StatsBase.SimpleCovariance(; corrected=true)` is not defined for
+mixed models and throws an `ArgumentError`.
+"""
+function StatsAPI.vcov(m::MixedModel, est::SimpleCovariance; corr=false)
+    _check_uncorrected(est)
+    return vcov(m; corr)
+end
+
+function _check_uncorrected(est::SimpleCovariance)
+    est.corrected &&
+        throw(
+            ArgumentError(
+                "`SimpleCovariance(; corrected=true)` is not supported for mixed models"
+            ),
+        )
+    return nothing
+end
+
+"""
+    stderror(m::MixedModel, est::CovarianceEstimator)
+
+Return the standard errors of the fixed effects computed from `vcov(m, est)`,
+e.g. with the sandwich estimators from Vcov.jl.
+
+For rank-deficient models, the standard errors of the pivoted-out coefficients are `NaN`.
+"""
+function StatsAPI.stderror(m::MixedModel, est::CovarianceEstimator)
+    return sqrt.(diag(vcov(m, est)))
 end
 
 StatsModels.formula(m::MixedModel) = m.formula

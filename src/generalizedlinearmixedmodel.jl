@@ -30,10 +30,23 @@ In addition to the fieldnames, the following names are also accessible through t
 - `theta`: synonym for `θ`
 - `beta`: synonym for `β`
 - `σ` or `sigma`: common scale parameter (value is `NaN` for distributions without a scale parameter)
-- `lowerbd`: vector of lower bounds on the combined elements of `β` and `θ`
 - `formula`, `trms`, `A`, `L`, and `optsum`: fields of the `LMM` field
 - `X`: fixed-effects model matrix
 - `y`: response vector
+
+# Named Arguments
+
+The `GeneralizedLinearMixedModel(f, tbl, d, l; ...)` constructor (and
+`fit(GeneralizedLinearMixedModel, f, tbl, d, l; ...)`) accept the following keyword arguments:
+
+* `weights`: a vector of prior weights; defaults to equal weights. For a `Binomial`
+  distribution, these are the number of trials at each observation and the response is
+  the proportion of successes, as in GLM.jl. A `Binomial` model without weights is fit as
+  `Bernoulli`.
+* `offset`: a vector of offsets added to the linear predictor; defaults to no offset.
+* `contrasts`, `amalgamate`, `RFPthreshold`, `sortlevels` and `densethreshold`: passed to
+  the [`LinearMixedModel`](@ref) constructor for the local approximation `LMM`, with the
+  same meaning and defaults as described there.
 
 """
 struct GeneralizedLinearMixedModel{T<:AbstractFloat,D<:Distribution} <: MixedModel{T}
@@ -58,9 +71,12 @@ function StatsAPI.coef(m::GeneralizedLinearMixedModel{T}) where {T}
     return invpermute!(copyto!(fill(T(-0.0), length(piv)), m.β), piv)
 end
 
-function StatsAPI.coeftable(m::GeneralizedLinearMixedModel)
+function StatsAPI.coeftable(
+    m::GeneralizedLinearMixedModel,
+    est::CovarianceEstimator=SimpleCovariance(),
+)
     co = coef(m)
-    se = stderror(m)
+    se = stderror(m, est)
     z = co ./ se
     pvalue = ccdf.(Chisq(1), abs2.(z))
     return CoefTable(
@@ -73,10 +89,31 @@ function StatsAPI.coeftable(m::GeneralizedLinearMixedModel)
 end
 
 """
+    _check_nAGQ(m::GeneralizedLinearMixedModel, nAGQ)
+
+Throw an `ArgumentError` unless `nAGQ`-point adaptive Gauss-Hermite quadrature
+is available for `m`, i.e. unless `nAGQ == 1` or `m` has a single, scalar random-effects term.
+"""
+function _check_nAGQ(m::GeneralizedLinearMixedModel, nAGQ)
+    nAGQ == 1 && return nothing
+    reterms = m.LMM.reterms
+    if length(reterms) != 1 || vsize(only(reterms)) != 1
+        throw(
+            ArgumentError(
+                "nAGQ > 1 requires a single, scalar random-effects term, e.g. (1 | g)"
+            ),
+        )
+    end
+    return nothing
+end
+
+"""
     deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1)::T where {T}
 
 Return the deviance of `m` evaluated by the Laplace approximation (`nAGQ=1`)
 or `nAGQ`-point adaptive Gauss-Hermite quadrature.
+Adaptive Gauss-Hermite quadrature with `nAGQ > 1` is only available for models
+with a single, scalar random-effects term.
 
 If the distribution `D` does not have a scale parameter the Laplace approximation
 is the squared length of the conditional modes, ``u``, plus the determinant
@@ -84,6 +121,7 @@ of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
 """
 function StatsAPI.deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1) where {T}
     nAGQ == 1 && return T(sum(m.resp.devresid) + logdet(m) + sum(u -> sum(abs2, u), m.u))
+    _check_nAGQ(m, nAGQ)
     u = vec(first(m.u))
     u₀ = vec(first(m.u₀))
     copyto!(u₀, u)
@@ -178,17 +216,33 @@ function StatsAPI.fit(
     tbl::Tables.ColumnTable,
     d::Distribution,
     l::Link=canonicallink(d);
-    wts=[],
+    weights=[],
+    wts=nothing,
     contrasts=Dict{Symbol,Any}(),
     offset=[],
     amalgamate=true,
-    kwargs...,
+    RFPthreshold=1000,
+    sortlevels=true,
+    densethreshold=0.25,
+    fit_kwargs...,
 )
     return fit!(
-        GeneralizedLinearMixedModel(f, tbl, d, l; wts, offset, contrasts, amalgamate);
-        kwargs...,
+        GeneralizedLinearMixedModel(
+            f, tbl, d, l; weights, wts, offset, contrasts, amalgamate, RFPthreshold,
+            sortlevels, densethreshold,
+        );
+        fit_kwargs...,
     )
 end
+
+"""
+    glmm(args...; kwargs...)
+
+Convenience wrapper for `fit(GeneralizedLinearMixedModel, args...; kwargs...)`.
+
+See [`GeneralizedLinearMixedModel`](@ref) and [`fit!`](@ref) for more information.
+"""
+glmm(args...; kwargs...) = fit(GeneralizedLinearMixedModel, args...; kwargs...)
 
 function StatsAPI.fit(
     ::Type{MixedModel},
@@ -204,7 +258,6 @@ end
 """
     fit!(m::GeneralizedLinearMixedModel; fast=false, nAGQ=1,
                                          verbose=false, progress=true,
-                                         thin::Int=1,
                                          init_from_lmm=Set())
 
 Optimize the objective function for `m`.
@@ -218,8 +271,6 @@ during the iterations to minimize the deviance.  There is a delay before this di
 and it may not be shown at all for models that are optimized quickly.
 
 If `verbose` is `true`, then both the intermediate results of both the nonlinear optimization and PIRLS are also displayed on standard output.
-
-At every `thin`th iteration  is recorded in `fitlog`, optimization progress is saved in `m.optsum.fitlog`.
 
 By default, the starting values for model fitting are taken from a (non mixed,
 i.e. marginal ) GLM fit. Experience with larger datasets (many thousands of
@@ -246,8 +297,9 @@ function StatsAPI.fit!(
     fast::Bool=false,
     nAGQ::Integer=1,
     progress::Bool=true,
-    thin::Int=typemax(Int),
     init_from_lmm=Set(),
+    backend::Symbol=m.optsum.backend,
+    optimizer::Symbol=m.optsum.optimizer,
 ) where {T}
     β = copy(m.β)
     θ = copy(m.θ)
@@ -256,6 +308,7 @@ function StatsAPI.fit!(
 
     issubset(init_from_lmm, [:θ, :β]) ||
         throw(ArgumentError("Invalid parameter selection for init_from_lmm"))
+    _check_nAGQ(m, nAGQ)
 
     if optsum.feval > 0
         throw(ArgumentError("This model has already been fitted. Use refit!() instead."))
@@ -273,64 +326,41 @@ function StatsAPI.fit!(
     end
 
     if !fast
-        optsum.lowerbd = vcat(fill!(similar(β), T(-Inf)), optsum.lowerbd)
         optsum.initial = vcat(β, lm.optsum.final)
         optsum.final = copy(optsum.initial)
     end
-    setpar! = fast ? setθ! : setβθ!
-    prog = ProgressUnknown(; desc="Minimizing", showspeed=true)
-    # start from zero for the initial call to obj before optimization
-    iter = 0
-    fitlog = optsum.fitlog
-    function obj(x, g)
-        isempty(g) || throw(ArgumentError("g should be empty for this objective"))
-        val = try
-            deviance(pirls!(setpar!(m, x), fast, verbose), nAGQ)
-        catch ex
-            # this allows us to recover from models where e.g. the link isn't
-            # as constraining as it should be
-            ex isa Union{PosDefException,DomainError} || rethrow()
-            iter == 1 && rethrow()
-            m.optsum.finitial
-        end
-        iszero(rem(iter, thin)) && push!(fitlog, (copy(x), val))
-        verbose && println(round(val; digits=5), " ", x)
-        progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])
-        iter += 1
-        return val
-    end
-    opt = Opt(optsum)
-    NLopt.min_objective!(opt, obj)
-    optsum.finitial = obj(optsum.initial, T[])
-    empty!(fitlog)
-    push!(fitlog, (copy(optsum.initial), optsum.finitial))
-    fmin, xmin, ret = NLopt.optimize(opt, copyto!(optsum.final, optsum.initial))
-    ProgressMeter.finish!(prog)
+
+    optsum.backend = backend
+    optsum.optimizer = optimizer
+
+    xmin, fmin = optimize!(m; progress, fast, verbose, nAGQ)
+
+    θopt = length(xmin) == length(θ) ? xmin : view(xmin, (length(β) + 1):lastindex(xmin))
+    rectify!(m.LMM)                  # flip signs of columns of m.λ elements with negative diagonal els
+    getθ!(θopt, m)                   # use the rectified values in xmin
+
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
+    lb = fast ? lowerbd(m) : vcat(zero(β), lowerbd(m))
     for i in eachindex(xmin_)
-        if iszero(optsum.lowerbd[i]) && zero(T) < xmin_[i] < optsum.xtol_zero_abs
+        if iszero(lb[i]) && zero(T) < xmin_[i] < optsum.xtol_zero_abs
             xmin_[i] = zero(T)
         end
     end
-    loglength = length(fitlog)
     if xmin ≠ xmin_
-        if (zeroobj = obj(xmin_, T[])) ≤ (fmin + optsum.ftol_zero_abs)
+        if (zeroobj = objective!(m, xmin_; nAGQ, fast, verbose)) ≤
+            (fmin + optsum.ftol_zero_abs)
             fmin = zeroobj
             copyto!(xmin, xmin_)
-        elseif length(fitlog) > loglength
-            # remove unused extra log entry
-            pop!(fitlog)
+            push!(optsum.fitlog, (; θ=copy(xmin), objective=fmin))
         end
     end
+
     ## ensure that the parameter values saved in m are xmin
-    pirls!(setpar!(m, xmin), fast, verbose)
-    optsum.nAGQ = nAGQ
-    optsum.feval = opt.numevals
+    objective!(m, xmin; fast, verbose, nAGQ)
     optsum.final = xmin
     optsum.fmin = fmin
-    optsum.returnvalue = ret
-    _check_nlopt_return(ret)
+    optsum.nAGQ = nAGQ
     return m
 end
 
@@ -361,13 +391,10 @@ function GeneralizedLinearMixedModel(
     tbl,
     d::Distribution,
     l::Link=canonicallink(d);
-    wts=[],
-    offset=[],
-    contrasts=Dict{Symbol,Any}(),
-    amalgamate=true,
+    kwargs...,
 )
     return GeneralizedLinearMixedModel(
-        f, Tables.columntable(tbl), d, l; wts, offset, contrasts, amalgamate
+        f, Tables.columntable(tbl), d, l; kwargs...
     )
 end
 
@@ -388,31 +415,41 @@ function GeneralizedLinearMixedModel(
     tbl::Tables.ColumnTable,
     d::Distribution,
     l::Link=canonicallink(d);
-    wts=[],
+    weights=[],
+    wts=nothing,
     offset=[],
-    contrasts=Dict{Symbol,Any}(),
-    amalgamate=true,
+    lmm_kwargs...,
 )
-    if isa(d, Binomial) && isempty(wts)
+    if wts !== nothing
+        Base.depwarn(
+            "`wts` keyword argument is deprecated, use `weights` instead",
+            :GeneralizedLinearMixedModel,
+        )
+        weights = wts
+    end
+
+    if isa(d, Binomial) && isempty(weights)
         d = Bernoulli()
     end
     (isa(d, Normal) && isa(l, IdentityLink)) && throw(
         ArgumentError("use LinearMixedModel for Normal distribution with IdentityLink")
     )
 
-    if !any(isa(d, dist) for dist in (Bernoulli, Binomial, Poisson))
+    if dispersion_parameter(d)
         @warn """Results for families with a dispersion parameter are not reliable.
                  It is best to avoid trying to fit such models in MixedModels until
                  the authors gain a better understanding of those cases."""
     end
 
-    LMM = LinearMixedModel(f, tbl; contrasts, wts, amalgamate)
+    LMM = LinearMixedModel(
+        f, tbl; weights, lmm_kwargs...
+    )
     y = copy(LMM.y)
     constresponse = all(==(first(y)), y)
     # the sqrtwts field must be the correct length and type but we don't know those
     # until after the model is constructed if wt is empty.  Because a LinearMixedModel
     # type is immutable, another one must be created.
-    if isempty(wts)
+    if isempty(weights)
         LMM = LinearMixedModel(
             LMM.formula,
             LMM.reterms,
@@ -441,10 +478,12 @@ function GeneralizedLinearMixedModel(
     # TODO: construct GLM by hand so that we skip collinearity checks
     # TODO: extend this so that we never fit a GLM when initializing from LMM
     dofit = size(X, 2) != 0 # GLM.jl kwarg
+    wtkwarg = pkgversion(GLM) >= v"1.9.1" ? :weights : :wts
+    weights = convert(Vector{T}, weights)
     gl = glm(X, y, d, l;
-        wts=convert(Vector{T}, wts),
+        wtkwarg => pkgversion(GLM) >= v"1.9.1" ? FrequencyWeights(weights) : weights,
         dofit,
-        offset=convert(Vector{T}, offset))
+        :offset => convert(Vector{T}, offset))
     β = dofit ? coef(gl) : T[]
     u = [fill(zero(eltype(y)), vsize(t), nlevs(t)) for t in LMM.reterms]
     # vv is a template vector used to initialize fields for AGQ
@@ -461,7 +500,7 @@ function GeneralizedLinearMixedModel(
         zero.(u),
         gl.rr,
         similar(y),
-        oftype(y, wts),
+        weights,
         similar(vv),
         similar(vv),
         similar(vv),
@@ -469,7 +508,16 @@ function GeneralizedLinearMixedModel(
     )
 
     # if the response is constant, there's no point (and this may even fail)
-    constresponse || deviance!(res, 1)
+    constresponse || try
+        deviance!(res, 1)
+    catch ex
+        ex isa PosDefException || rethrow()
+        @warn "Evaluation at default initial parameter vector failed, " *
+            "initializing to very small variances. This may result in long " *
+            "model fitting times. You will probably also need to use " *
+            "`init_from_lmm=[:β, :θ]` in order to fit the model."
+        res.optsum.initial[res.optsum.initial .!= 0] .= 1e-8
+    end
 
     return res
 end
@@ -534,6 +582,40 @@ function StatsAPI.loglikelihood(m::GeneralizedLinearMixedModel{T}) where {T}
     return accum - (mapreduce(u -> sum(abs2, u), +, m.u) + logdet(m)) / 2
 end
 
+"""
+    lowerbd(m::GeneralizedLinearMixedModel)
+
+Return the vector of _canonical_ lower bounds on the parameters, `θ`.
+
+Note that this method does not distinguish between constrained optimization and
+unconstrained optimization with post-fit canonicalization.
+"""
+lowerbd(m::GeneralizedLinearMixedModel) = lowerbd(m.LMM)
+
+# Base.Fix1 doesn't forward kwargs
+function objective!(m::GeneralizedLinearMixedModel; fast=false, kwargs...)
+    return x -> _objective!(m, x, Val(fast); kwargs...)
+end
+
+function objective!(m::GeneralizedLinearMixedModel{T}, x; fast=false, kwargs...) where {T}
+    return _objective!(m, x, Val(fast); kwargs...)
+end
+
+# normally, it doesn't make sense to move a simple branch to dispatch
+# HOWEVER, this winds up getting called in optimization a lot and
+# moving this to a realization here allows us to avoid dynamic dispatch on setθ! / setθβ!
+function _objective!(
+    m::GeneralizedLinearMixedModel{T}, x, ::Val{true}; nAGQ=1, verbose=false
+) where {T}
+    return deviance(pirls!(setθ!(m, x), true, verbose), nAGQ)
+end
+
+function _objective!(
+    m::GeneralizedLinearMixedModel{T}, x, ::Val{false}; nAGQ=1, verbose=false
+) where {T}
+    return deviance(pirls!(setβθ!(m, x), false, verbose), nAGQ)
+end
+
 function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
     return (
         :A,
@@ -546,7 +628,6 @@ function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
         :sigma,
         :X,
         :y,
-        :lowerbd,
         :objective,
         :σρs,
         :σs,
@@ -576,7 +657,13 @@ optimized and `β` is held fixed.
 Passing `verbose = true` provides verbose output of the iterations.
 """
 function pirls!(
-    m::GeneralizedLinearMixedModel{T}, varyβ=false, verbose=false; maxiter::Integer=10
+    m::GeneralizedLinearMixedModel{T},
+    varyβ=false,
+    verbose=false;
+    maxiter::Integer=m.LMM.optsum.pirls_maxiter,
+    maxhalfstep::Integer=m.LMM.optsum.pirls_maxhalfstep,
+    ftol_rel::Real=m.LMM.optsum.pirls_ftol_rel,
+    ftol_abs::Real=m.LMM.optsum.pirls_ftol_abs,
 ) where {T}
     u₀ = m.u₀
     u = m.u
@@ -609,9 +696,9 @@ function pirls!(
         nhalf = 0
         while obj > obj₀
             nhalf += 1
-            if nhalf > 10
+            if nhalf > maxhalfstep
                 if iter < 2
-                    throw(ErrorException("number of averaging steps > 10"))
+                    throw(ErrorException("number of averaging steps > $maxhalfstep"))
                 end
                 break
             end
@@ -622,7 +709,7 @@ function pirls!(
             obj = deviance!(m)
             verbose && println(lpad(nhalf, 8), ", ", obj)
         end
-        if isapprox(obj, obj₀; atol=0.00001)
+        if isapprox(obj, obj₀; rtol=ftol_rel, atol=ftol_abs)
             break
         end
         copyto!.(u₀, u)
@@ -632,7 +719,22 @@ function pirls!(
     return m
 end
 
-ranef(m::GeneralizedLinearMixedModel; uscale::Bool=false) = ranef(m.LMM; uscale=uscale)
+"""
+    ranef(m::GeneralizedLinearMixedModel; uscale=false)
+
+Return, as a `Vector{Matrix{T}}`, the conditional modes of the random effects in model `m`.
+
+If `uscale` is `true` the random effects are on the spherical (i.e. `u`) scale, otherwise on
+the original scale.
+
+These are the conditional modes determined by PIRLS at the current parameter values,
+i.e. those used in the linear predictor.
+"""
+function ranef(m::GeneralizedLinearMixedModel; uscale::Bool=false)
+    # the conditional modes cannot be recovered from m.LMM: its fixed-effects
+    # solution need not match m.β, e.g. when β is optimized by the nonlinear optimizer
+    return map(copy, uscale ? m.u : m.b)
+end
 
 LinearAlgebra.rank(m::GeneralizedLinearMixedModel) = m.LMM.feterm.rank
 
@@ -716,7 +818,10 @@ function sdest(m::GeneralizedLinearMixedModel{T}) where {T}
 end
 
 function Base.show(
-    io::IO, ::MIME"text/plain", m::GeneralizedLinearMixedModel{T,D}
+    io::IO,
+    ::MIME"text/plain",
+    m::GeneralizedLinearMixedModel{T,D},
+    est::CovarianceEstimator=SimpleCovariance(),
 ) where {T,D}
     if m.optsum.feval < 0
         @warn("Model has not been fit")
@@ -744,10 +849,23 @@ function Base.show(
     println(io)
 
     println(io, "\nFixed-effects parameters:")
-    return show(io, coeftable(m))
+    show(io, MIME("text/plain"), coeftable(m, est))
+    println(io)
+    if !(est isa SimpleCovariance)
+        print(io, " Standard errors: ")
+        show(io, MIME("text/plain"), est)
+        println(io)
+    end
+    return nothing
 end
 
-Base.show(io::IO, m::GeneralizedLinearMixedModel) = show(io, MIME"text/plain"(), m)
+function Base.show(
+    io::IO,
+    m::GeneralizedLinearMixedModel,
+    est::CovarianceEstimator=SimpleCovariance(),
+)
+    return show(io, MIME("text/plain"), m, est)
+end
 
 function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T}
     # initialize to appropriate NaN for rank-deficient case
@@ -767,19 +885,16 @@ function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) wher
 end
 
 function unfit!(model::GeneralizedLinearMixedModel{T}) where {T}
-    deviance!(model, 1)
     reevaluateAend!(model.LMM)
 
     reterms = model.LMM.reterms
     optsum = model.LMM.optsum
-    # we need to reset optsum so that it
-    # plays nice with the modifications fit!() does
-    optsum.lowerbd = mapfoldl(lowerbd, vcat, reterms)
-    optsum.initial = mapfoldl(getθ, vcat, reterms)
+    optsum.initial = map(x -> T(x[2] == x[3]), model.LMM.parmap)
     optsum.final = copy(optsum.initial)
     optsum.xtol_abs = fill!(copy(optsum.initial), 1.0e-10)
     optsum.initial_step = T[]
     optsum.feval = -1
+    deviance!(model, 1)
 
     return model
 end
@@ -823,7 +938,7 @@ function StatsAPI.weights(m::GeneralizedLinearMixedModel{T}) where {T}
 end
 
 # delegate GLMM method to LMM field
-for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet), :lowerbd, :PCA, :rePCA)
+for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet), :PCA, :rePCA)
     @eval begin
         $f(m::GeneralizedLinearMixedModel) = $f(m.LMM)
     end
