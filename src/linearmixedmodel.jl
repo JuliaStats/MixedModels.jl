@@ -520,6 +520,8 @@ end
 
 function StatsAPI.cooksdistance(model::LinearMixedModel)
     r = residuals(model)
+    # Pearson residuals for weighted models, as the leverage is on the weighted scale
+    isempty(model.sqrtwts) || (r .*= model.sqrtwts)
     _, p, _, _ = size(model)
     mse = dispersion(model, true)
     hii = leverage(model)
@@ -907,7 +909,7 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
     B1, B2, B3 = _3blockL(m)
     reterms = m.reterms
     re1 = first(reterms)
-    re1z = re1.z
+    re1z = re1.wtz
     r1sz = size(re1z, 1)
     re1λ = re1.λ
     re1refs = re1.refs
@@ -928,7 +930,7 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
             rhsoffset = 0
             for j in 2:length(reterms)
                 trm = reterms[j]
-                z = trm.z
+                z = trm.wtz
                 stride = size(z, 1)
                 mul!(
                     view(
@@ -944,7 +946,7 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
         end
         # the fixed-effects rows of the right-hand sides, copied as one block
         rhs2chunk = view(rhs2, :, Base.OneTo(length(chunk)))
-        view(rhs2chunk, xrows, :) .-= transpose(view(Xy.xy, chunk, :))
+        view(rhs2chunk, xrows, :) .-= transpose(view(Xy.wtxy, chunk, :))
         ldiv!(B3, rhs2chunk)
         for (k, i) in enumerate(chunk)
             # the last row corresponds to the response and is excluded
