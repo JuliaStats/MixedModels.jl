@@ -10,6 +10,10 @@ MixedModels v5.14.2 Release Notes
   For example, evaluating the objective is 1.9× faster for the `d3` model and 1.5× faster for the maximal `kb07` model, and complete fits are 1.3–2.5× faster.
   The results agree to rounding error. [#931]
 - Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when there are many observations per pair of levels: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block. For example, the block for `(1|s)` and `(1|d)` in the `insteval` data is formed 5.4× faster (1.9 ms to 0.35 ms) and for `(1|G)` and `(1|H)` in the `ml1m` data 7.2× faster (46 ms to 6.5 ms). Because `updateA!` is evaluated at every PIRLS iteration, fitting a `GeneralizedLinearMixedModel` with crossed scalar terms is faster, e.g. 7–9% for `y ~ 1 + service + (1|s) + (1|d)` with a binarized response from the `insteval` data. The results are unchanged. [#930]
+- Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when the blocks have many nonzeros per column: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block with a counting sort.
+  For example, the block for `(1|s)` and `(1|d)` in the `insteval` data is formed 5.2× faster (2.1 ms to 0.41 ms), for `(1|G)` and `(1|H)` in the `ml1m` data 7.6× faster (47 ms to 6.2 ms) and for `(1|subj)` and `(1|item)` in the `elp_ldt_trial` data 2.3× faster (136 ms to 58 ms).
+  Because `updateA!` is evaluated at every PIRLS iteration, fitting a `GeneralizedLinearMixedModel` with crossed scalar terms is faster, e.g. 6–11% for `yb ~ 1 + service + (1|s) + (1|d)` with `yb = y > 3` from the `insteval` data (7.2 s to 6.4 s with `fast=true` and 13.0 s to 12.2 s with `fast=false`).
+  The results are unchanged for unweighted models and agree to rounding error for weighted models. [#930]
 
 MixedModels v5.14.1 Release Notes
 ================================
