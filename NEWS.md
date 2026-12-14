@@ -2,6 +2,12 @@ MixedModels v5.15.0 Release Notes
 ================================
 - A non-finite value of the GLMM objective during the optimization (e.g. `NaN` when a trial β makes the working weights vanish) is now treated like a failed evaluation, as `PosDefException` and `DomainError` already were, instead of being passed to the optimizer.
   Previously, such a value could stall the optimizer far from the optimum, e.g. BOBYQA for a `Normal` GLMM with a `SqrtLink`, while still reporting convergence.
+- The `fitlog` of an `OptSummary` has gained a `status` column, which is `:ok` when the objective was evaluated at `θ`.
+  When the evaluation failed and the optimizer was given `finitial` instead, `status` records the reason: `:posdef` for a `PosDefException`, `:domain` for a `DomainError`, or `:nonfinite` for a `NaN` or infinite value.
+  It is `:unknown` when it was not recorded.
+  Further values may be added in the future.
+  Accordingly, `columntable(::OptSummary)` returns an additional `status` column.
+  `saveoptsum` writes the status of each evaluation; `restoreoptsum!` reads it, restoring the evaluations in files saved by earlier versions with status `:unknown`.
 
 MixedModels v5.14.3 Release Notes
 ================================

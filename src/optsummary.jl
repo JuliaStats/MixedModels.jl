@@ -58,7 +58,13 @@ Similarly, the list of applicable optimization parameters can be inspected with 
 * `rhoend`: as in PRIMA, not used in NLopt
 
 ## MixedModels-specific fields, unrelated to the optimizer
-* `fitlog`: A Tables.jl-compatible table with columns `θ` and `objective`. The precise type is an implementation detail
+* `fitlog`: A Tables.jl-compatible table with columns `θ`, `objective` and `status`. The precise type is an implementation detail.
+  `status` records whether `objective` was actually computed at `θ`: it is `:ok` when it was.
+  When the evaluation failed, the optimizer was given `finitial` instead and `status` records why:
+  `:posdef` for a `PosDefException`, `:domain` for a `DomainError`, and `:nonfinite` for a `NaN` or infinite value.
+  `status` is `:unknown` when it was not recorded, i.e. for a `fitlog` restored from a file saved
+  before `status` was introduced; see [`restoreoptsum!`](@ref).
+  Further values may be added in the future.
 * `nAGQ`: number of adaptive Gauss-Hermite quadrature points in deviance evaluation for GLMMs
 * `REML`: use the REML criterion for LMM fits
 * `sigma`: a priori value for the residual standard deviation for LMM
@@ -108,7 +114,7 @@ Base.@kwdef mutable struct OptSummary{T<:AbstractFloat}
     # not SVector because we would need to parameterize on size (which breaks GLMM)
     # we could parameterize more strictly, but this is already a mutable struct
     # and not isbits, so I don't think we're going to see any real advantage
-    fitlog::Table = Table(; θ=Vector{Vector{T}}(), objective=T[])
+    fitlog::Table = Table(; θ=Vector{Vector{T}}(), objective=T[], status=Symbol[])
     nAGQ::Int = 1
     REML::Bool = false
     sigma::Union{T,Nothing} = nothing
@@ -121,23 +127,30 @@ function OptSummary(
     return OptSummary{T}(; initial, optimizer, kwargs...)
 end
 
+# the `status` in the fitlog of an evaluation that threw `ex`
+_eval_status(::PosDefException) = :posdef
+_eval_status(::DomainError) = :domain
+
 """
     columntable(s::OptSummary, [stack::Bool=false])
 
 Return `s.fitlog` as a `Tables.columntable`.
 
-When `stack` is false (the default), there will be 3 columns in the result:
+When `stack` is false (the default), there will be 4 columns in the result:
 - `iter`: the iteration number
 - `objective`: the value of the objective at that sample
 - `θ`: the parameter vector at that sample
+- `status`: `:ok` if `objective` was computed at `θ`, otherwise the reason the evaluation
+  failed or `:unknown` if this was not recorded (see [`OptSummary`](@ref))
 
-When `stack` is true, there will be 4 columns: `iter`, `objective`, `par`, and `value`
+When `stack` is true, there will be 5 columns: `iter`, `objective`, `par`, `value`, and `status`
 where `value` is the stacked contents of the `θ` vectors (the equivalent of `vcat(θ...)`)
 and `par` is a vector of parameter numbers.
 """
 function Tables.columntable(s::OptSummary; stack::Bool=false)
     fitlog = s.fitlog
-    val = (; iter=axes(fitlog, 1), objective=fitlog.objective, θ=fitlog.θ)
+    val = (; iter=axes(fitlog, 1), objective=fitlog.objective, θ=fitlog.θ,
+        status=fitlog.status)
     stack || return val
     θ1 = first(val.θ)
     k = length(θ1)
@@ -146,6 +159,7 @@ function Tables.columntable(s::OptSummary; stack::Bool=false)
         objective=repeat(val.objective; inner=k),
         par=repeat(1:k; outer=length(fitlog)),
         value=foldl(vcat, val.θ; init=(eltype(θ1))[]),
+        status=repeat(val.status; inner=k),
     )
 end
 

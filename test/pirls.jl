@@ -334,8 +334,9 @@ end
         )
         fitlog = gm.optsum.fitlog
         @test all(isfinite, fitlog.objective)
-        # the guard was exercised: the probe at β₀ = 0 was given finitial
-        @test any(r -> iszero(first(r.θ)) && r.objective == gm.optsum.finitial, fitlog)
+        # the guard was exercised, and the replaced values are flagged as such
+        @test :nonfinite in fitlog.status
+        @test all(==(gm.optsum.finitial), fitlog.objective[fitlog.status .== :nonfinite])
         @test deviance(gm) ≈ 94075.004 rtol = 1.0e-6
     end
 

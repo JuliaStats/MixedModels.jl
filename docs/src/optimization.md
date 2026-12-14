@@ -198,6 +198,8 @@ DisplayAs.Text(ans) # hide
 ```
 
 More detailed information about the intermediate steps of the nonlinear optimizer can be obtained the `fitlog` field.
+The `status` column is `:ok` when the objective was evaluated at `θ`.
+When the evaluation failed, e.g. because the optimizer tried a value of `θ` for which the Cholesky factorization fails, the optimizer is given the initial objective value instead and `status` records the reason, e.g. `:posdef` for a `PosDefException`.
 
 ```@example Optimization
 first(fm2.optsum.fitlog, 5)
@@ -271,7 +273,7 @@ nm = fm2nm.optsum.fitlog
 bob = fm2.optsum.fitlog
 convdf = DataFrame(algorithm=[repeat(["NelderMead"], length(nm));
                            repeat(["BOBYQA"], length(bob))],
-                   objective=[last.(nm); last.(bob)],
+                   objective=[nm.objective; bob.objective],
                    step=[1:length(nm); 1:length(bob)])
 draw(data(convdf) * mapping(:step, :objective; color=:algorithm) * visual(Lines))
 ```

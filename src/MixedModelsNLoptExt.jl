@@ -3,7 +3,7 @@ module MixedModelsNLoptExt # not actually an extension at the moment
 using ..MixedModels
 using ..MixedModels:
     objective!, _objective!, rectify!, ssqdenom,
-    GradientWorkspace, objective_gradient!
+    GradientWorkspace, objective_gradient!, _eval_status
 # are part of the package's dependencies and will not be part
 # of the extension's dependencies
 using ..MixedModels.ProgressMeter: ProgressMeter, ProgressUnknown
@@ -55,6 +55,7 @@ function MixedModels.optimize!(m::LinearMixedModel, ::NLoptBackend;
     function obj(x, g)
         isnothing(gradws) && !isempty(g) &&
             throw(ArgumentError("g should be empty for this objective"))
+        status = :ok
         val = if isempty(g) && x == optsum.initial
             # fast path since we've already evaluated the initial value
             optsum.finitial
@@ -78,11 +79,12 @@ function MixedModels.optimize!(m::LinearMixedModel, ::NLoptBackend;
                 # search in that state.
                 ex isa PosDefException || rethrow()
                 isempty(g) || fill!(g, false)
+                status = _eval_status(ex)
                 optsum.finitial
             end
         end
         progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])
-        push!(optsum.fitlog, (; θ=copy(x), objective=val))
+        push!(optsum.fitlog, (; θ=copy(x), objective=val, status))
         return val / scale
     end
 
@@ -119,6 +121,7 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
 
     function obj(x, g)
         isempty(g) || throw(ArgumentError("g should be empty for this objective"))
+        status = :ok
         val = try
             _objective!(m, x, Val(fast); verbose, nAGQ)
         catch ex
@@ -126,13 +129,17 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
             # as constraining as it should be
             ex isa Union{PosDefException,DomainError} || rethrow()
             x == optsum.initial && rethrow()
+            status = _eval_status(ex)
             optsum.finitial
         end
         # A non-finite value (e.g. NaN when a trial β makes the working weights vanish)
         # poisons the quadratic model of BOBYQA and NEWUOA, so treat it like a failed
         # evaluation.
-        isfinite(val) || (val = optsum.finitial)
-        push!(optsum.fitlog, (; θ=copy(x), objective=val))
+        if !isfinite(val)
+            status = :nonfinite
+            val = optsum.finitial
+        end
+        push!(optsum.fitlog, (; θ=copy(x), objective=val, status))
         verbose && println(round(val; digits=5), " ", x)
         progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])
         return val
