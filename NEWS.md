@@ -29,6 +29,13 @@ MixedModels v5.15.0 Release Notes
 - Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
 
+MixedModels v5.14.3 Release Notes
+================================
+- Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when the blocks have many nonzeros per column: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block with a counting sort.
+  For example, the block for `(1|s)` and `(1|d)` in the `insteval` data is formed 5.2× faster (2.1 ms to 0.41 ms), for `(1|G)` and `(1|H)` in the `ml1m` data 7.6× faster (47 ms to 6.2 ms) and for `(1|subj)` and `(1|item)` in the `elp_ldt_trial` data 2.3× faster (136 ms to 58 ms).
+  Because `updateA!` is evaluated at every PIRLS iteration, fitting a `GeneralizedLinearMixedModel` with crossed scalar terms is faster, e.g. 6–11% for `yb ~ 1 + service + (1|s) + (1|d)` with `yb = y > 3` from the `insteval` data (7.2 s to 6.4 s with `fast=true` and 13.0 s to 12.2 s with `fast=false`).
+  The results are unchanged for unweighted models and agree to rounding error for weighted models. [#930]
+
 MixedModels v5.14.2 Release Notes
 ================================
 - `leverage` (and hence `cooksdistance`) for `LinearMixedModel` is substantially faster for models with several random-effects terms: the triangular solves for blocks of observations are now done together, e.g. 14.1 s to 1.8 s for `y ~ 1 + service + (1|s) + (1|d) + (1|dept)` on the `insteval` data. [#927]
@@ -944,6 +951,7 @@ Package dependencies
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
 [#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
 [#928]: https://github.com/JuliaStats/MixedModels.jl/issues/928
+[#930]: https://github.com/JuliaStats/MixedModels.jl/issues/930
 [#931]: https://github.com/JuliaStats/MixedModels.jl/issues/931
 [#932]: https://github.com/JuliaStats/MixedModels.jl/issues/932
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935

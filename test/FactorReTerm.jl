@@ -85,6 +85,32 @@ const LMM = LinearMixedModel
     end
 end
 
+@testset "sparse scalar ReMat products" begin
+    # crossed factors with many (g) and few (h) observations per level, so that the
+    # products in the two orders use the two algorithms in mul!(::SparseMatrixCSC, ...)
+    rng = MersenneTwister(42)
+    n = 2000
+    tbl = (; y=randn(rng, n), g=string.(rand(rng, 1:500, n)), h=string.(rand(rng, 1:20, n)))
+    _, Xs = modelcols(apply_schema(@formula(y ~ 1 + (1 | g) + (1 | h)), schema(tbl), LMM), tbl)
+    g, h = Xs[2], Xs[3]
+    wts = rand(rng, n) .+ 0.5
+    MixedModels.reweight!(g, sqrt.(wts))
+    MixedModels.reweight!(h, sqrt.(wts))
+    for (A, B) in ((g, h), (h, g))
+        C = A' * B          # sparse pattern of A'B
+        @test C isa SparseMatrixCSC{Float64}
+        expected = sparse(A.refs, B.refs, vec(A.wtz) .* vec(B.wtz), nlevs(A), nlevs(B))
+        @test mul!(C, A', B) ≈ expected
+        # drop one structural nonzero: the corresponding product has nowhere to go
+        I, J, V = findnz(C)
+        Cmissing = sparse(I[2:end], J[2:end], V[2:end], size(C)...)
+        @test_throws ArgumentError mul!(Cmissing, A', B)
+    end
+    # check that both algorithms were exercised: the cutoff is 8 nonzeros per column
+    @test nnz(g' * h) > 8 * nlevs(h)
+    @test nnz(h' * g) ≤ 8 * nlevs(g)
+end
+
 @testset "RandomEffectsTerm" begin
     slp = dataset("sleepstudy")
     contrasts = Dict{Symbol,Any}()
