@@ -438,7 +438,15 @@ end
     end
 
     @testset "Normal + SqrtLink" begin
-        gm = fit(MixedModel, form, dat, Normal(), SqrtLink(); progress=false)
+        # With the default PIRLS tolerances the outer objective is noisy at the 1e-5
+        # level, enough for NEWUOA to stop early on the flat ridge of this model
+        # (deviance 1751.9259 instead of 1751.9094) after rounding-level changes
+        # in the linear algebra.
+        gm = GeneralizedLinearMixedModel(form, dat, Normal(), SqrtLink())
+        gm.optsum.pirls_ftol_rel = 1.0e-12
+        gm.optsum.pirls_ftol_abs = 1.0e-10
+        gm.optsum.pirls_maxiter = 100
+        fit!(gm; progress=false)
         @test dispersion_parameter(gm)
         @test deviance(gm) ≈ -2 * loglikelihood(gm) atol = 1.0e-8
         @test sdest(gm) ≈ sqrt(varest(gm))
