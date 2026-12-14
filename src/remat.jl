@@ -386,6 +386,8 @@ function LinearAlgebra.mul!(
     Bz = B.wtz
     rv = rowvals(C)
     nz = nonzeros(C)
+    # Sparse C with few nonzeros per column: for each observation, binary-search
+    # column Br[k] of C for row Ar[k] and accumulate directly into the nonzeros.
     if nnz(C) ≤ 8 * n    # few nonzeros per column: searching each column is cheap
         fill!(nz, zero(T))
         for k in 1:m       # iterate over rows of A and B
@@ -401,27 +403,36 @@ function LinearAlgebra.mul!(
         end
         return C
     end
-    # Group the observations by column of C (a counting sort on `Br`), then accumulate
-    # each column in a dense vector, `w`, and gather it into the nonzeros of C. This avoids
-    # a search for the position in `nz` of each observation.
+    # Group the observations by column of C, then accumulate each column in a dense
+    # vector, `w`, and gather it into the nonzeros of C. This avoids a search for the
+    # position in `nz` of each observation.
+
+    # Column pointers for the grouped observations: after the counts and the cumulative
+    # sum, the observations in column j of C are perm[bptr[j]:(bptr[j + 1] - 1)].
+    # The in-place cumsum! is safe because it is a single forward pass.
     bptr = zeros(Int, n + 1)
     for j in Br
         bptr[j + 1] += 1
     end
     bptr[1] = 1
     cumsum!(bptr, bptr)
-    next = bptr[1:n]
-    perm = Vector{Int}(undef, m)
-    for (k, j) in enumerate(Br)
-        perm[next[j]] = k
-        next[j] += 1
-    end
+
+    # Observation indices ordered by column of C. The default sort is stable, so the
+    # observations within a column stay in their original order (and hence the summation
+    # order in `w` is deterministic). For integer refs with a small range, Base uses a
+    # counting/radix sort here, so this is as fast as a hand-written counting sort.
+    perm = sortperm(Br)
+
+    # Workspace: `w` is a dense accumulator for one column of C, `mark` records the
+    # structural nonzeros of the current column so the pattern can be verified.
     w = zeros(T, size(C, 1))
     mark = zeros(Int, size(C, 1))      # mark[i] == j when C[i, j] is a structural nonzero
     @inbounds for j in 1:n
+        # mark the structural nonzeros of column j
         for p in nzrange(C, j)
             mark[rv[p]] = j
         end
+        # scatter: accumulate the contributions of the observations in column j
         for p in bptr[j]:(bptr[j + 1] - 1)
             k = perm[p]
             i = Ar[k]
@@ -429,6 +440,7 @@ function LinearAlgebra.mul!(
                 throw(ArgumentError("C does not have the nonzero pattern of A'B"))
             w[i] = muladd(Az[k], Bz[k], w[i])
         end
+        # gather: copy the accumulated values into the nonzeros of C and reset `w`
         for p in nzrange(C, j)
             i = rv[p]
             nz[p] = w[i]
