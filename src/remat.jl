@@ -389,6 +389,8 @@ function LinearAlgebra.mul!(
     # Sparse C with few nonzeros per column: for each observation, binary-search
     # column Br[k] of C for row Ar[k] and accumulate directly into the nonzeros.
     if nnz(C) ≤ 8 * n    # few nonzeros per column: searching each column is cheap
+        # This corresponds to the "unoptimized" path that existed prior to the more complicated
+        # approach below
         fill!(nz, zero(T))
         for k in 1:m       # iterate over rows of A and B
             i = Ar[k]      # [i,j] are Cartesian indices in C - find and verify corresponding position K in rv and nz
