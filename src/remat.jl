@@ -385,81 +385,19 @@ function LinearAlgebra.mul!(
     Az = A.wtz
     Bz = B.wtz
     rv = rowvals(C)
-    nz = nonzeros(C)
-    # Sparse C with few nonzeros per column: for each observation, binary-search
-    # column Br[k] of C for row Ar[k] and accumulate directly into the nonzeros.
-    if nnz(C) ≤ 8 * n    # few nonzeros per column: searching each column is cheap
-        # This corresponds to the "unoptimized" path that existed prior to the more complicated
-        # approach below
-        fill!(nz, zero(T))
-        for k in 1:m       # iterate over rows of A and B
-            i = Ar[k]      # [i,j] are Cartesian indices in C - find and verify corresponding position K in rv and nz
-            j = Br[k]
-            coljlast = Int(C.colptr[j + 1] - 1)
-            K = searchsortedfirst(rv, i, Int(C.colptr[j]), coljlast, Base.Order.Forward)
-            if K ≤ coljlast && rv[K] == i
-                nz[K] = muladd(Az[k], Bz[k], nz[K])
-            else
-                throw(ArgumentError("C does not have the nonzero pattern of A'B"))
-            end
-        end
-        return C
-    end
-    # Group the observations by column of C, then accumulate each column in a dense
-    # vector, `w`, and gather it into the nonzeros of C. This avoids a search for the
-    # position in `nz` of each observation.
-
-    # Counts of observations per column of C, offset by two so that, after the cumulative
-    # sum, bptr[j + 1] is the first slot of column j in the grouped arrays below.
-    bptr = zeros(Int, n + 2)
-    for j in Br
-        bptr[j + 2] += 1
-    end
-    bptr[2] = 1
-    for j in 2:(n + 1)
-        bptr[j + 1] += bptr[j]
-    end
-
-    # Counting-sort scatter: a single sequential pass over the observations writes the row
-    # of C and the product Az[k] * Bz[k] into contiguous per-column segments, so the column
-    # loop below reads them sequentially. (Gathering through a permutation vector instead
-    # makes random reads of Ar, Az and Bz, which is much slower when the observations are
-    # not ordered by the levels of B.) The scatter is stable, so the observations within a
-    # column keep their original order and the summation order in `w` is deterministic.
-    # Advancing bptr[j + 1] as the insertion cursor leaves bptr[j]:(bptr[j + 1] - 1) as
-    # the range of column j once bptr[1] is set.
-    rows = similar(Ar, m)
-    prods = Vector{T}(undef, m)
-    @inbounds for k in 1:m
+    nz = fill!(nonzeros(C), zero(T))
+    # For each observation, binary-search column Br[k] of C for row Ar[k] and accumulate
+    # directly into the nonzeros. `updateA!` avoids the search by caching the positions;
+    # see `_nzindex` and `_mul_nzindex!`.
+    for k in 1:m       # iterate over rows of A and B
+        i = Ar[k]      # [i,j] are Cartesian indices in C - find and verify corresponding position K in rv and nz
         j = Br[k]
-        q = bptr[j + 1]
-        rows[q] = Ar[k]
-        prods[q] = Az[k] * Bz[k]
-        bptr[j + 1] = q + 1
-    end
-    bptr[1] = 1
-
-    # Workspace: `w` is a dense accumulator for one column of C, `mark` records the
-    # structural nonzeros of the current column so the pattern can be verified.
-    w = zeros(T, size(C, 1))
-    mark = zeros(Int, size(C, 1))      # mark[i] == j when C[i, j] is a structural nonzero
-    @inbounds for j in 1:n
-        # mark the structural nonzeros of column j
-        for p in nzrange(C, j)
-            mark[rv[p]] = j
-        end
-        # scatter: accumulate the contributions of the observations in column j
-        for p in bptr[j]:(bptr[j + 1] - 1)
-            i = rows[p]
-            mark[i] == j ||
-                throw(ArgumentError("C does not have the nonzero pattern of A'B"))
-            w[i] += prods[p]
-        end
-        # gather: copy the accumulated values into the nonzeros of C and reset `w`
-        for p in nzrange(C, j)
-            i = rv[p]
-            nz[p] = w[i]
-            w[i] = zero(T)
+        coljlast = Int(C.colptr[j + 1] - 1)
+        K = searchsortedfirst(rv, i, Int(C.colptr[j]), coljlast, Base.Order.Forward)
+        if K ≤ coljlast && rv[K] == i
+            nz[K] = muladd(Az[k], Bz[k], nz[K])
+        else
+            throw(ArgumentError("C does not have the nonzero pattern of A'B"))
         end
     end
     return C
@@ -509,9 +447,7 @@ returned by [`_nzindex(C, adjA.parent, B)`](@ref _nzindex).
 
 This is equivalent to `mul!(C, adjA, B)` but neither allocates nor searches for the
 position of each observation. The contributions to each nonzero are accumulated with
-`muladd` in the order of the observations. This is identical to the result of `mul!`
-for blocks with few nonzeros per column; for other blocks, `mul!` rounds each product
-before accumulating it, so the results agree to rounding error.
+`muladd` in the order of the observations, as in `mul!`, so the results are identical.
 
 `nzidx` must have been computed for the sparsity pattern of `C` and the grouping factors
 of `adjA.parent` and `B`; this is not checked.

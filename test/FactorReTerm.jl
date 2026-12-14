@@ -87,7 +87,7 @@ end
 
 @testset "sparse scalar ReMat products" begin
     # crossed factors with many (g) and few (h) observations per level, so that the
-    # products in the two orders use the two algorithms in mul!(::SparseMatrixCSC, ...)
+    # products in the two orders have many and few nonzeros per column
     rng = MersenneTwister(42)
     n = 2000
     tbl = (; y=randn(rng, n), g=string.(rand(rng, 1:500, n)), h=string.(rand(rng, 1:20, n)))
@@ -106,7 +106,6 @@ end
         Cmissing = sparse(I[2:end], J[2:end], V[2:end], size(C)...)
         @test_throws ArgumentError mul!(Cmissing, A', B)
     end
-    # check that both algorithms were exercised: the cutoff is 8 nonzeros per column
     @test nnz(g' * h) > 8 * nlevs(h)
     @test nnz(h' * g) ≤ 8 * nlevs(g)
 
@@ -127,7 +126,7 @@ end
         fill!(nonzeros(C), NaN)
         @test MixedModels._mul_nzindex!(C, A', B, nzidx) === C
         @test nonzeros(C) == nonzeros(expected)   # same summation order, so exact
-        @test nonzeros(C) ≈ nonzeros(mul!(copy(C), A', B))
+        @test nonzeros(C) == nonzeros(mul!(copy(C), A', B))
         @test iszero(allocs(MixedModels._mul_nzindex!, C, A', B, nzidx))
         I, J, V = findnz(C)
         Cmissing = sparse(I[2:end], J[2:end], V[2:end], size(C)...)
@@ -144,7 +143,7 @@ end
     A0 = deepcopy(m.A)
     foreach(blk -> fill!(nonzeros(blk), NaN), m.A[sparseblocks])
     MixedModels.updateA!(m)
-    @test m.A[sparseblocks] ≈ A0[sparseblocks]
+    @test m.A[sparseblocks] ≈ A0[sparseblocks]   # A0 was formed by a sparse product
     @test allocs(MixedModels.updateA!, m) < 1000
     # reweighting gives the same result as constructing the model with the new weights
     wts2 = rand(rng, n) .+ 0.5
