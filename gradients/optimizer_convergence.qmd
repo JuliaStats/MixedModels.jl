@@ -1,0 +1,801 @@
+---
+title: "Convergence of Derivative-free and Gradient-based Optimizers for Linear Mixed Models"
+author:
+  - name: Phillip Alday
+    orcid: 0000-0002-9984-5745
+date: last-modified
+date-format: iso
+toc: true
+number-sections: true
+engine: julia
+julia:
+  exeflags:
+    - "+1.10"
+    - -tauto
+    - --project=@.
+format:
+  html:
+    toc: true
+    toc-location: right
+    embed-resources: true
+    html-table-processing: none
+---
+
+## Introduction {#sec-intro}
+
+This document compares how the optimizers available for a `LinearMixedModel` converge as the number of covariance parameters, $n_\theta$, and the number of observations, $n$, grow.
+The derivative-free optimizers are NLopt's `LN_NEWUOA` (the default), `LN_BOBYQA` and `LN_COBYLA`, and PRIMA's `newuoa` and `bobyqa`.
+The gradient-based optimizers are NLopt's `LD_LBFGS`, `LD_MMA` and `LD_SLSQP`, all driven by the analytic gradient (`objective_gradient!`).
+
+The results come from `optimizer_convergence.jl`, which fits every model in the suite with every optimizer and stores the objective at every evaluation (`optsum.fitlog`).
+Run it first, e.g.
+
+```sh
+julia +1.10 --startup-file=no --project=gradients gradients/optimizer_convergence.jl
+```
+
+This document reads whatever results are present in `optimizer_convergence/` next to this file, so it can be rendered on a partial run.
+
+```{julia}
+#| label: setup
+#| output: false
+using AlgebraOfGraphics
+using Arrow
+using Base64: base64encode
+using CairoMakie
+using DataFrames
+using Printf: @sprintf
+using Statistics: median
+
+CairoMakie.activate!(; type="png", px_per_unit=1)
+
+const RESULTS = joinpath(@__DIR__, "optimizer_convergence")
+
+function readall(suffix)
+    files = [joinpath(r, f) for (r, _, fs) in walkdir(RESULTS) for f in fs
+             if endswith(f, suffix)]
+    isempty(files) && error("no results in $RESULTS; run optimizer_convergence.jl first")
+    return reduce((a, b) -> vcat(a, b; cols=:union),
+        [DataFrame(Arrow.Table(f); copycols=true) for f in files])
+end
+
+summaries = readall(".summary.arrow")
+traces = readall(".trace.arrow")
+
+# a stable order: derivative-free first, then gradient-based
+const OPTORDER = ["nlopt:LN_NEWUOA", "nlopt:LN_BOBYQA", "nlopt:LN_COBYLA",
+    "prima:newuoa", "prima:bobyqa", "prima:cobyla", "prima:lincoa",
+    "nlopt:LN_NELDERMEAD", "nlopt:LN_PRAXIS",
+    "nlopt:LD_LBFGS", "nlopt:LD_MMA", "nlopt:LD_SLSQP"]
+optorder = filter(in(Set(summaries.optimizer)), OPTORDER)
+append!(optorder, sort!(setdiff(unique(summaries.optimizer), optorder)))
+optsorter = sorter(optorder...)
+nothing
+```
+
+```{julia}
+#| label: html-helpers
+#| output: false
+htmlescape(s) = replace(string(s), '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+
+# display text and sort key of one table cell; non-numeric cells sort as text
+cell(x::Missing) = ("—", "")
+cell(x::Bool) = (string(x), "")
+cell(x::Integer) = (string(x), string(x))
+cell(x::AbstractFloat) = (isnan(x) ? "NaN" : @sprintf("%.4g", x), isnan(x) ? "" : string(x))
+cell(x) = (string(x), "")
+
+"""
+    sortable(df)
+
+Render `df` as an HTML table whose columns sort when their header is clicked
+(see the script in the document header).  Numeric cells sort by their full value,
+not by the rounded text shown; missing values always sort last.
+"""
+function sortable(df::AbstractDataFrame)
+    io = IOBuffer()
+    print(io, "<div class=\"sortable-wrap\"><table class=\"table table-sm table-striped sortable\"><thead><tr>")
+    for n in names(df)
+        print(io, "<th>", htmlescape(n), "</th>")
+    end
+    print(io, "</tr></thead><tbody>")
+    for row in eachrow(df)
+        print(io, "<tr>")
+        for x in row
+            text, key = cell(x)
+            if isempty(key)
+                print(io, "<td>", htmlescape(text), "</td>")
+            else
+                print(io, "<td class=\"num\" data-value=\"", key, "\">", htmlescape(text), "</td>")
+            end
+        end
+        print(io, "</tr>")
+    end
+    print(io, "</tbody></table></div>")
+    return HTML(String(take!(io)))
+end
+
+function pngdata(fig)
+    io = IOBuffer()
+    show(io, MIME"image/png"(), fig)
+    return base64encode(take!(io))
+end
+nothing
+```
+
+```{=html}
+<style>
+table.sortable th { cursor: pointer; user-select: none; white-space: nowrap; }
+table.sortable th::after { content: " ⇅"; opacity: 0.3; }
+table.sortable th.asc::after { content: " ▲"; opacity: 1; }
+table.sortable th.desc::after { content: " ▼"; opacity: 1; }
+table.sortable td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sortable-wrap { max-height: 32em; overflow: auto; margin-bottom: 1em; }
+.sortable-wrap thead th { position: sticky; top: 0; background: var(--bs-body-bg, white); }
+.plot-picker select { max-width: 100%; margin-bottom: 0.5em; }
+.plot-picker img { max-width: 100%; height: auto; }
+</style>
+<script>
+// click a header of a table.sortable to sort by that column; click again to reverse
+document.addEventListener("click", function (e) {
+  const th = e.target.closest("table.sortable th");
+  if (!th) return;
+  const table = th.closest("table");
+  const col = Array.from(th.parentNode.children).indexOf(th);
+  const asc = !th.classList.contains("asc");
+  table.querySelectorAll("th").forEach(h => h.classList.remove("asc", "desc"));
+  th.classList.add(asc ? "asc" : "desc");
+  const tbody = table.tBodies[0];
+  const key = row => {
+    const td = row.children[col];
+    if (td.classList.contains("num")) {
+      const v = td.dataset.value;
+      return v === "" ? null : parseFloat(v);
+    }
+    const t = td.textContent;
+    return t === "—" ? null : t;
+  };
+  const rows = Array.from(tbody.rows);
+  rows.sort((a, b) => {
+    const x = key(a), y = key(b);
+    if (x === null) return y === null ? 0 : 1;   // missing values last, either direction
+    if (y === null) return -1;
+    const c = (typeof x === "number" && typeof y === "number") ? x - y
+      : String(x).localeCompare(String(y), undefined, {numeric: true});
+    return asc ? c : -c;
+  });
+  rows.forEach(r => tbody.appendChild(r));
+});
+</script>
+```
+
+## Scaling the objective {#sec-scaling}
+
+The objective (−2 log-likelihood on the deviance scale) is not comparable across models, so each trace is rescaled.
+Two scalings are used.
+
+1. As requested, the objective $f_i$ at iteration $i$ is divided by the final objective of *the same run*, $\hat f$, i.e. `optsum.fmin`.
+   Because $f_i/\hat f$ is within a few parts per million of 1 for most of a run, it is plotted as $f_i/\hat f - 1$ on a logarithmic axis.
+   The ratio is only meaningful when $\hat f > 0$; models with a non-positive optimum are flagged below.
+2. For the rate comparisons, the *best value so far* is compared with a common reference $f^*$, the smallest objective any optimizer found for that model: the relative excess is
+   $$
+   \frac{\min_{j \le i} f_j - f^*}{|f^*|} .
+   $$
+   Unlike scaling (1), this does not reward a run that stopped early, since such a run's own final value is not $f^*$.
+
+Values are floored at $10^{-16}$ for the logarithmic axes.
+
+```{julia}
+#| label: scaling
+#| output: false
+const FLOOR = 1e-16
+
+# the reference optimum of each model is the best value evaluated by any optimizer
+fstar = combine(groupby(traces, :model), :objective => minimum => :fstar)
+summaries = leftjoin(summaries, fstar; on=:model)
+
+# innerjoin: a trace without a summary is from a run that is still in progress
+traces = innerjoin(traces,
+    select(summaries, :model, :optimizer, :dataset, :family, :ntheta, :n, :q, :fmin,
+        :fstar, :gradient, :tobj, :tgrad, :singular);
+    on=[:model, :optimizer])
+traces.fit = ifelse.(traces.singular, "singular", "nonsingular")
+sort!(traces, [:model, :optimizer, :eval])
+transform!(groupby(traces, [:model, :optimizer]),
+    :objective => (f -> accumulate(min, f)) => :best)
+traces.ratio = traces.objective ./ traces.fmin
+traces.ratio_m1 = max.(traces.ratio .- 1, FLOOR)
+traces.excess = max.((traces.best .- traces.fstar) ./ abs.(traces.fstar), FLOOR)
+# estimated cost so far, in seconds: evaluations times the cost of one evaluation
+traces.work = traces.eval .* ifelse.(traces.gradient, traces.tgrad, traces.tobj)
+
+summaries.excess = (summaries.fmin .- summaries.fstar) ./ abs.(summaries.fstar)
+nonpositive = unique(summaries.model[summaries.fstar .<= 0])
+nothing
+```
+
+```{julia}
+#| label: nonpositive
+isempty(nonpositive) ? "No model has a non-positive optimum." :
+    "Models with a non-positive optimum, for which f/f̂ is not meaningful: " *
+    join(nonpositive, ", ")
+```
+
+## The model suite {#sec-suite}
+
+The real-data models are ladders of increasing complexity on each dataset: one or more intercepts, then `zerocorr` terms, then full covariance matrices.
+The `elp_ldt_s*` models fit one model to nested subject subsamples of the English Lexicon Project lexical-decision data, so that $n$ grows at fixed structure.
+The simulated models `sim_k{k}_m{m}_r{r}` are crossed designs of $m$ subjects × $m$ items with $r$ observations per cell and $k$-dimensional random effects on both factors ($n_\theta = k(k+1)$): along $m$ both $n$ and $q$ grow, along $r$ only $n$ grows.
+
+```{julia}
+#| label: suite
+suite = unique(select(summaries, :model, :dataset, :family, :n, :p, :ntheta, :nterms, :q,
+    :note))
+sort!(suite, [:family, :dataset, :ntheta, :n])
+sortable(suite)
+```
+
+## Convergence traces {#sec-traces}
+
+Select a model from the menu to show its traces; the menu groups the models by dataset and orders them by $n_\theta$ and $n$.
+The left panel is the requested scaling, the objective relative to the run's own final value; the right panel is the best-so-far relative excess over the common reference.
+The x axis is the iteration, on a logarithmic scale because the derivative-free optimizers can take orders of magnitude more iterations than the gradient-based ones.
+An iteration here is one entry of `optsum.fitlog`, i.e. one evaluation of the objective, which for a gradient-based optimizer includes the gradient; line-search trial points count as iterations.
+Dashed lines are runs that ended in a singular fit; the menu label of a model with such runs says how many of its runs did.
+
+```{julia}
+#| label: traceplot-def
+#| output: false
+const RATIO_LABEL = "f/f̂ − 1 (own final)"
+const EXCESS_LABEL = "best-so-far excess over f*"
+const SUPERSCRIPTS = Dict(zip("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+superscript(i::Integer) = map(c -> SUPERSCRIPTS[c], string(i))
+
+# ticks at the integer powers of 10; Makie drops those outside the axis limits
+function DECADES(lo, hi)
+    e = floor(Int, log10(lo)):ceil(Int, log10(hi))
+    return (exp10.(e), ["10" * superscript(i) for i in e])
+end
+
+function traceplot(model)
+    d = traces[traces.model .== model, :]
+    long = vcat(
+        insertcols!(copy(d), :value => d.ratio_m1, :measure => RATIO_LABEL),
+        insertcols!(copy(d), :value => d.excess, :measure => EXCESS_LABEL))
+    plt = data(long) *
+          mapping(:eval => "iteration", :value => "";
+              color=:optimizer => optsorter => "optimizer",
+              linestyle=:fit => "fit",
+              col=:measure => sorter(RATIO_LABEL, EXCESS_LABEL) => "") *
+          visual(Lines; linewidth=1.2)
+    return draw(plt, scales(; Color=(; palette=:tab10),
+            LineStyle=(; categories=["nonsingular", "singular"], palette=[:solid, :dash]));
+        axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+        facet=(; linkyaxes=:none),
+        figure=(; size=(1000, 420)))
+end
+
+"""
+    plotpicker(id, plots)
+
+A `<select>` menu together with one embedded PNG per entry, of which only the
+selected one is shown.  `plots` is a vector of `(group, label, figure)`; entries
+are grouped in the menu by `group`, in order of appearance.
+"""
+function plotpicker(id, plots)
+    io = IOBuffer()
+    print(io, "<div class=\"plot-picker\" id=\"", id, "\"><select class=\"form-select\" ",
+        "onchange=\"this.parentNode.querySelectorAll('img').forEach((im, i) => ",
+        "im.style.display = (String(i) === this.value) ? '' : 'none')\">")
+    groups = unique(first.(plots))
+    for g in groups
+        print(io, "<optgroup label=\"", htmlescape(g), "\">")
+        for (i, (gi, label, _)) in enumerate(plots)
+            gi == g || continue
+            print(io, "<option value=\"", i - 1, "\"", i == 1 ? " selected" : "", ">",
+                htmlescape(label), "</option>")
+        end
+        print(io, "</optgroup>")
+    end
+    print(io, "</select>")
+    for (i, (_, label, fig)) in enumerate(plots)
+        print(io, "<img alt=\"", htmlescape(label), "\" src=\"data:image/png;base64,",
+            pngdata(fig), "\"", i == 1 ? "" : " style=\"display:none\"", ">")
+    end
+    print(io, "</div>")
+    return HTML(String(take!(io)))
+end
+nothing
+```
+
+```{julia}
+#| label: traces
+# number of runs of each model that ended in a singular fit, for the menu labels
+nsingular = Dict(k.model => (sum(g.singular), nrow(g))
+                 for (k, g) in pairs(groupby(summaries, :model)))
+function singularnote(model)
+    s, t = nsingular[model]
+    return s == 0 ? "" : s == t ? "  [singular]" : "  [singular: $s of $t runs]"
+end
+plotpicker("trace-picker",
+    [(r.dataset, "$(r.model)  (nθ = $(r.ntheta), n = $(r.n))" * singularnote(r.model),
+      traceplot(r.model))
+     for r in eachrow(suite)])
+```
+
+## Iterations to convergence versus nθ {#sec-ntheta}
+
+The number of iterations an optimizer needs to bring the best-so-far relative excess below a tolerance $\tau$ summarizes its convergence rate.
+Runs that never reach $\tau$ are omitted from the plots and appear in @sec-failures.
+Relative excess $10^{-8}$ corresponds to an absolute deviance difference of $10^{-8}\,|f^*|$, roughly $10^{-4}$ to $10^{-2}$ for most models here, which is well below any difference of statistical interest.
+
+```{julia}
+#| label: hitting
+#| output: false
+const TAUS = [1e-4, 1e-6, 1e-8]
+
+function hitting(tbl, τ)
+    out = combine(groupby(tbl, [:model, :optimizer])) do g
+        i = findfirst(<=(τ), g.excess)
+        return (; evals=isnothing(i) ? missing : g.eval[i],
+            work=isnothing(i) ? missing : g.work[i])
+    end
+    out.tau .= τ
+    return out
+end
+
+hits = reduce(vcat, (hitting(traces, τ) for τ in TAUS))
+hits = leftjoin(hits,
+    select(summaries, :model, :optimizer, :dataset, :family, :n, :ntheta, :q,
+        :gradient, :tobj, :tgrad, :singular);
+    on=[:model, :optimizer])
+hits.fit = ifelse.(hits.singular, "singular", "nonsingular")
+hits.taulabel = map(τ -> "τ = " * @sprintf("%.0e", τ), hits.tau)
+reached = dropmissing(hits, :evals)
+# singular fits (optimum on the boundary) converge slowly, so they are marked in the plots
+FITMARKERS = (; categories=["nonsingular", "singular"], palette=[:circle, :xcross])
+nothing
+```
+
+```{julia}
+#| label: fig-evals-ntheta
+#| fig-cap: "Iterations needed to reach relative excess τ, against the number of covariance parameters."
+plt = data(reached) *
+      mapping(:ntheta => "nθ", :evals => "iterations";
+          color=:optimizer => optsorter => "optimizer", marker=:fit => "fit",
+          col=:taulabel => "", row=:family => "") *
+      visual(Scatter; markersize=7, alpha=0.7)
+draw(plt, scales(; Color=(; palette=:tab10), Marker=FITMARKERS);
+    axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(1100, 650)))
+```
+
+The power-law exponent $b$ in $\text{iterations} \approx a \, n_\theta^{\,b}$, fitted by least squares on the log scale over all models (real and simulated) that reached $\tau = 10^{-6}$, quantifies the asymptotic growth.
+A derivative-free quadratic-model method needs $O(n_\theta^2)$ evaluations just to build its model, so $b \approx 2$ is expected there, while a quasi-Newton method should grow much more slowly.
+
+```{julia}
+#| label: tbl-slopes
+function powerfit(x, y)
+    X = [ones(length(x)) log.(x)]
+    a, b = X \ log.(y)
+    return (; a=exp(a), b)
+end
+
+slopes = combine(groupby(filter(r -> r.tau == 1e-6, reached), :optimizer)) do g
+    length(unique(g.ntheta)) < 3 && return (; models=nrow(g), a=NaN, b=NaN)
+    return merge((; models=nrow(g)), powerfit(g.ntheta, g.evals))
+end
+sort!(slopes, :optimizer; by=o -> findfirst(==(o), optorder))
+sortable(slopes)
+```
+
+We can plot out the estimated growth based on these:
+
+```{julia}
+dat = repeat(slopes, 100)
+dat[!, :n_theta] = repeat(1:100, inner=nrow(slopes))
+transform!(dat, [:a, :b, :n_theta] => ByRow((a, b, n) -> a * n^b) => :iter)
+transform!(dat, :optimizer => ByRow(x -> split(x, ':')) => [:implementation, :algorithm])
+transform!(dat, :algorithm => ByRow(x -> startswith(x, "LD_") ? true : false) => "grad")
+transform!(dat, :algorithm => ByRow(x -> uppercase(last(split(x, '_')))) => :algorithm)
+```
+
+```{julia}
+data(dat) *
+    mapping(:n_theta, :iter;
+            color=:algorithm,
+            # marker=:grad,
+            marker=:implementation) *
+    visual(ScatterLines) |>
+    draw(; figure=(; size=(800, 600)),
+         axis=(; xscale=log10, yscale=log10),
+         legend=(; position=:bottom,
+                 tellwidth=false))
+```
+
+If we assume that the gradient-based optimization takes 10x as much time at each iteration (see below), then we can estimate fit time:
+
+```{julia}
+transform!(dat,
+           [:iter, :grad] => ByRow((iter, grad) -> (10^grad) *iter) => :time)
+data(dat) *
+    mapping(:n_theta, :time;
+            color=:algorithm,
+            # marker=:grad,
+            marker=:implementation) *
+    visual(ScatterLines) |>
+    draw(; figure=(; size=(800, 600)),
+         axis=(; xscale=log10, yscale=log10),
+         legend=(; position=:bottom,
+                 tellwidth=false))
+```
+
+This is a somewhat simplified assumption, as the relative evaluation time depends on both the number of observations and the structure of L.
+Additionally, the computation of the gradient takes considerably more memory, which itself may also have a time cost in constrained systems.
+
+## Singular fits {#sec-singular}
+
+Below, a model counts as singular when the majority of its runs ended in a singular fit.
+Whether singularity slows convergence does not split along derivative-free versus gradient-based; it depends on the individual optimizer.
+
+The cleanest comparison is the pair of simulated designs that differ only in the number of levels, $m = 25$ and $m = 50$ (both with $r = 1$), for those $k$ where the smaller design is singular and the larger is not: with $k \ge 4$, 25 levels are too few to support a $k \times k$ covariance matrix.
+The ratio is the number of iterations to $\tau = 10^{-6}$ on the singular design divided by that on the nonsingular design.
+The smaller design also has less data, so the ratio is not purely an effect of singularity.
+
+```{julia}
+#| label: tbl-singular-pairs
+modelsingular = combine(groupby(summaries, :model),
+    :singular => (s -> 2 * count(s) > length(s)) => :msingular)
+issingular = Dict(zip(modelsingular.model, modelsingular.msingular))
+at6 = filter(r -> r.tau == 1e-6, hits)
+iters(model) = Dict(zip(at6.optimizer[at6.model .== model], at6.evals[at6.model .== model]))
+
+pairs6 = DataFrame()
+for k in sort!(unique(parse.(Int, getindex.(filter(!isnothing,
+        match.(r"^sim_k(\d+)_", summaries.model)), 1))))
+    small, large = "sim_k$(k)_m25_r1", "sim_k$(k)_m50_r1"
+    get(issingular, small, false) && !get(issingular, large, true) || continue
+    s, l = iters(small), iters(large)
+    for o in optorder
+        haskey(s, o) && haskey(l, o) || continue
+        push!(pairs6, (; k, optimizer=o, singular_m25=s[o], nonsingular_m50=l[o],
+            ratio=s[o] / l[o]); promote=true)
+    end
+end
+if isempty(pairs6)
+    "No simulated design pair with a singular m = 25 and a nonsingular m = 50 fit in the results so far."
+else
+    sortable(pairs6)
+end
+```
+
+Over all models, the effect of singularity at fixed $n_\theta$ is estimated per optimizer by the least-squares fit $\log(\text{iterations}) \approx \alpha + b \log n_\theta + \gamma\,[\text{singular}]$ to the runs that reached $\tau = 10^{-6}$; the table shows the factor $e^\gamma$.
+Singular models are few and mostly large real-data models, so this estimate is confounded with dataset and model structure.
+Runs that never reach $\tau$ cannot enter the fit, so the table also gives the fraction of such runs among singular and nonsingular models.
+
+```{julia}
+#| label: tbl-singular-effect
+at6.msingular = [issingular[m] for m in at6.model]
+singeffect = combine(groupby(at6, :optimizer)) do g
+    d = dropmissing(g, :evals)
+    unreached(mask) = any(mask) ? count(ismissing, g.evals[mask]) / count(mask) : NaN
+    X = [ones(nrow(d)) log.(d.ntheta) d.msingular]
+    ok = nrow(d) > 3 && any(d.msingular) && !all(d.msingular)
+    c = ok ? X \ log.(d.evals) : fill(NaN, 3)
+    return (; singular_models=count(g.msingular), nonsingular_models=count(!, g.msingular),
+        b=c[2], singular_factor=exp(c[3]),
+        unreached_singular=unreached(g.msingular),
+        unreached_nonsingular=unreached(.!g.msingular))
+end
+sort!(singeffect, :optimizer; by=o -> findfirst(==(o), optorder))
+sortable(singeffect)
+```
+
+A plausible explanation, not verified here, is how each method handles the active bound $\theta_j \ge 0$.
+COBYLA treats the bounds as general linear constraints and MMA approaches them through conservative approximations; both can creep slowly toward an active bound.
+In absolute terms the gradient-based optimizers remain far cheaper on singular models: tens of iterations against hundreds to thousands.
+
+## Cost to convergence versus n {#sec-n}
+
+Iteration counts depend mostly on $n_\theta$ and the shape of the objective, but the cost of one evaluation depends on $n$ and on the structure of `L`.
+The estimated time to reach $\tau = 10^{-6}$ is the number of evaluations times the cost of one evaluation at the optimum (`tobj` for the derivative-free optimizers, `tgrad` for the gradient-based ones, which includes the objective).
+The simulated ladders separate the two kinds of growth.
+A simulated design crosses $m$ subjects with $m$ items, with $r$ observations per subject × item cell and $k$-dimensional random effects on both factors, so $n = r m^2$ and $q = 2km$.
+Along $r$ ($m = 50$; $r = 1, 4, 16, 64$) only $n$ grows; along $m$ ($r = 1$; $m = 25, 50, 100, 200$) both $n$ and $q$ grow.
+Crosses mark singular fits, whose optimum lies on the boundary of the parameter space.
+These converge slowly, so for $k \ge 4$ the smallest design ($m = 25$, too few levels to support a $k \times k$ covariance matrix) can take longer than $m = 50$.
+
+```{julia}
+#| label: fig-cost-n
+#| fig-cap: "Estimated time to relative excess 10⁻⁶ against n, simulated models, by random-effects dimension k."
+sim = filter(r -> r.tau == 1e-6 && r.family == "sim", reached)
+if isempty(sim)
+    "No simulated model has reached τ = 1e-6 in the results so far."
+else
+sim.k = parse.(Int, getindex.(match.(r"_k(\d+)_", sim.model), 1))
+sim.ladder = ifelse.(occursin.("_r1", sim.model) .& .!occursin.("m50_r1", sim.model),
+    "m grows (r = 1)", "r grows (m = 50)")
+# m = 50, r = 1 belongs to both ladders
+both = filter(r -> occursin("m50_r1", r.model), sim)
+both.ladder .= "m grows (r = 1)"
+sim = sort!(vcat(sim, both), [:optimizer, :k, :ladder, :n])  # lines join points in row order
+sim.k = string.("k = ", sim.k)
+# lines and points are separate layers, so that the marker grouping does not break lines
+xy = mapping(:n => "n", :work => "estimated seconds to τ = 1e-6";
+    color=:optimizer => optsorter => "optimizer", col=:k => "", row=:ladder => "")
+plt = data(sim) * xy * (visual(Lines) + mapping(; marker=:fit => "fit") *
+                                        visual(Scatter; markersize=7))
+draw(plt, scales(; Color=(; palette=:tab10), Marker=FITMARKERS);
+    axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(1200, 600)))
+end
+```
+
+```{julia}
+#| label: fig-cost-n-real
+#| fig-cap: "Estimated time to relative excess 10⁻⁶ against n, real-data models."
+realhits = filter(r -> r.tau == 1e-6 && r.family == "real", reached)
+if isempty(realhits)
+    "No real-data model has reached τ = 1e-6 in the results so far."
+else
+plt = data(realhits) *
+      mapping(:n => "n", :work => "estimated seconds to τ = 1e-6";
+          color=:optimizer => optsorter => "optimizer",
+          col=:gradient => renamer(false => "derivative-free", true => "gradient-based"),
+          marker=:fit => "fit") *
+      visual(Scatter; markersize=7, alpha=0.7)
+draw(plt, scales(; Color=(; palette=:tab10), Marker=FITMARKERS);
+    axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(1100, 450)))
+end
+```
+
+The break-even between the two families is set by the ratio of the cost of a gradient evaluation to the cost of an objective evaluation, which depends on the structure of `L` rather than on $n$ alone.
+
+```{julia}
+#| label: fig-gradratio
+#| fig-cap: "Cost of one gradient evaluation relative to one objective evaluation, at the optimum."
+costs = combine(groupby(summaries, [:model, :family, :dataset, :n, :ntheta, :q]),
+    :tobj => median => :tobj, :tgrad => median => :tgrad)
+costs.ratio = costs.tgrad ./ costs.tobj
+plt = data(costs) *
+      mapping(:n => "n", :ratio => "t(gradient) / t(objective)";
+          color=:ntheta => log10 => "log₁₀ nθ", marker=:family) *
+      visual(Scatter; markersize=9)
+draw(plt; axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    figure=(; size=(800, 450)))
+```
+
+## Speed-up of the best gradient-based over the best derivative-free optimizer {#sec-speedup}
+
+These speed-ups compare estimated times, i.e. evaluations times the cost of one evaluation, so they exclude the fixed cost of a fit; see @sec-overhead for where that matters.
+
+```{julia}
+#| label: tbl-speedup
+best(g, grad) = (w = skipmissing(g.work[g.gradient .== grad]);
+    isempty(w) ? missing : minimum(w))
+speedup = combine(groupby(filter(r -> r.tau == 1e-6, hits),
+    [:model, :family, :n, :ntheta])) do g
+    df, ld = best(g, false), best(g, true)
+    return (; derivfree_s=df, gradient_s=ld,
+        speedup=(ismissing(df) || ismissing(ld)) ? missing : df / ld)
+end
+sort!(speedup, [:ntheta, :n])
+sortable(speedup)
+```
+
+## The fixed cost of an LBFGS fit {#sec-overhead}
+
+The estimated times in @sec-n and @sec-speedup count only evaluations, so they leave out the fixed cost of starting the optimizer.
+For `LD_LBFGS` that cost depends on the vector storage, the number of previous updates that NLopt allocates room for.
+NLopt's default allocates megabytes for every fit, so MixedModels.jl limits the storage to 256 updates (`LBFGS_VECTOR_STORAGE`).
+This does not affect the iteration counts and estimated times elsewhere in this document; only a measured `time` of an `LD_LBFGS` run from before the change includes the overhead.
+
+`optimizer_convergence.jl` times complete fits (`refit!`) with several storage sizes and, for comparison, with `LN_NEWUOA` and `LN_BOBYQA`, interleaved in random order.
+Models that take longer than `--storagemaxfit` (by default 1 s) to fit with `LD_LBFGS` are skipped, as the fixed cost is negligible for them.
+
+```{julia}
+#| label: storage
+#| output: false
+const NLOPT_STORAGE = 0      # NLopt's own default
+const PACKAGE_STORAGE = 256  # MixedModels.MixedModelsNLoptExt.LBFGS_VECTOR_STORAGE[]
+
+storage = readall("lbfgs_storage.arrow")
+skippedmodels = unique(storage.model[storage.skipped])
+storage = filter(r -> !r.skipped, storage)
+storage.ms = 1e3 .* Float64.(storage.time)
+lbfgs = dropmissing(storage, :storage)
+derivfree = filter(r -> ismissing(r.storage), storage)
+
+# one row per model with the time at `size`, in a column called `name`
+timeat(size, name) = select(filter(r -> r.storage == size, lbfgs), :model, :ms => name)
+balance = combine(groupby(derivfree, [:model, :family, :n, :ntheta]), :ms => minimum => :derivfree)
+balance = innerjoin(balance, timeat(NLOPT_STORAGE, :default), timeat(PACKAGE_STORAGE, :capped);
+    on=:model)
+balance.speedup_default = balance.derivfree ./ balance.default
+balance.speedup_capped = balance.derivfree ./ balance.capped
+balance.overhead = balance.default .- balance.capped
+balance.changed = (balance.speedup_default .> 1) .!= (balance.speedup_capped .> 1)
+sort!(balance, [:ntheta, :n, :model])
+
+const NTHETA_GROUPS = ["1", "2", "3", "4–6", "7 or more"]
+nthetagroup(nθ) = NTHETA_GROUPS[nθ <= 3 ? nθ : nθ <= 6 ? 4 : 5]
+nothing
+```
+
+```{julia}
+#| label: storage-coverage
+#| echo: false
+#| output: asis
+let names = isempty(skippedmodels) ? "" :
+        string(" (", join(("`$m`" for m in sort(skippedmodels)), ", "), ")")
+    println("Timings are available for ", nrow(balance), " models; ",
+        length(skippedmodels), " were skipped", names, ".")
+end
+```
+
+### How much storage is needed
+
+```{julia}
+#| label: tbl-storage
+#| tbl-cap: "LBFGS vector storage sizes; 0 is NLopt's default. Excess time is the median over models of the fit time minus that at 256. The last two columns count the models whose evaluations differ from those at NLopt's default, and compare the number of evaluations over those models."
+atcap = timeat(PACKAGE_STORAGE, :capped)
+evals0 = select(filter(r -> r.storage == NLOPT_STORAGE, lbfgs), :model, :feval => :feval0)
+sizes = innerjoin(lbfgs, atcap, evals0; on=:model)
+sizes.excess = sizes.ms .- sizes.capped
+storagesizes = combine(groupby(sizes, :storage; sort=true)) do g
+    med(mask) = any(mask) ? median(g.excess[mask]) : missing
+    differs = .!coalesce.(g.sametrace, true)
+    return (; var"models"=nrow(g),
+        var"excess, nθ = 1 (ms)"=med(g.ntheta .== 1),
+        var"excess, nθ ≥ 2 (ms)"=med(g.ntheta .>= 2),
+        var"different path"=count(differs),
+        var"median evaluations ratio"=any(differs) ?
+                                      median(g.feval[differs] ./ g.feval0[differs]) : missing)
+end
+sortable(storagesizes)
+```
+
+```{julia}
+#| label: storage-prose
+#| echo: false
+#| output: asis
+let fmt(x) = @sprintf("%.1f", x)
+    nodiff = [r.storage for r in eachrow(storagesizes)
+              if r.storage ∉ (NLOPT_STORAGE, PACKAGE_STORAGE) && r[:"different path"] == 0]
+    diff = filter(r -> r[:"different path"] > 0, storagesizes)
+    default = only(filter(r -> r.storage == NLOPT_STORAGE, storagesizes))
+    println("NLopt's default costs a median ", fmt(default[:"excess, nθ = 1 (ms)"]),
+        " ms per fit with one parameter and ", fmt(default[:"excess, nθ ≥ 2 (ms)"]),
+        " ms with more; the other sizes cost a few microseconds at most, which is within the noise.")
+    println()
+    isempty(nodiff) ||
+        println("Storage of ", join(nodiff, ", ", " and "),
+            " updates gives the same evaluations as NLopt's default for every model, as does 256.")
+    for r in eachrow(diff)
+        d = filter(x -> x.storage == r.storage && !coalesce(x.sametrace, true), sizes)
+        ratio = d.feval ./ d.feval0
+        println("With ", r.storage, " updates the path differs for ", nrow(d), " of ", r.models,
+            " models, with between ", @sprintf("%.2f", minimum(ratio)), " and ",
+            @sprintf("%.2f", maximum(ratio)), " times as many evaluations, because LBFGS then keeps fewer previous steps than it takes.")
+    end
+    println()
+    println("A limit of 256 removes the overhead without changing any path, because no fit in the suite needs anywhere near 256 iterations.")
+end
+```
+
+### Where this changes the balance
+
+The speed-up is the time of a complete fit with the faster of `LN_NEWUOA` and `LN_BOBYQA`, divided by that of `LD_LBFGS`; above 1 the gradient pays off.
+It is shown for NLopt's default storage and for the limit of 256 that MixedModels.jl sets.
+
+```{julia}
+#| label: tbl-balance
+#| tbl-cap: "Speed-up of LBFGS over the faster derivative-free optimizer, by number of parameters, with NLopt's default storage and with 256 updates."
+balance.group = nthetagroup.(balance.ntheta)
+grouped = combine(groupby(balance, :group)) do g
+    return (; var"models"=nrow(g),
+        var"median speed-up, default"=median(g.speedup_default),
+        var"median speed-up, 256"=median(g.speedup_capped),
+        var"LBFGS faster, default"=count(>(1), g.speedup_default),
+        var"LBFGS faster, 256"=count(>(1), g.speedup_capped))
+end
+sort!(grouped, :group; by=x -> findfirst(==(x), NTHETA_GROUPS))
+sortable(rename!(grouped, :group => "nθ"))
+```
+
+```{julia}
+#| label: fig-balance
+#| fig-cap: "Speed-up of LBFGS over the faster derivative-free optimizer for a complete fit, against the number of parameters. Above the line, LBFGS is faster."
+const STORAGE_LABELS = ["NLopt's default", "256 updates"]
+balancelong = vcat(
+    select(balance, :ntheta, :speedup_default => :speedup, [] => (() -> STORAGE_LABELS[1]) => :label),
+    select(balance, :ntheta, :speedup_capped => :speedup, [] => (() -> STORAGE_LABELS[2]) => :label))
+plt = data(balancelong) *
+      mapping(:ntheta => "nθ", :speedup => "speed-up";
+          color=:label => sorter(STORAGE_LABELS...) => "vector storage") *
+      visual(Scatter; markersize=8, alpha=0.7) +
+      mapping([1]) * visual(HLines; color=:gray, linestyle=:dash)
+draw(plt; axis=(; xscale=log10, yscale=log10,
+        xticks=([1, 2, 3, 6, 12, 20, 42], string.([1, 2, 3, 6, 12, 20, 42])), yticks=DECADES),
+    figure=(; size=(800, 450)))
+```
+
+```{julia}
+#| label: balance-prose
+#| echo: false
+#| output: asis
+let fmt(x) = @sprintf("%.2f", x)
+    for r in eachrow(grouped)
+        println("- nθ = ", r[:"nθ"], ": median speed-up ", fmt(r[:"median speed-up, default"]), " → ",
+            fmt(r[:"median speed-up, 256"]), "; LBFGS faster for ", r[:"LBFGS faster, default"], " → ",
+            r[:"LBFGS faster, 256"], " of ", r.models, " models.")
+    end
+    println()
+    clear = filter(r -> r.ntheta <= 2 && r.speedup_capped < 0.8, balance)
+    println("With one parameter the derivative-free optimizers remain marginally faster in most cases, and with two the balance is about even.",
+        " LBFGS is more than 20% slower only for ", join(("`$m`" for m in clear.model), ", ", " and "), ".")
+    println("From three parameters on LBFGS is faster for every model timed.")
+    println()
+    println("The overhead is a few milliseconds at most, so it changes the balance only for models that fit in a few milliseconds: ",
+        "the break-even point moves from about 3 parameters to about 2.",
+        " This matters most for repeated refits of small models, such as a parametric bootstrap.",
+        " For slower models the balance is set by the cost of a gradient relative to the objective, as before.")
+end
+```
+
+The timings for each model, in milliseconds; `changed` marks the models for which the faster optimizer changes.
+
+```{julia}
+#| label: tbl-balance-models
+#| tbl-cap: "Median time of a complete fit in milliseconds, and speed-up of LBFGS over the faster derivative-free optimizer."
+sortable(select(balance, :model, :ntheta, :n, :derivfree => "derivative-free (ms)",
+    :default => "LBFGS, default (ms)", :capped => "LBFGS, 256 (ms)",
+    :speedup_default => "speed-up, default", :speedup_capped => "speed-up, 256", :changed))
+```
+
+Only NLopt's `LN_NEWUOA` and `LN_BOBYQA` were timed as alternatives, so these speed-ups are not directly comparable with those in @sec-speedup, which take the best of all the optimizers in each family.
+
+## Final accuracy and failures {#sec-failures}
+
+The number of evaluations and the relative excess of the returned optimum for every run.
+Click a column header to sort by it; click again to reverse the order.
+A relative excess above $10^{-6}$ means the optimizer stopped (by its own criteria) noticeably above the best value any optimizer found.
+
+```{julia}
+#| label: tbl-evals
+wide = unstack(select(summaries, :model, :ntheta, :n, :optimizer, :feval),
+    [:model, :ntheta, :n], :optimizer, :feval)
+sort!(wide, [:ntheta, :n])
+select!(wide, :model, :ntheta, :n, intersect(optorder, names(wide))...)
+sortable(wide)
+```
+
+```{julia}
+#| label: tbl-excess
+exc = select(summaries, :model, :ntheta, :optimizer, :excess => ByRow(x -> max(x, 0.0)) => :excess)
+wideexc = unstack(exc, [:model, :ntheta], :optimizer, :excess)
+sort!(wideexc, [:ntheta, :model])
+select!(wideexc, :model, :ntheta, intersect(optorder, names(wideexc))...)
+sortable(wideexc)
+```
+
+Runs that hit a limit, failed, or stopped with relative excess above $10^{-6}$:
+
+```{julia}
+#| label: tbl-problems
+problems = filter(summaries) do r
+    return r.returnvalue in ("MAXTIME_REACHED", "MAXEVAL_REACHED", "MAXFUN_REACHED",
+        "FAILURE", "ROUNDOFF_LIMITED") || !isempty(r.failed) || r.excess > 1e-6
+end
+sortable(select(problems, :model, :optimizer, :ntheta, :n, :feval, :returnvalue, :excess,
+    :maxgrad, :time, :failed))
+```
+
+## Environment {#sec-environment}
+
+```{julia}
+#| label: environment
+sortable(unique(select(summaries, :julia, :commit, :blasthreads, :ftol_rel, :ftol_abs,
+    :xtol_rel, :rhoend, :maxtime, :maxfeval)))
+```

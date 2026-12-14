@@ -29,6 +29,24 @@ MixedModels v5.15.0 Release Notes
 - Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
 
+MixedModels v5.14.2 Release Notes
+================================
+- `leverage` (and hence `cooksdistance`) for `LinearMixedModel` is substantially faster for models with several random-effects terms: the triangular solves for blocks of observations are now done together, e.g. 14.1 s to 1.8 s for `y ~ 1 + service + (1|s) + (1|d) + (1|dept)` on the `insteval` data. [#927]
+- `leverage` and `cooksdistance` for weighted `LinearMixedModel`s are now correct and agree with `hatvalues` and `cooks.distance` in lme4.
+  Previously `leverage` combined the unweighted model matrices with the weighted Cholesky factor, and `cooksdistance` used unweighted residuals instead of Pearson residuals.
+  Unweighted models are unaffected. [#932]
+- `condVar` for `LinearMixedModel` no longer forms a dense copy of the lower Cholesky factor. It exploits the block-diagonal structure of the diagonal block of `L` for the requested term, when present, and batches the triangular solves over levels, e.g. 0.96 s to 2.7 ms for `(1 + Test | Child)` on a 2000-child subsample of `fggk21` and 2.7 s to 87 ms for `(1|s)` in the `insteval` model above. [#928]
+- The operations on the small diagonal blocks of the blocked Cholesky factor in `updateL!` (multiplication by `λ`, inflation, triangular solves, rank-one updates and the Cholesky factorization of each block) now use plain-Julia kernels instead of per-block BLAS/LAPACK calls (`trmm!`, `trsm!`, `syr!`, `potrf!`).
+  For blocks of the sizes that occur for vector-valued random effects, the overhead of calling BLAS outweighed the arithmetic.
+  For example, evaluating the objective is 1.9× faster for the `d3` model and 1.5× faster for the maximal `kb07` model, and complete fits are 1.3–2.5× faster.
+  The results agree to rounding error. [#931]
+
+MixedModels v5.14.1 Release Notes
+================================
+- Fits with `optimizer=:LD_LBFGS` now limit the number of previous updates that NLopt stores to 256, instead of NLopt's default, which allocates several megabytes for every fit. This default may change in the future without being considered a breaking release.
+  This removes about 1–5 ms from each fit without changing the iterates, as fits need far fewer than 256 iterations.
+  It matters for small models fitted many times, e.g. in a parametric bootstrap: for models with one or two covariance parameters, `:LD_LBFGS` is now about as fast as the derivative-free optimizers instead of 2–50 times slower. [#937]
+
 MixedModels v5.14.0 Release Notes
 ================================
 - `savereplicates` now stores the structure of the bootstrap (`λ`, `inds`, `lowerbd` and `fcnames`) as JSON in the Arrow file's metadata, so `restorereplicates(f)` (optionally with an eltype or `MixedModelFitCollection` subtype) restores a bootstrap without the model. Files written by earlier versions still require a model. `savereplicates` also gains a `compress` keyword argument, passed to `Arrow.write`. The version of MixedModels.jl that saved the replicates is also stored in the metadata and can be queried with the new function `savedversion`; restoring replicates saved by a newer version of MixedModels.jl gives a warning. The compat bound for Arrow is now v2: Arrow v1.6 cannot be installed together with JSON v1.6+ and `Arrow.write` in earlier Arrow v1 releases fails on Julia 1.10+.[#863]
@@ -924,5 +942,10 @@ Package dependencies
 [#924]: https://github.com/JuliaStats/MixedModels.jl/issues/924
 [#925]: https://github.com/JuliaStats/MixedModels.jl/issues/925
 [#926]: https://github.com/JuliaStats/MixedModels.jl/issues/926
+[#927]: https://github.com/JuliaStats/MixedModels.jl/issues/927
+[#928]: https://github.com/JuliaStats/MixedModels.jl/issues/928
+[#931]: https://github.com/JuliaStats/MixedModels.jl/issues/931
+[#932]: https://github.com/JuliaStats/MixedModels.jl/issues/932
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
+[#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937

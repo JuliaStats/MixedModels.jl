@@ -405,18 +405,83 @@ function condVar(m::LinearMixedModel{T}) where {T}
 end
 
 function condVar(m::LinearMixedModel{T}, fname) where {T}
-    Lblk = LowerTriangular(densify(sparseL(m; fname=fname)))
     blk = findfirst(isequal(fname), fnames(m))
+    if isnothing(blk)
+        throw(ArgumentError("fname = $fname is not the name of a grouping factor"))
+    end
+    L = m.L
+    k = length(m.reterms)
     λt = Array(m.λ[blk]') .* sdest(m)
     vsz = size(λt, 2)
     ℓ = length(m.reterms[blk].levels)
     val = Array{T}(undef, (vsz, vsz, ℓ))
-    scratch = Matrix{T}(undef, (size(Lblk, 1), vsz))
-    for b in 1:ℓ
-        fill!(scratch, zero(T))
-        copyto!(view(scratch, (b - 1) * vsz .+ (1:vsz), :), λt)
-        ldiv!(Lblk, scratch)
-        mul!(view(val, :, :, b), scratch', scratch)
+    nlev = max(1, _RHS_CHUNKSIZE ÷ vsz)   # number of levels whose solves are batched
+    return _condVar!(val, L[kp1choose2(blk)], L, blk, k, λt, nlev)
+end
+
+# The conditional covariance of the random effects for level `b` is `X'X`, where
+# `X = Lₛ⁻¹Eᵦλ'σ`, `Lₛ` is the trailing submatrix of `L` (without the fixed-effects rows)
+# starting at the diagonal block of the term and `Eᵦ` selects the columns of level `b`.
+# When the diagonal block, `B1`, is block diagonal, `Lₛ = [B1 0; B2 B3]` and
+# `X = [B1ᵦ⁻¹λ'σ; -B3⁻¹B2ᵦB1ᵦ⁻¹λ'σ]`, so only the solves with the dense `B3` are expensive.
+# These are batched over `nlev` levels at a time.
+function _condVar!(
+    val::Array{T,3},
+    B1::Union{Diagonal{T},LowerTriangular{T,UniformBlockDiagonal{T}}},
+    L,
+    blk,
+    nblk,
+    λt,
+    nlev,
+) where {T}
+    B2 = _denseLcol(L, blk, nblk, T)
+    B3 = _denseLtri(L, blk + 1, nblk, T)
+    vsz = size(λt, 1)
+    ℓ = size(val, 3)
+    x1 = Matrix{T}(undef, vsz, vsz)
+    rhs2 = Matrix{T}(undef, size(B2, 1), vsz * min(ℓ, nlev))
+    for chunk in Iterators.partition(1:ℓ, nlev)
+        for (k, b) in enumerate(chunk)
+            _ldivB1!(B1, copyto!(x1, λt), b)
+            mul!(view(val, :, :, b), x1', x1)
+            mul!(
+                view(rhs2, :, (k - 1) * vsz .+ (1:vsz)),
+                view(B2, :, (b - 1) * vsz .+ (1:vsz)),
+                x1,
+            )
+        end
+        ldiv!(B3, view(rhs2, :, 1:(length(chunk) * vsz)))
+        for (k, b) in enumerate(chunk)
+            x2 = view(rhs2, :, (k - 1) * vsz .+ (1:vsz))
+            mul!(view(val, :, :, b), x2', x2, true, true)
+        end
+    end
+    return val
+end
+
+# Fallback for any other diagonal block, `B1`, e.g. a dense one.  `D` is the dense lower
+# triangle of `Lₛ`.  The right-hand sides for a level are zero above the rows for that
+# level, so each batch of levels is solved with the trailing submatrix of `D` starting at
+# the first level in the batch.
+function _condVar!(val::Array{T,3}, B1, L, blk, nblk, λt, nlev) where {T}
+    vsz = size(λt, 1)
+    ℓ = size(val, 3)
+    Dd = _denseLtri(L, blk, nblk, T).data
+    q = size(Dd, 1)
+    buf = Matrix{T}(undef, q, vsz * min(ℓ, nlev))
+    for chunk in Iterators.partition(1:ℓ, nlev)
+        offset = (first(chunk) - 1) * vsz
+        rhs = view(buf, 1:(q - offset), 1:(length(chunk) * vsz))
+        fill!(rhs, zero(T))
+        for k in eachindex(chunk)
+            rng = (k - 1) * vsz .+ (1:vsz)
+            copyto!(view(rhs, rng, rng), λt)
+        end
+        ldiv!(LowerTriangular(view(Dd, (offset + 1):q, (offset + 1):q)), rhs)
+        for (k, b) in enumerate(chunk)
+            x = view(rhs, :, (k - 1) * vsz .+ (1:vsz))
+            mul!(view(val, :, :, b), x', x)
+        end
     end
     return val
 end
@@ -520,6 +585,8 @@ end
 
 function StatsAPI.cooksdistance(model::LinearMixedModel)
     r = residuals(model)
+    # Pearson residuals for weighted models, as the leverage is on the weighted scale
+    isempty(model.sqrtwts) || (r .*= model.sqrtwts)
     _, p, _, _ = size(model)
     mse = dispersion(model, true)
     hii = leverage(model)
@@ -850,38 +917,62 @@ returns L in 3-block form:
 """
 function _3blockL(m::LinearMixedModel{T}) where {T}
     L = m.L
-    reterms = m.reterms
-    isone(length(reterms)) &&
-        return first(L), L[block(2, 1)], LowerTriangular(L[block(2, 2)])
-    rows = sum(k -> size(L[kp1choose2(k + 1)], 1), axes(reterms, 1))
-    cols = size(first(L), 2)
-    B2 = Matrix{T}(undef, (rows, cols))
-    B3 = Matrix{T}(undef, (rows, rows))
+    k = length(m.reterms)
+    isone(k) && return first(L), L[block(2, 1)], LowerTriangular(L[block(2, 2)])
+    return first(L), _denseLcol(L, 1, k + 1, T), _denseLtri(L, 2, k + 1, T)
+end
+
+"""
+    _denseLcol(L, j, last, T)
+
+Return the blocks `L[block(i, j)]` for `i` in `(j + 1):last` stacked as a dense `Matrix{T}`.
+"""
+function _denseLcol(L, j, last, ::Type{T}) where {T}
+    rows = sum(i -> size(L[block(i, j)], 1), (j + 1):last; init=0)
+    B = Matrix{T}(undef, rows, size(L[kp1choose2(j)], 2))
     rowoffset = 0
-    for i in 1 .+ axes(reterms, 1)
-        Li1 = L[block(i, 1)]
-        rows = rowoffset .+ axes(Li1, 1)
-        copyto!(view(B2, rows, :), Li1)
+    for i in (j + 1):last
+        Lij = L[block(i, j)]
+        copyto!(view(B, rowoffset .+ axes(Lij, 1), :), Lij)
+        rowoffset += size(Lij, 1)
+    end
+    return B
+end
+
+"""
+    _denseLtri(L, first, last, T)
+
+Return the lower triangle of the blocks `L[block(i, j)]` for `first ≤ j ≤ i ≤ last` as a
+dense `LowerTriangular{T,Matrix{T}}`.  The strict upper triangle is not initialized.
+"""
+function _denseLtri(L, first, last, ::Type{T}) where {T}
+    n = sum(i -> size(L[kp1choose2(i)], 1), first:last; init=0)
+    B = Matrix{T}(undef, n, n)
+    rowoffset = 0
+    for i in first:last
         coloffset = 0
-        for j in 2:i
+        for j in first:i
             Lij = L[block(i, j)]
-            copyto!(view(B3, rows, coloffset .+ axes(Lij, 2)), Lij)
+            copyto!(view(B, rowoffset .+ axes(Lij, 1), coloffset .+ axes(Lij, 2)), Lij)
             coloffset += size(Lij, 2)
         end
-        rowoffset += size(Li1, 1)
+        rowoffset += size(L[kp1choose2(i)], 1)
     end
-    return first(L), B2, LowerTriangular(B3)
+    return LowerTriangular(B)
 end
 
 # use dispatch to distinguish Diagonal and UniformBlockDiagonal in first(L)
-_ldivB1!(B1::Diagonal{T}, rhs::AbstractVector{T}, ind) where {T} = rhs ./= B1.diag[ind]
+_ldivB1!(B1::Diagonal{T}, rhs::AbstractVecOrMat{T}, ind) where {T} = rhs ./= B1.diag[ind]
 function _ldivB1!(
     B1::LowerTriangular{T,UniformBlockDiagonal{T}},
-    rhs::AbstractVector{T},
+    rhs::AbstractVecOrMat{T},
     ind,
 ) where {T}
     return ldiv!(LowerTriangular(view(B1.data.data, :, :, ind)), rhs)
 end
+
+# number of right-hand sides solved together in `leverage` and `condVar`
+const _RHS_CHUNKSIZE = 256
 
 """
     leverage(::LinearMixedModel)
@@ -898,40 +989,55 @@ function StatsAPI.leverage(m::LinearMixedModel{T}) where {T}
     # where eⱼ is the j'th basis vector in Rⁿ and evaluate the squared length of the solution.
     # The fact that the [1,1] block of L is always UniformBlockDiagonal
     # or Diagonal makes it easy to obtain the first chunk of the solution.
+    # The solves against the dense B3 block dominate the cost, so the right-hand sides for
+    # `_RHS_CHUNKSIZE` observations are collected as columns of a matrix and solved
+    # together (BLAS-3 trsm instead of one BLAS-2 trsv per observation).
     B1, B2, B3 = _3blockL(m)
     reterms = m.reterms
     re1 = first(reterms)
-    re1z = re1.z
+    re1z = re1.wtz
     r1sz = size(re1z, 1)
     re1λ = re1.λ
     re1refs = re1.refs
     Xy = m.Xymat
-    rhs1 = zeros(T, size(re1z, 1))   # for the first block only the nonzeros are stored
-    rhs2 = zeros(T, size(B2, 1))
     value = similar(m.y)
-    for i in eachindex(value)
-        re1ind = re1refs[i]
-        _ldivB1!(B1, mul!(rhs1, adjoint(re1λ), view(re1z, :, i)), re1ind)
-        off = (re1ind - 1) * r1sz
-        fill!(rhs2, 0)
-        rhsoffset = 0
-        for j in 2:length(reterms)
-            trm = reterms[j]
-            z = trm.z
-            stride = size(z, 1)
-            mul!(
-                view(
-                    rhs2, muladd((trm.refs[i] - 1), stride, rhsoffset) .+ Base.OneTo(stride)
-                ),
-                adjoint(trm.λ),
-                view(z, :, i),
-            )
-            rhsoffset += length(trm.levels) * stride
+    rhs1 = zeros(T, r1sz)   # for the first block only the nonzeros are stored
+    nrhs2 = size(B2, 1)
+    rhs2 = Matrix{T}(undef, nrhs2, min(length(value), _RHS_CHUNKSIZE))
+    xrows = (nrhs2 - size(Xy, 2)) .+ Base.OneTo(size(Xy, 2))
+    for chunk in Iterators.partition(eachindex(value), size(rhs2, 2))
+        fill!(rhs2, zero(T))
+        for (k, i) in enumerate(chunk)
+            re1ind = re1refs[i]
+            _ldivB1!(B1, mul!(rhs1, adjoint(re1λ), view(re1z, :, i)), re1ind)
+            value[i] = sum(abs2, rhs1)
+            off = (re1ind - 1) * r1sz
+            col = view(rhs2, :, k)
+            rhsoffset = 0
+            for j in 2:length(reterms)
+                trm = reterms[j]
+                z = trm.wtz
+                stride = size(z, 1)
+                mul!(
+                    view(
+                        col,
+                        muladd((trm.refs[i] - 1), stride, rhsoffset) .+ Base.OneTo(stride),
+                    ),
+                    adjoint(trm.λ),
+                    view(z, :, i),
+                )
+                rhsoffset += length(trm.levels) * stride
+            end
+            mul!(col, view(B2, :, off .+ Base.OneTo(r1sz)), rhs1, one(T), -one(T))
         end
-        copyto!(view(rhs2, rhsoffset .+ Base.OneTo(size(Xy, 2))), view(Xy, i, :))
-        ldiv!(B3, mul!(rhs2, view(B2, :, off .+ Base.OneTo(r1sz)), rhs1, 1, -1))
-        rhs2[end] = 0
-        value[i] = sum(abs2, rhs1) + sum(abs2, rhs2)
+        # the fixed-effects rows of the right-hand sides, copied as one block
+        rhs2chunk = view(rhs2, :, Base.OneTo(length(chunk)))
+        view(rhs2chunk, xrows, :) .-= transpose(view(Xy.wtxy, chunk, :))
+        ldiv!(B3, rhs2chunk)
+        for (k, i) in enumerate(chunk)
+            # the last row corresponds to the response and is excluded
+            value[i] += sum(abs2, view(rhs2, Base.OneTo(nrhs2 - 1), k))
+        end
     end
     return value
 end
