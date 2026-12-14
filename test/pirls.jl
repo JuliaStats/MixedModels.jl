@@ -426,14 +426,19 @@ end
         # the plug-in is still the Pearson estimate at the *current* u and μ.
         # `pwrss` is not: it is re-minimized over u and β whenever the working
         # weights are installed, so it hardly moves when u does.
-        pearson(m) = (sum(@. abs2(m.resp.y - m.resp.mu) /
-                             glmvar(m.resp.d, m.resp.mu)) +
-                      sum(u -> sum(abs2, u), m.u)) / nobs(m)
+        pearson(m) =
+            (
+                sum(@. abs2(m.resp.y - m.resp.mu) /
+                    glmvar(m.resp.d, m.resp.mu)) +
+                sum(u -> sum(abs2, u), m.u)
+            ) / nobs(m)
         for s in (0.5, 0.0)
             gm.u[1] .*= s
             MixedModels.deviance!(gm)
             @test dispersion(gm, true) ≈ pearson(gm) rtol = 1.0e-12
-            @test !isapprox(dispersion(gm, true), MixedModels.pwrss(gm) / nobs(gm); rtol=0.1)
+            @test !isapprox(
+                dispersion(gm, true), MixedModels.pwrss(gm) / nobs(gm); rtol=0.1
+            )
         end
     end
 
@@ -532,8 +537,11 @@ end
         cutoff = MixedModels._DISPERSION_OBJECTIVE_VERSION
         for (ver, msg) in ((nothing, "before v$cutoff"), ("5.11.1", "v5.11.1"))
             old = copy(dict)
-            isnothing(ver) ? delete!(old, "MixedModels_version") :
-            (old["MixedModels_version"] = ver)
+            if isnothing(ver)
+                delete!(old, "MixedModels_version")
+            else
+                (old["MixedModels_version"] = ver)
+            end
             gm2 = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink())
             err = try
                 restoreoptsum!(gm2, IOBuffer(JSON.json(old)))
@@ -554,7 +562,9 @@ end
         saveoptsum(io, gb)
         dict = JSON.parse(String(take!(io)))
         delete!(dict, "MixedModels_version")
-        gb2 = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
+        gb2 = GeneralizedLinearMixedModel(
+            first(gfms[:contra]), dataset(:contra), Bernoulli()
+        )
         restoreoptsum!(gb2, IOBuffer(JSON.json(dict)))
         @test gb2.optsum.fmin == gb.optsum.fmin
     end
@@ -597,7 +607,9 @@ end
         # a trailing log ϕ is an error where ϕ is not a free parameter
         gmσ = GeneralizedLinearMixedModel(form, dat, Gamma(), LogLink(); σ=0.09)
         @test_throws DimensionMismatch gmσ.βθ = vcat(β, θ, 0.0)
-        gmb = GeneralizedLinearMixedModel(first(gfms[:contra]), dataset(:contra), Bernoulli())
+        gmb = GeneralizedLinearMixedModel(
+            first(gfms[:contra]), dataset(:contra), Bernoulli()
+        )
         @test_throws DimensionMismatch gmb.βθ = vcat(gmb.β, gmb.θ, 0.0)
     end
 
@@ -696,7 +708,6 @@ end
         @testset "$(nameof(typeof(d))), fast=$fast" for (d, l) in (
                 (Gamma(), LogLink()), (InverseGaussian(), LogLink()), (Normal(), SqrtLink())
             ), fast in (true, false)
-
             gm = glmmfit(d, l; weights=wts, fast)
             @test gm.weighttype == :precision
             @test deviance(gm) ≈ -2 * loglikelihood(gm)
