@@ -109,6 +109,48 @@ end
     # check that both algorithms were exercised: the cutoff is 8 nonzeros per column
     @test nnz(g' * h) > 8 * nlevs(h)
     @test nnz(h' * g) ≤ 8 * nlevs(g)
+
+    # cached positions of the observations in the nonzeros give the same results
+    allocs(f, args...) = @allocated f(args...)
+    for (A, B) in ((g, h), (h, g))
+        C = A' * B
+        nzidx = MixedModels._nzindex(C, A, B)
+        @test nzidx isa Vector{Int32}
+        @test length(nzidx) == n
+        # reference: accumulate with muladd in the order of the observations
+        expected = copy(C)
+        fill!(nonzeros(expected), 0)
+        for k in 1:n
+            i, j = A.refs[k], B.refs[k]
+            expected[i, j] = muladd(A.wtz[k], B.wtz[k], expected[i, j])
+        end
+        fill!(nonzeros(C), NaN)
+        @test MixedModels._mul_nzindex!(C, A', B, nzidx) === C
+        @test nonzeros(C) == nonzeros(expected)   # same summation order, so exact
+        @test nonzeros(C) ≈ nonzeros(mul!(copy(C), A', B))
+        @test iszero(allocs(MixedModels._mul_nzindex!, C, A', B, nzidx))
+        I, J, V = findnz(C)
+        Cmissing = sparse(I[2:end], J[2:end], V[2:end], size(C)...)
+        @test_throws ArgumentError MixedModels._nzindex(Cmissing, A, B)
+        @test_throws DimensionMismatch MixedModels._mul_nzindex!(C, A', B, nzidx[2:end])
+    end
+
+    # updateA! uses the cached positions for the sparse block and does not allocate
+    m = LMM(@formula(y ~ 1 + (1 | g) + (1 | h)), tbl; weights=wts)
+    sparseblocks = findall(blk -> blk isa SparseMatrixCSC, m.A)
+    @test !isempty(sparseblocks)
+    @test all(!isempty, m.Anzidx[sparseblocks])
+    @test all(isempty, m.Anzidx[setdiff(eachindex(m.A), sparseblocks)])
+    A0 = deepcopy(m.A)
+    foreach(blk -> fill!(nonzeros(blk), NaN), m.A[sparseblocks])
+    MixedModels.updateA!(m)
+    @test m.A[sparseblocks] ≈ A0[sparseblocks]
+    @test allocs(MixedModels.updateA!, m) < 1000
+    # reweighting gives the same result as constructing the model with the new weights
+    wts2 = rand(rng, n) .+ 0.5
+    MixedModels.reweight!(m, wts2)
+    m2 = LMM(@formula(y ~ 1 + (1 | g) + (1 | h)), tbl; weights=wts2)
+    @test m.A[sparseblocks] ≈ m2.A[sparseblocks]
 end
 
 @testset "RandomEffectsTerm" begin

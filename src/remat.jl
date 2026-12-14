@@ -465,6 +465,75 @@ function LinearAlgebra.mul!(
     return C
 end
 
+"""
+    _nzindex(C::SparseMatrixCSC, A::ReMat{T,1}, B::ReMat{T,1})
+
+Return a `Vector{Int32}` whose `k`'th element is the position in `nonzeros(C)` of the
+product for observation `k` in `A'B`, i.e. of `C[A.refs[k], B.refs[k]]`.
+
+The positions depend only on the grouping factors of `A` and `B` and on the sparsity
+pattern of `C`, so they can be computed once and reused by [`_mul_nzindex!`](@ref)
+whenever the weights change.
+
+An `ArgumentError` is thrown if `C` does not have the nonzero pattern of `A'B` or if
+`nnz(C) > typemax(Int32)`.
+"""
+function _nzindex(C::SparseMatrixCSC, A::ReMat{T,1}, B::ReMat{T,1}) where {T}
+    Ar = A.refs
+    Br = B.refs
+    m = length(Ar)
+    (size(C) == (size(A, 2), size(B, 2)) && length(Br) == m) ||
+        throw(DimensionMismatch("C must have size (size(A, 2), size(B, 2))"))
+    nnz(C) ≤ typemax(Int32) ||
+        throw(ArgumentError("nnz(C) = $(nnz(C)) exceeds typemax(Int32)"))
+    rv = rowvals(C)
+    colptr = C.colptr
+    nzidx = Vector{Int32}(undef, m)
+    for k in 1:m
+        i = Ar[k]
+        j = Br[k]
+        coljlast = Int(colptr[j + 1] - 1)
+        K = searchsortedfirst(rv, i, Int(colptr[j]), coljlast, Base.Order.Forward)
+        K ≤ coljlast && rv[K] == i ||
+            throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+        nzidx[k] = K
+    end
+    return nzidx
+end
+
+"""
+    _mul_nzindex!(C::SparseMatrixCSC, adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1}, nzidx)
+
+Overwrite the nonzeros of `C` with those of `adjA * B` using the positions `nzidx`
+returned by [`_nzindex(C, adjA.parent, B)`](@ref _nzindex).
+
+This is equivalent to `mul!(C, adjA, B)` but neither allocates nor searches for the
+position of each observation. The contributions to each nonzero are accumulated with
+`muladd` in the order of the observations. This is identical to the result of `mul!`
+for blocks with few nonzeros per column; for other blocks, `mul!` rounds each product
+before accumulating it, so the results agree to rounding error.
+
+`nzidx` must have been computed for the sparsity pattern of `C` and the grouping factors
+of `adjA.parent` and `B`; this is not checked.
+"""
+function _mul_nzindex!(
+    C::SparseMatrixCSC{T}, adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1},
+    nzidx::Vector{Int32},
+) where {T}
+    A = adjA.parent
+    Az = A.wtz
+    Bz = B.wtz
+    m = length(nzidx)
+    (length(Az) == m && length(Bz) == m) ||
+        throw(DimensionMismatch("length(nzidx) must equal the number of observations"))
+    nz = fill!(nonzeros(C), zero(T))
+    @inbounds for k in 1:m
+        K = nzidx[k]
+        nz[K] = muladd(Az[k], Bz[k], nz[K])
+    end
+    return C
+end
+
 function LinearAlgebra.mul!(
     C::UniformBlockDiagonal{T}, adjA::Adjoint{T,ReMat{T,S}}, B::ReMat{T,S}
 ) where {T,S}

@@ -1,3 +1,10 @@
+MixedModels v5.14.4 Release Notes
+================================
+- `updateA!` no longer allocates when forming the sparse cross-product blocks of crossed scalar random-effects terms. The position in the nonzeros of the block for each observation depends only on the grouping factors, so it is now computed once when the model is constructed and stored in the new internal field `Anzidx` of `LinearMixedModel` (4 bytes per observation for each such block). Each update is then a single pass over the observations without a search or a counting sort.
+  For example, forming the block for `(1|s)` and `(1|d)` in the `insteval` data is 9.6× faster than in v5.14.3 (0.47 ms to 0.049 ms) and no longer allocates 0.9 MiB; for `(1|G)` and `(1|H)` in the `ml1m` data it is 8.9× faster (6.2 ms to 0.70 ms, 11.6 MiB) and for `(1|subj)` and `(1|item)` in the `elp_ldt_trial` data 2.2× faster (31 ms to 14 ms, 32 MiB).
+  Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s with crossed scalar terms: fitting `yb ~ 1 + service + (1|s) + (1|d)` with `yb = y > 3` from the `insteval` data now allocates 0.8 MiB instead of 205 MiB with `fast=true` and 1.4 MiB instead of 356 MiB with `fast=false`.
+  The contributions to each nonzero are accumulated with `muladd` in the order of the observations, as they were before v5.14.3, so the blocks can differ from those of v5.14.3 by rounding error.
+
 MixedModels v5.14.3 Release Notes
 ================================
 - Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when the blocks have many nonzeros per column: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block with a counting sort.
