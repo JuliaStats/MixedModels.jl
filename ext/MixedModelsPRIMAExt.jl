@@ -84,6 +84,10 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::PRIMABackend;
             x == optsum.initial && rethrow()
             m.optsum.finitial
         end
+        # A non-finite value (e.g. NaN when a trial β makes the working weights vanish)
+        # poisons the quadratic model of the optimizer, so treat it like a failed
+        # evaluation.
+        isfinite(val) || (val = optsum.finitial)
         push!(optsum.fitlog, (; θ=copy(x), objective=val))
         verbose && println(round(val; digits=5), " ", x)
         progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])

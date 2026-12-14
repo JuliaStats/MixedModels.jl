@@ -1,3 +1,8 @@
+MixedModels v5.15.0 Release Notes
+================================
+- A non-finite value of the GLMM objective during the optimization (e.g. `NaN` when a trial β makes the working weights vanish) is now treated like a failed evaluation, as `PosDefException` and `DomainError` already were, instead of being passed to the optimizer.
+  Previously, such a value could stall the optimizer far from the optimum, e.g. BOBYQA for a `Normal` GLMM with a `SqrtLink`, while still reporting convergence.
+
 MixedModels v5.14.3 Release Notes
 ================================
 - Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when the blocks have many nonzeros per column: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block with a counting sort.
