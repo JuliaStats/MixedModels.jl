@@ -1,4 +1,4 @@
-MixedModels v5.15.0 Release Notes
+MixedModels v5.16.0 Release Notes
 ================================
 - GLMMs for families with a dispersion parameter (`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link) are now fitted correctly.  How ϕ is estimated depends on `fast`:
   - `fast=true` plugs in the Pearson moment estimator `ϕ̂ = pwrss(m) / nobs(m)`, which is the estimator lme4's `sigma()` uses.
@@ -28,6 +28,23 @@ MixedModels v5.15.0 Release Notes
   The weights for simulating from new data can be specified with the keyword argument `weights`.
 - Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.
+
+MixedModels v5.15.0 Release Notes
+================================
+- A non-finite value of the GLMM objective during the optimization (e.g. `NaN` when a trial β makes the working weights vanish) is now treated like a failed evaluation, as `PosDefException` and `DomainError` already were, instead of being passed to the optimizer.
+  Previously, such a value could stall the optimizer far from the optimum, e.g. BOBYQA for a `Normal` GLMM with a `SqrtLink`, while still reporting convergence.[#940]
+- The `fitlog` of an `OptSummary` has gained a `status` column, which is `:ok` when the objective was evaluated at `θ`.
+  When the evaluation failed and the optimizer was given `finitial` instead, `status` records the reason: `:posdef` for a `PosDefException`, `:domain` for a `DomainError`, or `:nonfinite` for a `NaN` or infinite value.
+  It is `:unknown` when it was not recorded.
+  Further values may be added in the future.
+  Accordingly, `columntable(::OptSummary)` returns an additional `status` column.
+  `saveoptsum` writes the status of each evaluation; `restoreoptsum!` reads it, restoring the evaluations in files saved by earlier versions with status `:unknown`.[#940]
+
+MixedModels v5.14.4 Release Notes
+================================
+- `updateA!` no longer allocates when forming the sparse cross-product blocks of crossed scalar random-effects terms. The position in the nonzeros of the block for each observation depends only on the grouping factors, so it is now computed once when the model is constructed and stored in the new internal field `Anzidx` of `LinearMixedModel` (4 bytes per observation for each such block). Each update is then a single pass over the observations without a search or a counting sort.
+  This effectively memoizes the binary search for the position of each observation that was used before v5.14.3: the search is performed once, at construction, instead of at every update.
+  Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s with crossed scalar terms: fitting `yb ~ 1 + service + (1|s) + (1|d)` with `yb = y > 3` from the `insteval` data now allocates 0.8 MiB instead of 205 MiB with `fast=true` and 1.4 MiB instead of 356 MiB with `fast=false`. [#939]
 
 MixedModels v5.14.3 Release Notes
 ================================
@@ -957,3 +974,5 @@ Package dependencies
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
+[#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
+[#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940

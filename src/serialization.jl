@@ -1,5 +1,5 @@
 # the first version whose objective for families with a dispersion parameter is correct
-const _DISPERSION_OBJECTIVE_VERSION = v"5.15.0"
+const _DISPERSION_OBJECTIVE_VERSION = v"5.16.0"
 
 """
     restoreoptsum!(m::MixedModel, io::IO; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)
@@ -13,6 +13,23 @@ saved by MixedModels.jl v$(_DISPERSION_OBJECTIVE_VERSION) or later can be restor
 Earlier versions fit these models with an incorrect objective, so their stored optimum
 is not an optimum of the current one; such files throw an `ArgumentError` and
 the model has to be refit.
+
+# Files saved by older versions
+
+Apart from this, an `optsum` saved by an older version of MixedModels.jl can be
+restored, with a warning suggesting that it be resaved when fields added since are
+missing. Such fields keep the default value they have in the `optsum` of `m`. The
+`fitlog` is restored as follows:
+
+- Files saved before v4.1.0 have no `fitlog`. The restored `fitlog` then contains only
+  two entries: the initial and the final parameter vectors with their objective values,
+  both with `status` `:unknown`. The same applies to a file with an empty `fitlog`.
+- Files saved by v4.x store each entry as a pair `[θ, objective]`. These are converted
+  to the current format, with a warning.
+- Files saved before v5.15.0 do not record the `status` of each evaluation, i.e. whether
+  the objective was actually computed or replaced by `finitial` after a failed
+  evaluation (see [`OptSummary`](@ref)). Every entry from such a file is restored with
+  `status` `:unknown`.
 """
 function restoreoptsum!(m::MixedModel, filename; kwargs...)
     return open(filename, "r") do io
@@ -172,17 +189,23 @@ end
 # before there was a fitlog....
 function _deserialize_fitlog(::Nothing, ops::OptSummary{T}, ::Bool) where {T}
     # no need to warn here because we already warned with the missing field
-    return Table(; θ=Vector{T}[ops.initial, ops.final], objective=T[ops.finitial, ops.fmin])
+    return Table(;
+        θ=Vector{T}[ops.initial, ops.final],
+        objective=T[ops.finitial, ops.fmin],
+        status=[:unknown, :unknown],
+    )
 end
 
 function _deserialize_fitlog(fitlog, ops::OptSummary{T}, warn_old_version::Bool) where {T}
     isempty(fitlog) &&
         return _deserialize_fitlog(nothing, ops, warn_old_version)
     if first(fitlog) isa AbstractDict
-        # current format: each entry is {"θ": [...], "objective": ...}
+        # current format: each entry is {"θ": [...], "objective": ..., "status": ...}
+        # `status` was added in v5.15.0; earlier entries did not record failed evaluations
         return Table((
             (; θ=convert(Vector{T}, entry["θ"]),
-                objective=T(entry["objective"])) for entry in fitlog
+                objective=T(entry["objective"]),
+                status=Symbol(get(entry, "status", "unknown"))) for entry in fitlog
         ))
     else
         # old 4.x format: each entry is [[θ...], objective]
@@ -190,7 +213,7 @@ function _deserialize_fitlog(fitlog, ops::OptSummary{T}, warn_old_version::Bool)
             @warn "optsum was saved with an older version of MixedModels.jl: consider resaving."
         return Table((
             (; θ=convert(Vector{T}, first(entry)),
-                objective=T(last(entry))) for entry in fitlog
+                objective=T(last(entry)), status=:unknown) for entry in fitlog
         ))
     end
 end
@@ -203,8 +226,11 @@ function _optsum_to_dict(ops::OptSummary)
             d[string(fn)] = string(val)
         elseif val isa Table
             d[string(fn)] = [
-                Dict{String,Any}("θ" => collect(row.θ), "objective" => row.objective)
-                for row in Tables.rows(val)
+                Dict{String,Any}(
+                    "θ" => collect(row.θ),
+                    "objective" => row.objective,
+                    "status" => string(row.status),
+                ) for row in Tables.rows(val)
             ]
         else
             d[string(fn)] = val

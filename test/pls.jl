@@ -149,14 +149,15 @@ end
         refit!(fm1; REML=false, progress=false)
         fitlog = fm1.optsum.fitlog
         fitlogtbl = columntable(fm1.optsum)
-        @test length(fitlogtbl) == 3
-        @test keys(fitlogtbl) == (:iter, :objective, :θ)
+        @test length(fitlogtbl) == 4
+        @test keys(fitlogtbl) == (:iter, :objective, :θ, :status)
+        @test all(==(:ok), fitlogtbl.status)
         @test length(first(fitlogtbl)) > 15   # can't be sure of exact length
         @test first(fitlogtbl)[1:3] == 1:3
         @test last(fitlogtbl.objective) == fm1.optsum.fmin
         fitlogstackedtbl = columntable(fm1.optsum; stack=true)
-        @test length(fitlogstackedtbl) == 4
-        @test keys(fitlogstackedtbl) == (:iter, :objective, :par, :value)
+        @test length(fitlogstackedtbl) == 5
+        @test keys(fitlogstackedtbl) == (:iter, :objective, :par, :value, :status)
         d, r = divrem(length(first(fitlogstackedtbl)), length(first(fitlogtbl)))
         @test iszero(r)
         @test d == length(first(fitlogtbl.θ))
@@ -725,6 +726,23 @@ end
         restoreoptsum!(m, seekstart(io))
         @test length(fm.optsum.fitlog) == length(m.optsum.fitlog)
 
+        # the status of each evaluation survives the round trip
+        fm.optsum.fitlog.status[2] = :posdef
+        saveoptsum(seekstart(io), fm)
+        restoreoptsum!(m, seekstart(io))
+        @test m.optsum.fitlog.status == fm.optsum.fitlog.status
+        @test m.optsum.fitlog.status[2] == :posdef
+        fm.optsum.fitlog.status[2] = :ok
+
+        # fitlogs saved before `status` was recorded are restored as `:unknown`
+        saveoptsum(seekstart(io), fm)
+        json = String(take!(seekstart(io)))
+        json = replace(json, r",\"status\":\"ok\"" => "", r"\"status\":\"ok\"," => "")
+        @test !occursin("status", json)
+        restoreoptsum!(m, IOBuffer(json))
+        @test length(m.optsum.fitlog) == length(fm.optsum.fitlog)
+        @test all(==(:unknown), m.optsum.fitlog.status)
+
         # non-default gradient gate survives the round trip
         fm.optsum.gradient_sparse_density = 0.07
         saveoptsum(seekstart(io), fm)
@@ -738,6 +756,7 @@ end
         @suppress restoreoptsum!(m, seekstart(io))
         # the restored fitlog always contains the initial and final values
         @test length(m.optsum.fitlog) == 2
+        @test all(==(:unknown), m.optsum.fitlog.status)
 
         fm_mod = deepcopy(fm)
         fm_mod.optsum.fmin += 1
@@ -854,6 +873,7 @@ end
                 r"optsum was saved with an older version of MixedModels.jl: consider resaving",
             ),
             restoreoptsum!(m, seekstart(iob)))
+        @test m.optsum.fitlog.status == [:unknown]
         mktemp() do path, io
             m = deepcopy(last(models(:sleepstudy)))
             m.optsum.xtol_zero_abs = 0.5
@@ -976,7 +996,7 @@ end
             for f in fieldnames(typeof(before))
                 b, a = getfield(before, f), getfield(m.optsum, f)
                 if f == :fitlog
-                    @test a.θ == b.θ && a.objective == b.objective
+                    @test a.θ == b.θ && a.objective == b.objective && a.status == b.status
                 else
                     @test isequal(a, b)
                 end

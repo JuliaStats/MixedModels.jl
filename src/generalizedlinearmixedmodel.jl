@@ -610,7 +610,7 @@ function StatsAPI.fit!(
             (fmin + optsum.ftol_zero_abs)
             fmin = zeroobj
             copyto!(xmin, xmin_)
-            push!(optsum.fitlog, (; θ=copy(xmin), objective=fmin))
+            push!(optsum.fitlog, (; θ=copy(xmin), objective=fmin, status=:ok))
         end
     end
 

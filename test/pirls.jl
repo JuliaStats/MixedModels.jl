@@ -463,6 +463,21 @@ end
         @test dispersion(gm, true) ≈ MixedModels.pwrss(gm) / nobs(gm) rtol = 1.0e-3
     end
 
+    @testset "non-finite objective values are treated as failed evaluations" begin
+        # BOBYQA scales its initial step per coordinate, so its first probe along β₀
+        # is β₀ = 0, where the working weights of the SqrtLink vanish and the objective
+        # is NaN. Passed through, the NaN poisoned the quadratic model and the fit
+        # stalled at a deviance of 1854.74 after 44 evaluations.
+        gm = fit(MixedModel, form, dat, Normal(), SqrtLink();
+            optimizer=:LN_BOBYQA, progress=false)
+        fitlog = gm.optsum.fitlog
+        @test all(isfinite, fitlog.objective)
+        # the guard was exercised, and the replaced values are flagged as such
+        @test :nonfinite in fitlog.status
+        @test all(==(gm.optsum.finitial), fitlog.objective[fitlog.status .== :nonfinite])
+        @test deviance(gm) ≈ 1751.9094 rtol = 1.0e-6
+    end
+
     @testset "ϕ fixed a priori" begin
         # mirrors `σ` for LinearMixedModel: it lives in `optsum.sigma` and means
         # "do not estimate this", so ϕ = σ² exactly and drops out of the
@@ -535,7 +550,9 @@ end
 
         # files saved before the fix carry no version, or (hypothetically) an older one
         cutoff = MixedModels._DISPERSION_OBJECTIVE_VERSION
-        for (ver, msg) in ((nothing, "before v$cutoff"), ("5.11.1", "v5.11.1"))
+        for (ver, msg) in (
+            (nothing, "before v$cutoff"), ("5.11.1", "v5.11.1"), ("5.15.0", "v5.15.0")
+        )
             old = copy(dict)
             if isnothing(ver)
                 delete!(old, "MixedModels_version")
