@@ -3,7 +3,7 @@ module MixedModelsPRIMAExt
 using MixedModels
 using MixedModels: Statistics
 using MixedModels.ProgressMeter: ProgressMeter, ProgressUnknown
-using MixedModels: objective!, _objective!, rectify!
+using MixedModels: objective!, _objective!, rectify!, _eval_status
 using LinearAlgebra: PosDefException
 using PRIMA: PRIMA
 
@@ -32,6 +32,7 @@ function MixedModels.optimize!(m::LinearMixedModel, ::PRIMABackend;
     empty!(optsum.fitlog)
 
     function obj(x)
+        status = :ok
         val = if x == optsum.initial
             # fast path since we've already evaluated the initial value
             optsum.finitial
@@ -46,11 +47,12 @@ function MixedModels.optimize!(m::LinearMixedModel, ::PRIMABackend;
                 # This holds for a warm start too, where finitial is close to the minimum.
                 # Using Inf messes up the quadratic approximation in BOBYQA.
                 ex isa PosDefException || rethrow()
+                status = _eval_status(ex)
                 optsum.finitial
             end
         end
         progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])
-        push!(optsum.fitlog, (; θ=copy(x), objective=val))
+        push!(optsum.fitlog, (; θ=copy(x), objective=val, status))
         return val
     end
 
@@ -75,6 +77,7 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::PRIMABackend;
     empty!(optsum.fitlog)
 
     function obj(x)
+        status = :ok
         val = try
             _objective!(m, x, Val(fast); verbose, nAGQ)
         catch ex
@@ -82,9 +85,17 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::PRIMABackend;
             # as constraining as it should be
             ex isa Union{PosDefException,DomainError} || rethrow()
             x == optsum.initial && rethrow()
+            status = _eval_status(ex)
             m.optsum.finitial
         end
-        push!(optsum.fitlog, (; θ=copy(x), objective=val))
+        # A non-finite value (e.g. NaN when a trial β makes the working weights vanish)
+        # poisons the quadratic model of the optimizer, so treat it like a failed
+        # evaluation.
+        if !isfinite(val)
+            status = :nonfinite
+            val = optsum.finitial
+        end
+        push!(optsum.fitlog, (; θ=copy(x), objective=val, status))
         verbose && println(round(val; digits=5), " ", x)
         progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])
         return val

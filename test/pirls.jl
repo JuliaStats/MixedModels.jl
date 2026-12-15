@@ -323,6 +323,23 @@ end
         form, dat, Normal(), SqrtLink()
     )
 
+    @testset "non-finite objective values are treated as failed evaluations" begin
+        # BOBYQA scales its initial step per coordinate, so its first probe along β₀
+        # is β₀ = 0, where the working weights of the SqrtLink vanish and the objective
+        # is NaN. Passed through, the NaN poisoned the quadratic model and the fit
+        # stalled at a deviance of 94121.05 after 32 evaluations.
+        gm = @test_logs (:warn, r"dispersion parameter") match_mode = :any fit(
+            MixedModel, form, dat, Normal(), SqrtLink(); optimizer=:LN_BOBYQA,
+            progress=false,
+        )
+        fitlog = gm.optsum.fitlog
+        @test all(isfinite, fitlog.objective)
+        # the guard was exercised, and the replaced values are flagged as such
+        @test :nonfinite in fitlog.status
+        @test all(==(gm.optsum.finitial), fitlog.objective[fitlog.status .== :nonfinite])
+        @test deviance(gm) ≈ 94075.004 rtol = 1.0e-6
+    end
+
     # notes for future tests when GLMM with dispersion works
     # @test dispersion_parameter(gm)
     # @test dispersion(gm, false) == val
