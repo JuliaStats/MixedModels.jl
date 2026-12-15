@@ -9,6 +9,12 @@ MixedModels v5.15.0 Release Notes
   Accordingly, `columntable(::OptSummary)` returns an additional `status` column.
   `saveoptsum` writes the status of each evaluation; `restoreoptsum!` reads it, restoring the evaluations in files saved by earlier versions with status `:unknown`.[#940]
 
+MixedModels v5.14.4 Release Notes
+================================
+- `updateA!` no longer allocates when forming the sparse cross-product blocks of crossed scalar random-effects terms. The position in the nonzeros of the block for each observation depends only on the grouping factors, so it is now computed once when the model is constructed and stored in the new internal field `Anzidx` of `LinearMixedModel` (4 bytes per observation for each such block). Each update is then a single pass over the observations without a search or a counting sort.
+  This effectively memoizes the binary search for the position of each observation that was used before v5.14.3: the search is performed once, at construction, instead of at every update.
+  Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s with crossed scalar terms: fitting `yb ~ 1 + service + (1|s) + (1|d)` with `yb = y > 3` from the `insteval` data now allocates 0.8 MiB instead of 205 MiB with `fast=true` and 1.4 MiB instead of 356 MiB with `fast=false`. [#939]
+
 MixedModels v5.14.3 Release Notes
 ================================
 - Forming the sparse cross-product blocks of crossed scalar random-effects terms in `updateA!` is faster when the blocks have many nonzeros per column: instead of a search for the position of each observation in the sparse block, the observations are grouped by column of the block with a counting sort.
@@ -937,4 +943,5 @@ Package dependencies
 [#935]: https://github.com/JuliaStats/MixedModels.jl/issues/935
 [#936]: https://github.com/JuliaStats/MixedModels.jl/issues/936
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
+[#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940

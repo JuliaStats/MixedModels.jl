@@ -15,6 +15,7 @@ Linear mixed-effects model representation
 * `A`: a `Vector{AbstractMatrix}` containing the row-major packed lower triangle of `hcat(Z,X,y)'hcat(Z,X,y)`
 * `L`: the blocked lower Cholesky factor of `Λ'AΛ+I` in the same Vector representation as `A`
 * `optsum`: an [`OptSummary`](@ref) object
+* `Anzidx`: a `Vector{Vector{Int32}}` with one element per block of `A`. For a sparse block between two scalar random-effects terms, it holds the position in the nonzeros of the block for each observation (see `MixedModels._nzindex`), which [`updateA!`](@ref) uses to update the block without allocating. It is empty for all other blocks. This field is internal and may change without being considered a breaking change.
 
 ## Properties
 
@@ -64,6 +65,49 @@ struct LinearMixedModel{T<:AbstractFloat} <: MixedModel{T}
     A::Vector{<:AbstractMatrix{T}}            # cross-product blocks
     L::Vector{<:AbstractMatrix{T}}
     optsum::OptSummary{T}
+    Anzidx::Vector{Vector{Int32}}             # positions of observations in sparse blocks of A
+end
+
+function LinearMixedModel(
+    formula::FormulaTerm,
+    reterms::Vector{<:AbstractReMat{T}},
+    Xymat::FeMat{T},
+    feterm::FeTerm{T},
+    sqrtwts::Vector{T},
+    parmap::Vector{NTuple{3,Int}},
+    dims::NamedTuple{(:n, :p, :nretrms),NTuple{3,Int}},
+    A::Vector{<:AbstractMatrix{T}},
+    L::Vector{<:AbstractMatrix{T}},
+    optsum::OptSummary{T},
+) where {T}
+    return LinearMixedModel(
+        formula, reterms, Xymat, feterm, sqrtwts, parmap, dims, A, L, optsum,
+        _Anzidx(reterms, A),
+    )
+end
+
+"""
+    _Anzidx(reterms, A)
+
+Return the `Anzidx` field of a `LinearMixedModel` with random-effects terms `reterms`
+and cross-product blocks `A`: for each sparse block between two scalar terms, the
+positions computed by [`_nzindex`](@ref), and an empty vector for all other blocks.
+"""
+function _Anzidx(reterms::AbstractVector{<:AbstractReMat{T}}, A::AbstractVector) where {T}
+    Anzidx = [Int32[] for _ in A]
+    ind = 1
+    for (i, trmi) in enumerate(reterms)
+        for j in 1:i
+            blk = A[ind]
+            trmj = reterms[j]
+            if j < i && blk isa SparseMatrixCSC && trmi isa ReMat{T,1} &&
+                trmj isa ReMat{T,1} && nnz(blk) ≤ typemax(Int32)
+                Anzidx[ind] = _nzindex(blk, trmi, trmj)
+            end
+            ind += 1
+        end
+    end
+    return Anzidx
 end
 
 function LinearMixedModel(f::FormulaTerm, tbl; kwargs...)
@@ -1622,12 +1666,17 @@ This is usually done after a reweight! operation.
 """
 function updateA!(m::LinearMixedModel)
     reterms = m.reterms
-    k = length(reterms)
     A = m.A
+    Anzidx = m.Anzidx
     ind = 1
     for (i, trmi) in enumerate(reterms)
         for j in 1:i
-            mul!(A[ind], trmi', reterms[j])
+            nzidx = Anzidx[ind]
+            if isempty(nzidx)
+                mul!(A[ind], trmi', reterms[j])
+            else
+                _mul_nzindex!(A[ind], trmi', reterms[j], nzidx)
+            end
             ind += 1
         end
     end
