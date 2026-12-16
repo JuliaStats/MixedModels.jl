@@ -8,12 +8,18 @@ Generalized linear mixed-effects model representation
 - `β`: the pivoted and possibly truncated fixed-effects vector
 - `β₀`: similar to `β`. Used in the PIRLS algorithm if step-halving is needed.
 - `θ`: covariance parameter vector
+- `ϕ`: dispersion parameter, in a `Ref` so that it can be updated within this immutable
+  struct. It is `nothing` when ϕ is plugged in from the Pearson moment estimator
+  (`fast=true`), when ϕ is fixed a priori, and for families without a dispersion
+  parameter. It holds a value when ϕ is a free parameter of the outer optimization
+  (`fast=false` with a dispersion family). See [`dispersion`](@ref).
 - `b`: similar to `u`, equivalent to `broadcast!(*, b, LMM.Λ, u)`
 - `u`: a vector of matrices of random effects
 - `u₀`: similar to `u`.  Used in the PIRLS algorithm if step-halving is needed.
 - `resp`: a `GlmResp` object
 - `η`: the linear predictor
 - `wt`: vector of prior case weights, a value of `T[]` indicates equal weights.
+- `weighttype`: the interpretation of `wt`, either `:frequency` or `:precision`.
 The following fields are used in adaptive Gauss-Hermite quadrature, which applies
 only to models with a single random-effects term, in which case their lengths are
 the number of levels in the grouping factor for that term.  Otherwise they are
@@ -29,7 +35,7 @@ In addition to the fieldnames, the following names are also accessible through t
 
 - `theta`: synonym for `θ`
 - `beta`: synonym for `β`
-- `σ` or `sigma`: common scale parameter (value is `NaN` for distributions without a scale parameter)
+- `σ` or `sigma`: common scale parameter (value is `missing` for distributions without a scale parameter)
 - `formula`, `trms`, `A`, `L`, and `optsum`: fields of the `LMM` field
 - `X`: fixed-effects model matrix
 - `y`: response vector
@@ -43,7 +49,19 @@ The `GeneralizedLinearMixedModel(f, tbl, d, l; ...)` constructor (and
   distribution, these are the number of trials at each observation and the response is
   the proportion of successes, as in GLM.jl. A `Binomial` model without weights is fit as
   `Bernoulli`.
+* `weighttype`: the interpretation of `weights`.
+  - `:frequency` (the default): a weight of `w` is equivalent to `w` identical observations.
+  - `:precision`: an observation with weight `w` has dispersion `ϕ / w`, i.e. variance
+    `ϕ V(μ) / w`, as for the mean of `w` observations. This is the interpretation of the
+    weights in a [`LinearMixedModel`](@ref). It is only allowed for a family with a
+    dispersion parameter and requires positive weights.
+
+  Both have the same conditional modes but differ in the estimates of the dispersion and
+  hence of the variance components and standard errors.
 * `offset`: a vector of offsets added to the linear predictor; defaults to no offset.
+* `σ`: fixes the dispersion parameter a priori at `ϕ = σ²` instead of estimating it;
+  defaults to `nothing` (estimate ϕ). Only allowed for a family with a dispersion
+  parameter.
 * `contrasts`, `amalgamate`, `RFPthreshold`, `sortlevels` and `densethreshold`: passed to
   the [`LinearMixedModel`](@ref) constructor for the local approximation `LMM`, with the
   same meaning and defaults as described there.
@@ -54,12 +72,14 @@ struct GeneralizedLinearMixedModel{T<:AbstractFloat,D<:Distribution} <: MixedMod
     β::Vector{T}
     β₀::Vector{T}
     θ::Vector{T}
+    ϕ::Base.RefValue{Union{T,Nothing}}
     b::Vector{Matrix{T}}
     u::Vector{Matrix{T}}
     u₀::Vector{Matrix{T}}
     resp::GLM.GlmResp
     η::Vector{T}
     wt::Vector{T}
+    weighttype::Symbol
     devc::Vector{T}
     devc0::Vector{T}
     sd::Vector{T}
@@ -116,38 +136,203 @@ Adaptive Gauss-Hermite quadrature with `nAGQ > 1` is only available for models
 with a single, scalar random-effects term.
 
 If the distribution `D` does not have a scale parameter the Laplace approximation
-is the squared length of the conditional modes, ``u``, plus the determinant
-of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
+is the squared length of the conditional modes, ``u``, plus the logarithm of the
+determinant of ``Λ'Z'WZΛ + I``, plus the sum of the squared deviance residuals.
+
+For distributions with a dispersion parameter ``ϕ``, the Laplace approximation is
+negative twice the conditional log-likelihood of the response, plus the squared length of
+the conditional modes divided by ϕ, plus the same log-determinant. The value of ϕ is the
+one returned by [`dispersion`](@ref) and is also used by `loglikelihood`, so the three
+always agree.
 """
 function StatsAPI.deviance(m::GeneralizedLinearMixedModel{T}, nAGQ=1) where {T}
-    nAGQ == 1 && return T(sum(m.resp.devresid) + logdet(m) + sum(u -> sum(abs2, u), m.u))
+    nAGQ == 1 && return _laplace_deviance(m)
     _check_nAGQ(m, nAGQ)
+    return _agq_deviance(m, nAGQ)
+end
+
+StatsAPI.deviance(m::GeneralizedLinearMixedModel) = deviance(m, m.optsum.nAGQ)
+
+"""
+    _laplace_deviance(m::GeneralizedLinearMixedModel)
+
+Internal Laplace-approximation deviance (equivalent to AGQ with `nAGQ == 1`)
+used as the NLopt/PRIMA objective when fitting with the Laplace approximation.
+
+For families without a dispersion parameter this is
+`sum(devresid) + sum(u²) + logdet(m)`. For dispersion families it is
+
+    -2 · Σ loglik_obs(d, yᵢ, μᵢ, wᵢ, ϕ) + sum(u²)/ϕ + logdet(m)
+
+(for frequency weights; for precision weights, the summands are
+`loglik_obs(d, yᵢ, μᵢ, 1, ϕ/wᵢ)`).
+
+Note the `1/ϕ` on the penalty: `u ~ N(0, ϕI)` under this package's relative
+covariance parameterization (see [`deviance!`](@ref)), so `sum(u²)` is on the ϕ
+scale too. Specializing the expression to `Normal` with an identity link recovers
+`objective(::LinearMixedModel)` for precision weights or no prior weights, which is the check
+that fixes the normalization.
+
+The two expressions are not interchangeable: for families without a dispersion
+parameter, the first omits the saturated log-likelihood, a constant which is zero for
+Bernoulli but not for e.g. Poisson.
+"""
+function _laplace_deviance(m::GeneralizedLinearMixedModel{T}) where {T}
+    uss = sum(u -> sum(abs2, u), m.u)
+    ld = logdet(m)
+    if dispersion_parameter(m)
+        ϕ = _dispersion(m)
+        return T(-2 * _loglik_data(m, ϕ) + uss / ϕ + ld)
+    end
+    return T(sum(m.resp.devresid) + ld + uss)
+end
+
+"""
+    _dispersion(m::GeneralizedLinearMixedModel{T})
+
+The value of ϕ used by the objective, the log-likelihood and [`dispersion`](@ref).
+
+Families without a dispersion parameter give `one(T)`. Otherwise there are three
+regimes, checked in this order:
+
+  - `!isnothing(m.optsum.sigma)` — ϕ is fixed a priori at `sigma^2` and is not
+    estimated at all, exactly as `optsum.sigma` fixes σ for a
+    [`LinearMixedModel`](@ref).
+  - `isnothing(m.ϕ[])` — ϕ is plugged in from the Pearson moment estimator
+    `(Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²) / n` at the current state, see
+    [`_pearson_pwrss`](@ref) and [`_dispersion_denom`](@ref). This is the `fast=true` regime, and it is what every
+    dispersion fit did before ϕ became an outer parameter.
+  - otherwise — ϕ is a free parameter of the outer optimization and `m.ϕ[]` is
+    its current value. This is the `fast=false` regime.
+
+The latter two coincide only for `Normal`: there `pwrss/n` really is the
+conditional MLE of ϕ, so the outer optimization just rediscovers it. For
+`InverseGaussian` the conditional MLE replaces the Pearson statistic by the deviance
+residuals, `(Σᵢ devresidᵢ + ‖u‖²) / n`, and for `Gamma` it solves a digamma
+equation. The free parameter converges to that instead — the moment estimator is then
+a genuinely different (and lme4-compatible) answer.
+
+In every case ϕ does not affect the conditional modes; see [`deviance!`](@ref).
+"""
+function _dispersion(m::GeneralizedLinearMixedModel{T}) where {T}
+    dispersion_parameter(m) || return one(T)
+    σ = m.optsum.sigma
+    isnothing(σ) || return T(abs2(σ))
+    ϕ = m.ϕ[]
+    isnothing(ϕ) && return max(_pearson_pwrss(m) / _dispersion_denom(m), eps(T))
+    return max(ϕ, eps(T))
+end
+
+"""
+    _pearson_pwrss(m::GeneralizedLinearMixedModel)
+
+The Pearson chi-square statistic plus the penalty, `Σᵢ wrkwtᵢ · wrkresidᵢ² + ‖u‖²`,
+evaluated at the current `β`, `u` and hence `μ`.  `wrkwtᵢ · wrkresidᵢ²` is
+`wtᵢ (yᵢ - μᵢ)² / V(μᵢ)`, the squared Pearson residual.
+
+At the PIRLS fixed point this equals [`pwrss`](@ref), but elsewhere it does not:
+`pwrss` is the residual of the working LMM, which is re-minimized over `u` and `β`
+every time the working weights are installed.  Using it for the plug-in ϕ would make
+the objective at a trial `u` (in PIRLS step-halving, say) depend on a different `u`.
+"""
+function _pearson_pwrss(m::GeneralizedLinearMixedModel{T}) where {T}
+    wrkwt, wrkresid = m.resp.wrkwt, m.resp.wrkresid
+    pearson = sum(
+        i -> wrkwt[i] * abs2(wrkresid[i]), eachindex(wrkwt, wrkresid); init=zero(T)
+    )
+    return pearson + sum(u -> sum(abs2, u), m.u)
+end
+
+"""
+    _dispersion_denom(m::GeneralizedLinearMixedModel)
+
+The denominator of the plug-in estimate of ϕ.
+
+This is the sum of the prior weights if they are frequency weights, for which a response
+with weight `w` contributes `w` times the log-likelihood of a single observation.
+It is `nobs(m)` for precision weights and for a model without prior weights.
+"""
+function _dispersion_denom(m::GeneralizedLinearMixedModel{T}) where {T}
+    return _has_freqwts(m) ? sum(m.wt) : T(nobs(m))
+end
+
+_has_freqwts(m::GeneralizedLinearMixedModel) = !isempty(m.wt) && m.weighttype == :frequency
+
+"""
+    _agq_deviance(m::GeneralizedLinearMixedModel, nAGQ)
+
+Internal adaptive Gauss-Hermite quadrature deviance, used as the NLopt/PRIMA
+objective for `nAGQ > 1`.
+
+For dispersion families ϕ comes from [`_dispersion`](@ref) and enters in three
+places, all of which reduce to no-ops when ϕ ≡ 1:
+
+  - the per-group integrand is `D_g(u) = (u² + Σ_{i∈g} devresid_i(u))/ϕ`, the
+    whole penalized quantity on the ϕ scale rather than just the data part;
+  - the quadrature nodes are spaced by `√ϕ / L.diag`, since the conditional
+    standard deviation of `u` given `y` carries the same ϕ as the prior;
+  - the μ-independent normaliser is
+    `Cϕ = -2·Σ loglik_obs(d, yᵢ, μᵢ, wᵢ, ϕ) - sum(devresid)/ϕ + nᵤ·log ϕ`,
+    computed once at the mode. The trailing `nᵤ·log ϕ` compensates exactly for
+    the `√ϕ` in the node spacing, which would otherwise contribute `-nᵤ·log ϕ`
+    through the `sum(log, sd)` Jacobian term.
+
+The AGQ deviance is then `sum(D_g(û)) - 2·(sum(log,mult) + sum(log,sd)) + Cϕ`.
+For non-dispersion families ϕ ≡ 1 and Cϕ ≡ 0, reducing to the prior formula.
+
+By construction `_agq_deviance(m, 1) == _laplace_deviance(m)` (the Laplace
+approximation *is* AGQ with n=1); that identity is what pins down the constants
+above and is checked in the test suite.
+"""
+function _agq_deviance(m::GeneralizedLinearMixedModel{T}, nAGQ) where {T}
     u = vec(first(m.u))
     u₀ = vec(first(m.u₀))
     copyto!(u₀, u)
     ra = RaggedArray(m.resp.devresid, first(m.LMM.reterms).refs)
-    devc0 = sum!(map!(abs2, m.devc0, u), ra)  # the deviance components at z = 0
+
+    has_disp = dispersion_parameter(m)
+    ϕ = _dispersion(m)
+    # Cϕ is the μ-independent part of -2·Σ loglik_obs(d, y, μ, w, ϕ); the
+    # identity -2·loglik_obs = devresid/ϕ + c(y, w, ϕ) lets us evaluate it
+    # once at the mode and treat it as constant across quadrature nodes. For
+    # non-dispersion families we keep Cϕ = 0 so existing nAGQ>1 fits are
+    # unchanged (Binomial/Poisson would otherwise pick up a constant
+    # saturated-likelihood term that the historical formula dropped).
+    Cϕ = if has_disp
+        T(-2 * _loglik_data(m, ϕ) - sum(m.resp.devresid) / ϕ +
+          length(u) * log(ϕ))
+    else
+        zero(T)
+    end
+
+    # devc0_g = (u_g² + Σ_{i∈g} devresid_i)/ϕ  at u = û (`sum!` on a RaggedArray
+    # accumulates into its target)
+    devc0 = sum!(map!(abs2, m.devc0, u), ra)
+    has_disp && (devc0 ./= ϕ)
+
+    # the conditional sd of u given y is √ϕ/L.diag; the √ϕ is undone by the
+    # nᵤ·log ϕ carried in Cϕ above
     sd = map!(inv, m.sd, first(m.LMM.L).diag)
+    has_disp && (sd .*= sqrt(ϕ))
     mult = fill!(m.mult, 0)
     devc = m.devc
     for (z, w) in GHnorm(nAGQ)
         if !iszero(w)
-            if iszero(z)  # devc == devc0 in this case
+            if iszero(z)
                 mult .+= w
             else
                 @. u = u₀ + z * sd
                 updateη!(m)
                 sum!(map!(abs2, devc, u), ra)
+                has_disp && (devc ./= ϕ)
                 @. mult += exp((abs2(z) + devc0 - devc) / 2) * w
             end
         end
     end
     copyto!(u, u₀)
     updateη!(m)
-    return sum(devc0) - 2 * (sum(log, mult) + sum(log, sd))
+    return sum(devc0) - 2 * (sum(log, mult) + sum(log, sd)) + Cϕ
 end
-
-StatsAPI.deviance(m::GeneralizedLinearMixedModel) = deviance(m, m.optsum.nAGQ)
 
 fixef(m::GeneralizedLinearMixedModel) = m.β
 
@@ -175,6 +360,13 @@ end
 
 Update `m.η`, `m.μ`, etc., install the working response and working weights in
 `m.LMM`, update `m.LMM.A` and `m.LMM.R`, then evaluate the `deviance`.
+
+Note that PIRLS itself does not depend on ϕ. Under the covariance parameterization
+this package uses, `θ` is *relative* to the scale parameter — `Var(b) = ϕΛΛ'`, i.e.
+`u ~ N(0, ϕI)`, matching [`LinearMixedModel`](@ref) and the `σ` factor in
+[`σs`](@ref) — so the penalized objective is `(Σᵢ wᵢrᵢ² + ‖u‖²)/ϕ` and the `1/ϕ`
+factors straight out of the minimization over `u`. ϕ enters the deviance, not the
+conditional modes.
 """
 function deviance!(m::GeneralizedLinearMixedModel, nAGQ=1)
     updateη!(m)
@@ -183,19 +375,56 @@ function deviance!(m::GeneralizedLinearMixedModel, nAGQ=1)
     return deviance(m, nAGQ)
 end
 
+"""
+    dispersion(m::MixedModel, sqr::Bool=false)
+
+Return the estimate of the scale parameter σ = √ϕ or, if `sqr` is `true`, of the
+dispersion parameter ϕ = σ².
+
+For a [`LinearMixedModel`](@ref), these are the residual standard deviation and variance.
+
+For a [`GeneralizedLinearMixedModel`](@ref) without a dispersion parameter, the value is 1.
+Otherwise, ϕ is
+
+  - the value specified with the `σ` keyword argument, if any,
+  - the maximum-likelihood estimate from optimizing ϕ jointly with β and θ, if the model was
+    fit with `fast=false`, or
+  - the Pearson moment estimate, if the model was fit with `fast=true`. This is the sum of
+    the squared Pearson residuals and the squared length of the conditional modes, `u`,
+    divided by the number of observations (by the sum of the weights for frequency weights).
+
+See also [`sdest`](@ref), [`varest`](@ref).
+"""
 function GLM.dispersion(m::GeneralizedLinearMixedModel{T}, sqr::Bool=false) where {T}
-    # adapted from GLM.dispersion(::AbstractGLM, ::Bool)
-    # TODO: PR for a GLM.dispersion(resp::GLM.GlmResp, dof_residual::Int, sqr::Bool)
-    r = m.resp
-    if dispersion_parameter(r.d)
-        s = sum(wt * abs2(re) for (wt, re) in zip(r.wrkwt, r.wrkresid)) / dof_residual(m)
-        sqr ? s : sqrt(s)
-    else
-        one(T)
-    end
+    dispersion_parameter(m) || return one(T)
+    # Either the Pearson moment estimator pwrss/n (which matches lme4's `sigma()`
+    # and the LMM convention at `varest(::LinearMixedModel)`) or the free outer
+    # parameter, depending on how the model was fit.  See `_dispersion`.
+    s2 = _dispersion(m)
+    return sqr ? s2 : sqrt(s2)
 end
 
-GLM.dispersion_parameter(m::GeneralizedLinearMixedModel) = dispersion_parameter(m.resp.d)
+"""
+    _has_dispersion(d::Distribution)
+
+Return `true` for the families for which a GLMM has a dispersion parameter ϕ.
+
+This is stricter than `GLM.dispersion_parameter(d)`, which is `true` for every family
+that is not explicitly excluded, including `Geometric` and `NegativeBinomial`.
+Their log-likelihood (`GLM.loglik_obs`) does not depend on ϕ, so estimating one
+as though they were scale families yields a meaningless objective.
+"""
+_has_dispersion(::Distribution) = false
+_has_dispersion(::Union{Gamma,InverseGaussian,Normal}) = true
+
+GLM.dispersion_parameter(m::GeneralizedLinearMixedModel) = _has_dispersion(m.resp.d)
+
+# follow GLM.jl in what counts as a dispersion parameter, so that the degrees of freedom
+# are comparable between a GLM and a GLMM (cf. `lrtest`). This differs from
+# `dispersion_parameter(m)` for e.g. `NegativeBinomial`.
+function StatsAPI.dof(m::GeneralizedLinearMixedModel)
+    return rank(m) + length(m.LMM.parmap) + dispersion_parameter(m.resp.d)
+end
 
 Distributions.Distribution(m::GeneralizedLinearMixedModel{T,D}) where {T,D} = D
 
@@ -224,12 +453,14 @@ function StatsAPI.fit(
     RFPthreshold=1000,
     sortlevels=true,
     densethreshold=0.25,
+    σ=nothing,
+    weighttype::Symbol=:frequency,
     fit_kwargs...,
 )
     return fit!(
         GeneralizedLinearMixedModel(
             f, tbl, d, l; weights, wts, offset, contrasts, amalgamate, RFPthreshold,
-            sortlevels, densethreshold,
+            sortlevels, densethreshold, σ, weighttype,
         );
         fit_kwargs...,
     )
@@ -314,6 +545,8 @@ function StatsAPI.fit!(
         throw(ArgumentError("This model has already been fitted. Use refit!() instead."))
     end
 
+    disp = dispersion_parameter(m)
+
     if all(==(first(m.y)), m.y)
         throw(ArgumentError("The response is constant and thus model fitting has failed"))
     end
@@ -325,8 +558,26 @@ function StatsAPI.fit!(
         unfit!(lm)
     end
 
+    # ϕ is a free parameter of the outer optimization only for `fast=false` fits
+    # of a dispersion family whose ϕ is not fixed a priori; otherwise it is
+    # plugged in from pwrss/n or taken from `optsum.sigma`.  Clearing it here
+    # rather than relying on the constructor keeps `refit!` honest when the same
+    # model is refit with a different `fast`.
+    m.ϕ[] = nothing
+    estimate_ϕ = disp && isnothing(optsum.sigma)
     if !fast
         optsum.initial = vcat(β, lm.optsum.final)
+        if estimate_ϕ
+            # a plug-in evaluation at the starting β/θ gives a much better
+            # starting ϕ than any fixed constant would
+            pirls!(setβθ!(m, optsum.initial), false, verbose)
+            # only a starting value, so `pwrss` rather than the state-based
+            # plug-in of `_dispersion`: the two differ slightly here (PIRLS ran
+            # with β fixed, `pwrss` also minimizes over β), and the free-ϕ
+            # optimum is sensitive enough to its start to make that visible
+            m.ϕ[] = max(pwrss(m) / _dispersion_denom(m), eps(T))
+            optsum.initial = vcat(optsum.initial, log(m.ϕ[]))
+        end
         optsum.final = copy(optsum.initial)
     end
 
@@ -335,13 +586,20 @@ function StatsAPI.fit!(
 
     xmin, fmin = optimize!(m; progress, fast, verbose, nAGQ)
 
-    θopt = length(xmin) == length(θ) ? xmin : view(xmin, (length(β) + 1):lastindex(xmin))
+    θopt = if length(xmin) == length(θ)
+        xmin
+    else
+        view(xmin, (length(β) + 1):(length(β) + length(θ)))
+    end
     rectify!(m.LMM)                  # flip signs of columns of m.λ elements with negative diagonal els
     getθ!(θopt, m)                   # use the rectified values in xmin
 
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
+    # log ϕ is unbounded, so a lower bound of -Inf keeps it out of the
+    # zero-snapping loop below -- snapping it would send ϕ to 1, not to 0
     lb = fast ? lowerbd(m) : vcat(zero(β), lowerbd(m))
+    isnothing(m.ϕ[]) || (lb = vcat(lb, T(-Inf)))
     for i in eachindex(xmin_)
         if iszero(lb[i]) && zero(T) < xmin_[i] < optsum.xtol_zero_abs
             xmin_[i] = zero(T)
@@ -364,6 +622,17 @@ function StatsAPI.fit!(
     return m
 end
 
+"""
+    fitted(m::MixedModel)
+
+Return the fitted values, i.e. the estimated conditional mean of the response given the
+random effects evaluated at their conditional modes.
+
+For a [`GeneralizedLinearMixedModel`](@ref), these are on the scale of the response and not
+of the linear predictor.
+
+See also [`predict`](@ref).
+"""
 StatsAPI.fitted(m::GeneralizedLinearMixedModel) = m.resp.mu
 
 function GeneralizedLinearMixedModel(
@@ -373,7 +642,9 @@ function GeneralizedLinearMixedModel(
     args...;
     kwargs...,
 )
-    throw(ArgumentError("Expected a Distribution instance (`$d()`), got a type (`$d`)."))
+    return throw(
+        ArgumentError("Expected a Distribution instance (`$d()`), got a type (`$d`).")
+    )
 end
 
 function GeneralizedLinearMixedModel(
@@ -383,7 +654,7 @@ function GeneralizedLinearMixedModel(
     l::Type;
     kwargs...,
 )
-    throw(ArgumentError("Expected a Link instance (`$l()`), got a type (`$l`)."))
+    return throw(ArgumentError("Expected a Link instance (`$l()`), got a type (`$l`)."))
 end
 
 function GeneralizedLinearMixedModel(
@@ -418,6 +689,8 @@ function GeneralizedLinearMixedModel(
     weights=[],
     wts=nothing,
     offset=[],
+    σ=nothing,
+    weighttype::Symbol=:frequency,
     lmm_kwargs...,
 )
     if wts !== nothing
@@ -434,16 +707,32 @@ function GeneralizedLinearMixedModel(
     (isa(d, Normal) && isa(l, IdentityLink)) && throw(
         ArgumentError("use LinearMixedModel for Normal distribution with IdentityLink")
     )
-
-    if dispersion_parameter(d)
-        @warn """Results for families with a dispersion parameter are not reliable.
-                 It is best to avoid trying to fit such models in MixedModels until
-                 the authors gain a better understanding of those cases."""
+    if !isnothing(σ) && !_has_dispersion(d)
+        throw(
+            ArgumentError(
+                "σ can only be fixed a priori for a family with a dispersion parameter"
+            ),
+        )
     end
 
-    LMM = LinearMixedModel(
-        f, tbl; weights, lmm_kwargs...
-    )
+    if weighttype ∉ (:frequency, :precision)
+        throw(
+            ArgumentError("weighttype must be :frequency or :precision, got :$weighttype")
+        )
+    end
+    if weighttype == :precision
+        _has_dispersion(d) || throw(
+            ArgumentError(
+                "precision weights require a family with a dispersion parameter"
+            ),
+        )
+        all(>(0), weights) ||
+            throw(ArgumentError("precision weights must be positive"))
+    end
+
+    # σ rides along in `optsum.sigma`, the same slot `LinearMixedModel` uses for
+    # a fixed residual standard deviation
+    LMM = LinearMixedModel(f, tbl; weights, σ, lmm_kwargs...)
     y = copy(LMM.y)
     constresponse = all(==(first(y)), y)
     # the sqrtwts field must be the correct length and type but we don't know those
@@ -495,12 +784,14 @@ function GeneralizedLinearMixedModel(
         β,
         copy(β),
         LMM.θ,
+        Ref{Union{T,Nothing}}(nothing),   # ϕ: free only if `fit!` says so
         copy.(u),
         u,
         zero.(u),
         gl.rr,
         similar(y),
         weights,
+        weighttype,
         similar(vv),
         similar(vv),
         similar(vv),
@@ -559,27 +850,41 @@ StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link, GLM.IdentityLi
 GLM.Link(m::GeneralizedLinearMixedModel) = GLM.Link(m.resp)
 
 function StatsAPI.loglikelihood(m::GeneralizedLinearMixedModel{T}) where {T}
-    accum = zero(T)
-    # adapted from GLM.jl
-    # note the use of loglik_obs to handle the different parameterizations
-    # of various response distributions which may not just be location+scale
-    r = m.resp
-    wts = r.wts
+    # `_dispersion` is the single source of ϕ̂, so the loglikelihood, deviance and
+    # dispersion estimate are always evaluated at the same value whichever regime
+    # the model was fit in. For families without a dispersion parameter it returns
+    # 1 and `loglik_obs` ignores the ϕ argument anyway.
+    ϕ = _dispersion(m)
+    ll = _loglik_data(m, ϕ)
+    uss = sum(u -> sum(abs2, u), m.u)
+    return ll - (uss / ϕ + logdet(m)) / 2
+end
+
+_loglik_data(m::GeneralizedLinearMixedModel, ϕ) = _loglik_data(m.resp, ϕ, m.weighttype)
+
+function _loglik_data(r::GLM.GlmResp, ϕ, weighttype::Symbol=:frequency)
+    # Sum of GLM.loglik_obs(d, yᵢ, μᵢ, wᵢ, ϕ) for frequency weights and of
+    # GLM.loglik_obs(d, yᵢ, μᵢ, 1, ϕ / wᵢ) for precision weights; covers Gaussian/Gamma/IG with a
+    # profiled ϕ as well as Bernoulli/Binomial/Poisson where ϕ is ignored.
+    accum = zero(eltype(r.mu))
     y = r.y
     mu = r.mu
+    wts = r.wts
     d = r.d
-    if length(wts) == length(y)
-        ϕ = deviance(r) / sum(wts)
+    if length(wts) == length(y) && weighttype == :precision
+        @inbounds for i in eachindex(y, mu, wts)
+            accum += GLM.loglik_obs(d, y[i], mu[i], 1, ϕ / wts[i])
+        end
+    elseif length(wts) == length(y)
         @inbounds for i in eachindex(y, mu, wts)
             accum += GLM.loglik_obs(d, y[i], mu[i], wts[i], ϕ)
         end
     else
-        ϕ = deviance(r) / length(y)
         @inbounds for i in eachindex(y, mu)
             accum += GLM.loglik_obs(d, y[i], mu[i], 1, ϕ)
         end
     end
-    return accum - (mapreduce(u -> sum(abs2, u), +, m.u) + logdet(m)) / 2
+    return accum
 end
 
 """
@@ -591,6 +896,22 @@ Note that this method does not distinguish between constrained optimization and
 unconstrained optimization with post-fit canonicalization.
 """
 lowerbd(m::GeneralizedLinearMixedModel) = lowerbd(m.LMM)
+
+"""
+    pwrss(m::GeneralizedLinearMixedModel)
+
+The penalized, weighted residual sum-of-squares for the working LMM at the
+current PIRLS state. Equal to `Σ wrkwtᵢ · wrkresidᵢ² + Σⱼ ‖uⱼ‖²` after PIRLS
+converges, so `pwrss(m) - sum(abs2, u)` is then the Pearson chi-square contribution
+used to estimate the dispersion parameter.  (The plug-in estimate itself is
+computed from the current state, which also holds away from the PIRLS fixed point.)
+
+This holds regardless of how ϕ is being estimated, since PIRLS does not depend on
+ϕ (see [`deviance!`](@ref)). For a model fit with `fast=false` and a dispersion
+family and no prior weights, comparing `pwrss(m) / nobs(m)` against [`dispersion`](@ref) contrasts the
+moment estimator with the conditional MLE that the outer optimization finds.
+"""
+pwrss(m::GeneralizedLinearMixedModel) = pwrss(m.LMM)
 
 # Base.Fix1 doesn't forward kwargs
 function objective!(m::GeneralizedLinearMixedModel; fast=false, kwargs...)
@@ -607,13 +928,15 @@ end
 function _objective!(
     m::GeneralizedLinearMixedModel{T}, x, ::Val{true}; nAGQ=1, verbose=false
 ) where {T}
-    return deviance(pirls!(setθ!(m, x), true, verbose), nAGQ)
+    pirls!(setθ!(m, x), true, verbose)
+    return nAGQ == 1 ? _laplace_deviance(m) : _agq_deviance(m, nAGQ)
 end
 
 function _objective!(
     m::GeneralizedLinearMixedModel{T}, x, ::Val{false}; nAGQ=1, verbose=false
 ) where {T}
-    return deviance(pirls!(setβθ!(m, x), false, verbose), nAGQ)
+    pirls!(setβθ!(m, x), false, verbose)
+    return nAGQ == 1 ? _laplace_deviance(m) : _agq_deviance(m, nAGQ)
 end
 
 function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
@@ -679,7 +1002,11 @@ function pirls!(
         pp1 = size(Llast, 1)
         Ltru = view(Llast, pp1, 1:(pp1 - 1)) # name read as L'u
     end
-    obj₀ = deviance!(m) * 1.0001
+    # slack for the first step; `abs` because for a family with a dispersion
+    # parameter the objective contains -2 loglik, which is negative whenever the
+    # densities exceed 1, and scaling a negative obj₀ up would tighten the bound
+    obj₀ = deviance!(m)
+    obj₀ += abs(obj₀) * 1.0e-4
     if verbose
         print("varyβ = ", varyβ, ", obj₀ = ", obj₀)
         if varyβ
@@ -740,7 +1067,7 @@ LinearAlgebra.rank(m::GeneralizedLinearMixedModel) = m.LMM.feterm.rank
 
 """
     refit!(m::GeneralizedLinearMixedModel[, y::Vector];
-           fast::Bool = (length(m.θ) == length(m.optsum.final)),
+           fast::Bool = (length(m.θ) == length(m.optsum.final) && isnothing(m.ϕ[])),
            nAGQ::Integer = m.optsum.nAGQ,
            kwargs...)
 
@@ -753,7 +1080,7 @@ If not specified, the `fast` and `nAGQ` options from the previous fit are used.
 """
 function refit!(
     m::GeneralizedLinearMixedModel;
-    fast::Bool=(length(m.θ) == length(m.optsum.final)),
+    fast::Bool=(length(m.θ) == length(m.optsum.final) && isnothing(m.ϕ[])),
     nAGQ::Integer=m.optsum.nAGQ,
     kwargs...,
 )
@@ -773,10 +1100,39 @@ end
 Set the parameter vector, `:βθ`, of `m` to `v`.
 
 `βθ` is the concatenation of the fixed-effects, `β`, and the covariance parameter, `θ`.
+
+`v` may carry one further element, `log(ϕ)`, after `θ`.  That element is recognized
+by the length of `v` alone, `length(β) + length(θ) + 1`; it makes ϕ a free parameter of
+the outer optimization (see [`dispersion`](@ref)) and is only allowed for a family with
+a dispersion parameter whose ϕ is not fixed a priori.  A `v` without it leaves `m.ϕ[]`
+unchanged.
 """
 function setβθ!(m::GeneralizedLinearMixedModel, v)
+    nβ, nθ = length(m.β), length(m.θ)
+    # Decided by the length of `v`, not by `m.ϕ[]`: otherwise `m.βθ = vcat(β, θ)`
+    # on a model with a free ϕ would read the last element of θ as log ϕ.
+    hasϕ = length(v) == nβ + nθ + 1
+    if hasϕ
+        dispersion_parameter(m) && isnothing(m.optsum.sigma) || throw(
+            DimensionMismatch(
+                "length(v) = $(length(v)) includes log(ϕ), but ϕ is not a free parameter of this model"
+            ),
+        )
+    elseif length(v) > nβ + nθ
+        throw(
+            DimensionMismatch(
+                "length(v) = $(length(v)), expected at most length(β) + length(θ) + 1 = $(nβ + nθ + 1)"
+            ),
+        )
+    end
     setβ!(m, v)
-    return setθ!(m, view(v, (length(m.β) + 1):length(v)))
+    # `v` is allowed to be shorter than `nβ + nθ`: `simulate!` passes β alone
+    # when θ is to be left at its current value, and relies on the resulting
+    # empty view making `setθ!` a no-op.
+    setθ!(m, view(v, (nβ + 1):(length(v) - hasϕ)))
+    # log scale, so that the optimizer sees ϕ as unbounded and reasonably scaled
+    hasϕ && (m.ϕ[] = exp(last(v)))
+    return m
 end
 
 function setβ!(m::GeneralizedLinearMixedModel, v)
@@ -805,10 +1161,9 @@ end
 """
     sdest(m::GeneralizedLinearMixedModel)
 
-Return the estimate of the dispersion, i.e. the standard deviation of the per-observation noise.
+Return the estimate of √ϕ, the square root of the dispersion parameter.
 
-For models with a dispersion parameter ϕ, this is simply ϕ. For models without a
-dispersion parameter, this value is `missing`. This differs from `disperion`,
+For models without a dispersion parameter, this value is `missing`. This differs from `dispersion`,
 which returns `1` for models without a dispersion parameter.
 
 For Gaussian models, this parameter is often called σ.
@@ -831,7 +1186,22 @@ function Base.show(
     println(io, "Generalized Linear Mixed Model fit by maximum likelihood (nAGQ = $nAGQ)")
     println(io, "  ", m.LMM.formula)
     println(io, "  Distribution: ", D)
-    println(io, "  Link: ", Link(m), "\n")
+    println(io, "  Link: ", Link(m))
+    if dispersion_parameter(m)
+        # which estimator was used is not recoverable from the printed σ, and
+        # they do not agree for Gamma or InverseGaussian, so name it
+        println(io, "  Dispersion parameter ϕ: ",
+            if !isnothing(m.optsum.sigma)
+                "fixed a priori at σ² = $(abs2(m.optsum.sigma))"
+            elseif isnothing(m.ϕ[]) && _has_freqwts(m)
+                "Pearson moment estimator pwrss/sum(weights)"
+            elseif isnothing(m.ϕ[])
+                "Pearson moment estimator pwrss/n, as in lme4's `sigma()`"
+            else
+                "estimated jointly with β and θ"
+            end)
+    end
+    println(io)
     nums = Ryu.writefixed.([loglikelihood(m), deviance(m), aic(m), aicc(m), bic(m)], 4)
     fieldwd = max(maximum(textwidth.(nums)) + 1, 11)
     for label in [" logLik", " deviance", "AIC", "AICc", "BIC"]
@@ -894,6 +1264,7 @@ function unfit!(model::GeneralizedLinearMixedModel{T}) where {T}
     optsum.xtol_abs = fill!(copy(optsum.initial), 1.0e-10)
     optsum.initial_step = T[]
     optsum.feval = -1
+    model.ϕ[] = nothing   # back to the plug-in until `fit!` decides otherwise
     deviance!(model, 1)
 
     return model
@@ -920,10 +1291,12 @@ end
 """
     varest(m::GeneralizedLinearMixedModel)
 
-Returns the estimate of ϕ², the variance of the conditional distribution of Y given B.
+Return the estimate of the dispersion parameter ϕ.
 
-For models with a dispersion parameter ϕ, this is simply ϕ². For models without a
-dispersion parameter, this value is `missing`. This differs from `disperion`,
+The variance of the conditional distribution of Y given B is ϕ times the variance function
+of the family, so it is ϕ itself only for Gaussian models.
+
+For models without a dispersion parameter, this value is `missing`. This differs from `dispersion`,
 which returns `1` for models without a dispersion parameter.
 
 For Gaussian models, this parameter is often called σ².

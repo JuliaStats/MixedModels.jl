@@ -47,6 +47,33 @@ include("modelcache.jl")
         @test y ≈ mc.y
         @test length(simulate!(StableRNG(42), y, m, contra)) == length(mc.y)
     end
+
+    @testset "Binomial GLMM" begin
+        cbpp = DataFrame(dataset(:cbpp))
+        m = fit(MixedModel, @formula((incid / hsz) ~ 1 + period + (1 | herd)), cbpp,
+            Binomial(); weights=cbpp.hsz, fast=true, progress=false)
+        # with the same data and weights, it's the same as simulating from the model
+        @test simulate(StableRNG(42), m, cbpp; weights=cbpp.hsz) ≈ simulate(StableRNG(42), m)
+        # the weights are the number of trials
+        trials = repeat([2, 5]; outer=28)
+        y = simulate(StableRNG(42), m, cbpp; weights=trials)
+        @test all(in(0:0.5:1), y[1:2:end])
+        @test all(isinteger, round.(5 .* y[2:2:end]; digits=8))
+        # and the new data may have a different size
+        top = first(cbpp, 20)
+        @test length(simulate!(StableRNG(42), zeros(20), m, top; weights=top.hsz)) == 20
+        @test_throws ArgumentError simulate(StableRNG(42), m, cbpp)
+        @test_throws ArgumentError simulate!(zeros(56), m, cbpp)
+    end
+
+    @testset "GLMM with precision weights" begin
+        slp = DataFrame(dataset(:sleepstudy))
+        wts = repeat([1.0, 100.0]; outer=90)
+        m = fit(MixedModel, @formula(reaction ~ 1 + days + (1 | subj)), slp,
+            Gamma(), LogLink(); weights=wts, weighttype=:precision, progress=false)
+        @test simulate(StableRNG(42), m, slp; weights=wts) ≈ simulate(StableRNG(42), m)
+        @test !(simulate(StableRNG(42), m, slp) ≈ simulate(StableRNG(42), m))
+    end
 end
 
 @testset "predict" begin
