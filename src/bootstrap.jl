@@ -41,7 +41,9 @@ end
 Base.:(==)(a::MixedModelFitCollection{T}, b::MixedModelFitCollection{S}) where {T,S} = false
 
 function Base.:(==)(a::MixedModelFitCollection{T}, b::MixedModelFitCollection{T}) where {T}
-    return a.fits == b.fits &&
+    # the fits of GLMMs without a dispersion parameter have σ = missing, for which
+    # `==` returns `missing`; `isequal` treats two `missing` values as equal
+    return coalesce(a.fits == b.fits, isequal(a.fits, b.fits)) &&
            a.λ == b.λ &&
            a.inds == b.inds &&
            a.lowerbd == b.lowerbd &&
@@ -50,10 +52,21 @@ end
 
 function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
     atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps())
+    # check the structure first: `zip` stops at the shorter argument and `isapprox`
+    # throws a `DimensionMismatch` for arrays of different sizes
+    length(a.fits) == length(b.fits) &&
+        size.(a.λ) == size.(b.λ) &&
+        # Vector{Vector{Int}} so no need for isapprox
+        a.inds == b.inds &&
+        length(a.lowerbd) == length(b.lowerbd) &&
+        a.fcnames == b.fcnames ||
+        return false
+
     fits = all(zip(a.fits, b.fits)) do (x, y)
-        return isapprox(x.objective, y.objective; atol, rtol) &&
+        return length(x.β) == length(y.β) &&
+               isapprox(x.objective, y.objective; atol, rtol) &&
                isapprox(x.θ, y.θ; atol, rtol) &&
-               isapprox(x.σ, y.σ; atol, rtol) &&
+               _isapproxσ(x.σ, y.σ; atol, rtol) &&
                all(isapprox(a, b; atol, rtol) for (a, b) in zip(x.β, y.β))
     end
 
@@ -61,11 +74,15 @@ function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
         return isapprox(x, y; atol, rtol)
     end
 
-    return fits && λ &&
-           # Vector{Vector{Int}} so no need for isapprox
-           a.inds == b.inds &&
-           isapprox(a.lowerbd, b.lowerbd; atol, rtol) &&
-           a.fcnames == b.fcnames
+    return fits && λ && isapprox(a.lowerbd, b.lowerbd; atol, rtol)
+end
+
+# σ is missing for GLMMs without a dispersion parameter
+function _isapproxσ(x, y; atol::Real, rtol::Real)
+    if ismissing(x) || ismissing(y)
+        return ismissing(x) && ismissing(y)
+    end
+    return isapprox(x, y; atol, rtol)
 end
 
 const _BOOTSTRAP_METADATA_MIN_VERSION = v"5.14"

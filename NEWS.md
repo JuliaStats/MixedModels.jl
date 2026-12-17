@@ -1,3 +1,11 @@
+MixedModels v5.15.1 Release Notes
+================================
+- `==` and `isapprox` for a `MixedModelFitCollection` no longer throw a `TypeError` for the bootstrap replicates of a `GeneralizedLinearMixedModel` without a dispersion parameter, e.g. with a `Bernoulli`, `Binomial` or `Poisson` response.
+  The replicates of such models have `σ = missing`, and two such replicates are now compared as equal when their other values are equal.
+- `isapprox` for a `MixedModelFitCollection` now returns `false` for collections with different numbers of replicates or fixed-effects coefficients.
+  Previously, only the replicates and coefficients present in both collections were compared, so that e.g. a collection was approximately equal to a collection of its first replicates.
+  Likewise, `isapprox` now returns `false` instead of throwing a `DimensionMismatch` for collections from models with different random-effects structures.
+
 MixedModels v5.15.0 Release Notes
 ================================
 - A non-finite value of the GLMM objective during the optimization (e.g. `NaN` when a trial β makes the working weights vanish) is now treated like a failed evaluation, as `PosDefException` and `DomainError` already were, instead of being passed to the optimizer.
