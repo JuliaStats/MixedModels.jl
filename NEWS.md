@@ -1,3 +1,11 @@
+MixedModels v5.16.1 Release Notes
+================================
+- `==` and `isapprox` for a `MixedModelFitCollection` no longer throw a `TypeError` for the bootstrap replicates of a `GeneralizedLinearMixedModel` without a dispersion parameter, e.g. with a `Bernoulli`, `Binomial` or `Poisson` response.
+  The replicates of such models have `σ = missing`, and two such replicates are now compared as equal when their other values are equal.[#942]
+- `isapprox` for a `MixedModelFitCollection` now returns `false` for collections with different numbers of replicates or fixed-effects coefficients.
+  Previously, only the replicates and coefficients present in both collections were compared, so that e.g. a collection was approximately equal to a collection of its first replicates.
+  Likewise, `isapprox` now returns `false` instead of throwing a `DimensionMismatch` for collections from models with different random-effects structures.[#942]
+
 MixedModels v5.16.0 Release Notes
 ================================
 - `condVar` and `condVartables` now support `GeneralizedLinearMixedModel`.
@@ -1053,6 +1061,7 @@ Package dependencies
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
 [#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940
+[#942]: https://github.com/JuliaStats/MixedModels.jl/issues/942
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
