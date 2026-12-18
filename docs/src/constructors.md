@@ -225,56 +225,12 @@ DisplayAs.Text(ans) # hide
 
 ### Constraining the random effect covariance structure
 
-Beyond removing correlations entirely with `zerocorr`, the covariance matrix of
-a random-effects term can be constrained to a structured form. These wrappers are
-applied to an individual `(lhs | grp)` term inside the `@formula`, just like
-`zerocorr`:
-
-| wrapper | structure | free parameters (`S` = number of coefficients) |
-|:--|:--|:--|
-| `homdiag` | scaled identity: independent effects with a common variance | 1 |
-| `homcs`   | homogeneous compound symmetry: common variance, common correlation | 2 |
-| `cs`      | heterogeneous compound symmetry: per-coefficient variances, common correlation | `S + 1` |
-
-For example, compound symmetry with per-coefficient variances:
-```@example Constructors
-fit(MixedModel, @formula(reaction ~ 1 + days + cs(1 + days|subj)), sleepstudy)
-DisplayAs.Text(ans) # hide
-```
-For `S = 2` (as here) heterogeneous compound symmetry spans the same three-parameter
-family as an unconstrained `2×2` covariance matrix, so `cs(1 + days|subj)` and
-`(1 + days|subj)` give the same fit. The constraint becomes meaningful for `S ≥ 3`.
-
-Homogeneous compound symmetry additionally forces all variances to be equal:
+Beyond removing correlations entirely with `zerocorr`, the covariance matrix of a random-effects term can be constrained to a structured form by wrapping the term in `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry) or `cs` (heterogeneous compound symmetry):
 ```@example Constructors
 fit(MixedModel, @formula(reaction ~ 1 + days + homcs(1 + days|subj)), sleepstudy)
 DisplayAs.Text(ans) # hide
 ```
-and the scaled identity removes correlations as well, leaving a single variance:
-```@example Constructors
-fit(MixedModel, @formula(reaction ~ 1 + days + homdiag(1 + days|subj)), sleepstudy)
-DisplayAs.Text(ans) # hide
-```
-
-A few notes on these structures:
-
-- The common correlation of a compound-symmetric term lies in `[-1/(S-1), 1]`.
-  The singular boundary `-1/(S-1)` is attained at a finite parameter value for both `homcs` and `cs`, as is `1` for `homcs`.
-  For `cs`, the value `1` is approached only as a parameter goes to infinity; [`issingular`](@ref) considers such a term singular once the correlation matrix is numerically rank-deficient on the scale of `optsum.xtol_zero_abs`.
-- The parameter vector `θ` reported in `fitlog`, profiling and the bootstrap is
-  in the internal parameterization of each structure, not the entries of the
-  relative covariance factor `λ`.
-- For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop
-  short of the optimum, especially when the common correlation is large or a
-  variance is estimated as zero. A gradient-based optimizer, e.g.
-  `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum
-  and is faster, but the objective of such models can have several local optima
-  (differing in which variances are estimated as zero), and neither optimizer finds
-  the best one in every case. Comparing the objectives of fits with both is cheap
-  insurance.
-- A term with a constrained covariance structure may not share a grouping factor
-  with any other random-effects term (i.e. it is not amalgamated); doing so
-  raises an error.
+See [Random-effects covariance structures](@ref) for the details of these structures, their parameterization and how to compare them.
 
 ## Fitting generalized linear mixed models
 
