@@ -599,7 +599,9 @@ function issingular(
     bsamp::MixedModelFitCollection{T}; atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps()
 ) where {T}
     (; covstructs, inds) = bsamp
-    nθs = [cs isa Unstructured ? length(ind) : nθ(cs) for (cs, ind) in zip(covstructs, inds)]
+    nθs = [
+        cs isa Unstructured ? length(ind) : nθ(cs) for (cs, ind) in zip(covstructs, inds)
+    ]
     # the default `xtol_zero_abs`: the tolerance of the original fit is not stored
     tol = OptSummary(T[0]).xtol_zero_abs
     return map(bsamp.θ) do θ

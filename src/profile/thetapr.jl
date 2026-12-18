@@ -112,7 +112,7 @@ function profileθj!(
         ζold = ζ
         # negligible change in ζ means the profile has flattened out; further
         # steps would only inflate θ[j] without adding information
-        abs(Δζ) < (threshold * eps(T)^(1 // 4)) && break
+        abs(Δζ) < (threshold * eps(T)^(1//4)) && break
         δj = _nextstep(δj, Δζ, inv(T(2)))
         θ[j] += δj
     end

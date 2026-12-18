@@ -266,7 +266,9 @@ diagonal elements of the factor) the derivatives of the affected elements are
 taken to be zero, and at `dᵢ = 0` the derivative of `abs(dᵢ)` is taken from the
 side given by the sign bit of `dᵢ`.
 """
-function λpullback!(g::AbstractVector, ::ScaledIdentity, G::AbstractMatrix, ::AbstractVector)
+function λpullback!(
+    g::AbstractVector, ::ScaledIdentity, G::AbstractMatrix, ::AbstractVector
+)
     g[1] = sum(diag(G))
     return g
 end
@@ -385,8 +387,11 @@ end
 Base.:(==)(::CovarianceStructure, ::CovarianceStructure) = false
 Base.:(==)(::Unstructured, ::Unstructured) = true
 Base.:(==)(a::ScaledIdentity, b::ScaledIdentity) = a.θ == b.θ
-Base.:(==)(a::CompoundSymmetry{<:Any,Het}, b::CompoundSymmetry{<:Any,Het}) where {Het} =
-    a.θ == b.θ
+function Base.:(==)(
+    a::CompoundSymmetry{<:Any,Het}, b::CompoundSymmetry{<:Any,Het}
+) where {Het}
+    return a.θ == b.θ
+end
 
 Base.isapprox(::CovarianceStructure, ::CovarianceStructure; kwargs...) = false
 Base.isapprox(::Unstructured, ::Unstructured; kwargs...) = true
