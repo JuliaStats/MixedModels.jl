@@ -19,14 +19,14 @@ using ForwardDiff: ForwardDiff,
 
 const FORWARDDIFF = """
 !!! warning "Large allocations"
-    Most of MixedModels.jl relies strongly on in-place methods in order to minimize
-    the amount of memory allocated. In addition to reducing the memory burden
-    (especially for large models), this practice generally speeds up evaluation
-    of the objective. In-place methods, however, generally do not play well with
-    automatic differentiation, which requires out-of-place copies promoted to the
-    dual number type on every evaluation. These will generally be slower and much
-    more memory intensive, so use of this functionality is **not** recommended
-    for large models.
+    Automatic differentiation evaluates the objective on copies of the model's
+    blocked matrices promoted to the dual number type. Each dual number carries
+    one partial derivative per element of θ in the chunk, so these copies can be
+    many times larger than the model itself, and packed (RFP) blocks are expanded
+    to dense storage. `ForwardDiff.gradient` and `ForwardDiff.hessian` create new
+    copies on every call. Use of this functionality is **not** recommended for
+    large models. For the gradient, [`objective_gradient!`](@ref) is much faster
+    and allocates far less.
 
 !!! warning "ForwardDiff.jl support is experimental."
     Compatibility with ForwardDiff.jl is experimental. The precise structure,
