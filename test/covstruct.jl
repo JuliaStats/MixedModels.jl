@@ -336,3 +336,23 @@ end
     @test objective(m2) ≈ objective(m)
     @test m2.θ ≈ m.θ
 end
+
+@testset "converting a ReMat of another element type keeps the structure of λ" begin
+    slp = dataset(:sleepstudy)
+    for f in (
+        @formula(reaction ~ 1 + days + (1 + days | subj)),
+        @formula(reaction ~ 1 + days + zerocorr(1 + days | subj)),
+        @formula(reaction ~ 1 + days + homdiag(1 + days | subj)),
+        @formula(reaction ~ 1 + days + cs(1 + days | subj)),
+    )
+        m = LMM(f, slp)
+        re32 = LinearAlgebra.copy_oftype(only(m.reterms), Float32)
+        reterms, _ = MixedModels._split_re_fe_terms((re32,), m.formula, Float64)
+        re = only(reterms)
+        @test re isa MixedModels.ReMat{Float64,2}
+        @test eltype(re.λ) == Float64
+        @test typeof(re.λ).name == typeof(re32.λ).name    # Diagonal stays Diagonal
+        @test re.λ ≈ re32.λ
+        @test typeof(re.covstruct) == typeof(LinearAlgebra.copy_oftype(re32.covstruct, Float64))
+    end
+end

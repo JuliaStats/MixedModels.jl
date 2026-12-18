@@ -207,7 +207,7 @@ function _split_re_fe_terms(Xs::Tuple, form::FormulaTerm, ::Type{T}) where {T}
                 x.cnames,
                 z,
                 wtz,
-                convert(LowerTriangular{Float64,Matrix{Float64}}, x.λ),
+                LinearAlgebra.copy_oftype(x.λ, T),
                 x.inds,
                 convert(SparseMatrixCSC{T,Int32}, x.adjA),
                 convert(Matrix{T}, x.scratch),
