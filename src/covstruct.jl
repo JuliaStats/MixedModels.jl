@@ -102,6 +102,9 @@ rows of `λ` are scaled by `abs(dᵢ)`, so the objective has a kink at `dᵢ = 0
 when the optimum of a standard deviation is zero. Both can make derivative-free
 optimizers stop short of the optimum for `S ≥ 3`; gradient-based optimizers
 (e.g. `LD_LBFGS` with the analytic gradient) are not affected in the same way.
+The derivative-free default is nevertheless kept for these models: the objective
+can have several local optima, and on kb07 with `S = 8` LBFGS ends in a worse one
+than NEWUOA (see `benchmark/structured_optimizers.jl`).
 A periodic angle parameterization of `ρ`, with both singular boundaries at
 finite values, was evaluated and not adopted: it narrowed but did not close the
 gap for NEWUOA, made BOBYQA worse in some cases and made no difference to LBFGS.

@@ -267,8 +267,12 @@ A few notes on these structures:
   relative covariance factor `λ`.
 - For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop
   short of the optimum, especially when the common correlation is large or a
-  variance is estimated as zero. Fitting with a gradient-based optimizer, e.g.
-  `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, is more reliable for these models.
+  variance is estimated as zero. A gradient-based optimizer, e.g.
+  `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum
+  and is faster, but the objective of such models can have several local optima
+  (differing in which variances are estimated as zero), and neither optimizer finds
+  the best one in every case. Comparing the objectives of fits with both is cheap
+  insurance.
 - A term with a constrained covariance structure may not share a grouping factor
   with any other random-effects term (i.e. it is not amalgamated); doing so
   raises an error.
