@@ -204,6 +204,98 @@ function _cscholesky!(data::AbstractMatrix, v, c)
 end
 
 """
+    λpullback!(g::AbstractVector, cs::CovarianceStructure, G::AbstractMatrix, θ::AbstractVector)
+
+Overwrite `g` with `Σᵢ≥ⱼ G[i, j] ∂λ[i, j]/∂θ`, the gradient with respect to `θ` of a
+function whose gradient with respect to the lower triangle of `λ` is `G`, where `λ`
+is the factor produced by [`updateλ!`](@ref) at `θ`.
+
+Only the lower triangle of `G` is read.
+
+At the singular boundaries of the compound-symmetric Cholesky factor (zero
+diagonal elements of the factor) the derivatives of the affected elements are
+taken to be zero, and at `dᵢ = 0` the derivative of `abs(dᵢ)` is taken from the
+side given by the sign bit of `dᵢ`.
+"""
+function λpullback!(g::AbstractVector, ::ScaledIdentity, G::AbstractMatrix, ::AbstractVector)
+    g[1] = sum(diag(G))
+    return g
+end
+
+function λpullback!(g::AbstractVector, ::HomCS, G::AbstractMatrix, θ::AbstractVector)
+    S = size(G, 1)
+    a, γ = θ
+    v = ((S - 1) * abs2(a) + abs2(γ)) / S
+    c = (abs2(γ) - abs2(a)) / S
+    g[1] = _cstangent(G, nothing, v, c, 2 * (S - 1) * a / S, -2 * a / S)
+    g[2] = _cstangent(G, nothing, v, c, 2 * γ / S, 2 * γ / S)
+    return g
+end
+
+function λpullback!(g::AbstractVector, ::HetCS, G::AbstractMatrix, θ::AbstractVector)
+    S = size(G, 1)
+    b = last(θ)
+    c = (2 + S * b) * b
+    ρ = c / (1 + c)
+    dρ = (2 + 2 * S * b) / abs2(1 + c)
+    d = view(θ, 1:S)
+    # λ[i, j] = |dᵢ| L[i, j] with L the Cholesky factor of the correlation matrix
+    s = zero(ρ)
+    for i in 1:S
+        g[i] = zero(eltype(g))
+    end
+    for j in 1:S
+        ℓ = sqrt(max(1 - s, zero(s)))
+        g[j] += _sgn(d[j]) * G[j, j] * ℓ
+        j == S && break
+        m = iszero(ℓ) ? zero(ℓ) : (ρ - s) / ℓ
+        for i in (j + 1):S
+            g[i] += _sgn(d[i]) * G[i, j] * m
+        end
+        s += abs2(m)
+    end
+    g[S + 1] = _cstangent(G, d, one(ρ), ρ, zero(ρ), dρ)
+    return g
+end
+
+# the derivative of abs at x, taking the side given by the sign bit at zero
+_sgn(x) = signbit(x) ? -one(x) : one(x)
+
+"""
+    _cstangent(G, d, v, c, dv, dc)
+
+Return `Σᵢ≥ⱼ G[i, j] |d[i]| L̇[i, j]`, where `L` is the lower Cholesky factor
+computed by [`_cscholesky!`](@ref) from the diagonal `v` and off-diagonal `c`,
+and `L̇` its derivative in the direction `(dv, dc)`.  `d === nothing` means a
+row weight of one.
+
+The factor is recomputed by the same `O(S)` recursion as in `_cscholesky!`,
+so nothing is allocated.
+"""
+function _cstangent(G::AbstractMatrix, d, v, c, dv, dc)
+    S = size(G, 1)
+    w(i) = isnothing(d) ? one(v) : abs(d[i])
+    s = ds = acc = zero(v)
+    for j in 1:S
+        ℓ = sqrt(max(v - s, zero(s)))
+        pos = !iszero(ℓ)
+        dℓ = pos ? (dv - ds) / (2 * ℓ) : zero(ℓ)
+        acc += w(j) * G[j, j] * dℓ
+        j == S && break
+        m = pos ? (c - s) / ℓ : zero(ℓ)
+        dm = pos ? (dc - ds - m * dℓ) / ℓ : zero(ℓ)
+        colsum = zero(acc)
+        for i in (j + 1):S
+            colsum += w(i) * G[i, j]
+        end
+        acc += dm * colsum
+        s += abs2(m)
+        ds += 2 * m * dm
+    end
+    return acc
+end
+
+"""
     canonicalize!(cs::CovarianceStructure)
 
 Map the `θ` stored in `cs` into the canonical region (elementwise
