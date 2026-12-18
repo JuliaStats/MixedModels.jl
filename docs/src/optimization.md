@@ -254,7 +254,7 @@ MixedModels.opt_params(:nlopt)
     If you want to guarantee a particular backend and optimizer, then you should
     explicitly load the associated backend's package (e.g. NLopt or PRIMA) and manually set the `optimizer` and `backend` fields.
 
-Suppose, for example, that the user wishes to try a [Nelder-Mead](https://en.wikipedia.org/wiki/Nelder%E2%80%93Mead_method) optimization method instead of the default [`BOBYQA`](https://en.wikipedia.org/wiki/BOBYQA) (Bounded Optimization BY Quadratic Approximation) method.
+Suppose, for example, that the user wishes to try a [Nelder-Mead](https://en.wikipedia.org/wiki/Nelder%E2%80%93Mead_method) optimization method instead of the default [`NEWUOA`](https://nlopt.readthedocs.io/en/latest/NLopt_Algorithms/) method, which `fm2` used.
 ```@example Optimization
 fm2nm = LinearMixedModel(@formula(reaction ~ 1+days+(1+days|subj)), sleepstudy);
 fm2nm.optsum.optimizer = :LN_NELDERMEAD;
@@ -263,18 +263,21 @@ fm2nm.optsum
 DisplayAs.Text(ans) # hide
 ```
 
-The parameter estimates are quite similar to those using `:LN_BOBYQA` but at the expense of 140 functions evaluations for `:LN_NELDERMEAD` versus 57 for `:LN_BOBYQA`.
-When plotting the progress of the individual fits, it becomes obvious that `:LN_BOBYQA` has fully converged by the time `:LN_NELDERMEAD` begins to approach the optimum.
+The parameter estimates are quite similar to those using `:LN_NEWUOA` but at the expense of more function evaluations:
+```@example Optimization
+(; NelderMead=fm2nm.optsum.feval, NEWUOA=fm2.optsum.feval)
+```
+Plotting the progress of the individual fits shows how the two algorithms approach the optimum.
 
 ```@example Optimization
 using AlgebraOfGraphics, CairoMakie
 CairoMakie.activate!(type="svg")
 nm = fm2nm.optsum.fitlog
-bob = fm2.optsum.fitlog
+newuoa = fm2.optsum.fitlog
 convdf = DataFrame(algorithm=[repeat(["NelderMead"], length(nm));
-                           repeat(["BOBYQA"], length(bob))],
-                   objective=[nm.objective; bob.objective],
-                   step=[1:length(nm); 1:length(bob)])
+                           repeat(["NEWUOA"], length(newuoa))],
+                   objective=[nm.objective; newuoa.objective],
+                   step=[1:length(nm); 1:length(newuoa)])
 draw(data(convdf) * mapping(:step, :objective; color=:algorithm) * visual(Lines))
 ```
 
