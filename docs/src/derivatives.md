@@ -9,7 +9,7 @@ This is the gradient used by gradient-based optimizers such as `:LD_LBFGS` (see 
 ```@example Derivatives
 using MixedModels, MixedModelsDatasets
 using DisplayAs # hide
-fm2 = lmm(@formula(reaction ~ 1 + days + (1+days|subj)), MixedModelsDatasets.dataset(:sleepstudy))
+fm2 = lmm(@formula(reaction ~ 1 + days + (1+days|subj)), dataset(:sleepstudy))
 DisplayAs.Text(ans) # hide
 ```
 
@@ -53,7 +53,7 @@ ForwardDiff.hessian(::LinearMixedModel{T}, ::Vector{T}) where {T}
 ```@example Derivatives
 using MixedModels, MixedModelsDatasets, ForwardDiff
 using DisplayAs # hide
-fm1 = lmm(@formula(yield ~ 1 + (1|batch)), MixedModelsDatasets.dataset(:dyestuff2))
+fm1 = lmm(@formula(yield ~ 1 + (1|batch)), dataset(:dyestuff2))
 DisplayAs.Text(ans) # hide
 ```
 

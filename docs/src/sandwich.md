@@ -23,7 +23,7 @@ Generalized linear mixed models are not yet supported.
 using MixedModels, MixedModelsDatasets, Vcov
 using DisplayAs # hide
 fm = lmm(@formula(reaction ~ 1 + days + (1 + days | subj)),
-         MixedModelsDatasets.dataset(:sleepstudy))
+         dataset(:sleepstudy))
 DisplayAs.Text(ans) # hide
 ```
 
@@ -62,7 +62,7 @@ To cluster on another variable, pass the clusters directly, with one entry per o
 For example (purely to illustrate the syntax, since `days` does not define independent units here):
 
 ```@example Sandwich
-days = MixedModelsDatasets.dataset(:sleepstudy).days
+days = dataset(:sleepstudy).days
 vcov(fm, Vcov.cluster((:days,), (Vcov.GroupedArray(days),)))
 ```
 

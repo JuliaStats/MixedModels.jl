@@ -112,7 +112,7 @@ BenchmarkTools.DEFAULT_PARAMETERS.seconds = 1
 using BenchmarkTools, DataFrames, MixedModels, MixedModelsDatasets
 ```
 ```@example Optimization
-dyestuff = MixedModelsDatasets.dataset(:dyestuff)
+dyestuff = dataset(:dyestuff)
 fm1 = fit(MixedModel, @formula(yield ~ 1 + (1|batch)), dyestuff)
 DisplayAs.Text(ans) # hide
 ```
@@ -141,7 +141,7 @@ Furthermore, there is only one block in $\Lambda_\theta$.
 
 For a vector-valued random-effects term, as in
 ```@example Optimization
-sleepstudy = MixedModelsDatasets.dataset(:sleepstudy)
+sleepstudy = dataset(:sleepstudy)
 fm2 = fit(MixedModel, @formula(reaction ~ 1+days+(1+days|subj)), sleepstudy)
 DisplayAs.Text(ans) # hide
 ```
@@ -176,7 +176,7 @@ MixedModels.getθ(t31)
 Random-effects terms with distinct grouping factors generate distinct elements of the `reterms` field of the `LinearMixedModel` object.
 Multiple `ReMat` objects are sorted by decreasing numbers of random effects.
 ```@example Optimization
-penicillin = MixedModelsDatasets.dataset(:penicillin)
+penicillin = dataset(:penicillin)
 fm4 = fit(MixedModel,
     @formula(diameter ~ 1 + (1|sample) + (1|plate)),
     penicillin)
@@ -366,7 +366,7 @@ Poisson
 A `GeneralizedLinearMixedModel` object is generated from a formula, data frame and distribution family.
 
 ```@example Optimization
-verbagg = MixedModelsDatasets.dataset(:verbagg)
+verbagg = dataset(:verbagg)
 const vaform = @formula(r2 ~ 1 + anger + gender + btype + situ + (1|subj) + (1|item));
 mdl = GeneralizedLinearMixedModel(vaform, verbagg, Bernoulli());
 typeof(mdl)
