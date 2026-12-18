@@ -96,6 +96,15 @@ As `b` ranges over `ℝ`, `c` covers `[-1/S, ∞)` and `ρ` covers
 `dᵢ ≥ 0, b ≥ -1/S` (the map `b ↦ c` is symmetric about `b = -1/S`). Note that
 `ρ = 1` is attained only in the limit `b → ∞`; the common singular boundary
 `ρ = -1/(S-1)` is at the finite value `b = -1/S`.
+
+Because `dρ/db` decays like `b⁻³`, the objective is flat for large `b`, and the
+rows of `λ` are scaled by `abs(dᵢ)`, so the objective has a kink at `dᵢ = 0`
+when the optimum of a standard deviation is zero. Both can make derivative-free
+optimizers stop short of the optimum for `S ≥ 3`; gradient-based optimizers
+(e.g. `LD_LBFGS` with the analytic gradient) are not affected in the same way.
+A periodic angle parameterization of `ρ`, with both singular boundaries at
+finite values, was evaluated and not adopted: it narrowed but did not close the
+gap for NEWUOA, made BOBYQA worse in some cases and made no difference to LBFGS.
 """
 struct CompoundSymmetry{T,Het} <: CovarianceStructure{T}
     θ::Vector{T}

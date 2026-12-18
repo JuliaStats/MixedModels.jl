@@ -265,6 +265,10 @@ A few notes on these structures:
 - The parameter vector `θ` reported in `fitlog`, profiling and the bootstrap is
   in the internal parameterization of each structure, not the entries of the
   relative covariance factor `λ`.
+- For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop
+  short of the optimum, especially when the common correlation is large or a
+  variance is estimated as zero. Fitting with a gradient-based optimizer, e.g.
+  `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, is more reliable for these models.
 - A term with a constrained covariance structure may not share a grouping factor
   with any other random-effects term (i.e. it is not amalgamated); doing so
   raises an error.
