@@ -46,6 +46,18 @@ julia --project=. benchmark/fitted_predict.jl \
   --format json
 ```
 
+`structured_optimizers.jl`
+
+- Compares the derivative-free (`LN_NEWUOA`, `LN_BOBYQA`) and gradient-based (`LD_LBFGS`) optimizers on models with structured random-effects covariances (`cs`, `homcs`, `homdiag`).
+- Reports the objective at convergence, its excess over the best objective found by any optimizer, the number of evaluations and the median time, for a set of datasets and for simulated responses from het-CS models with interior and boundary optima.
+- Needs MixedModelsDatasets, StableRNGs and Tables in the active project, e.g. the test environment.
+
+Example:
+
+```bash
+julia --project=. benchmark/structured_optimizers.jl --reps 3 --nsim 8
+```
+
 `compare_fitted_predict.jl`
 
 - Runs `fitted_predict.jl` against two different project directories and reports the delta.
