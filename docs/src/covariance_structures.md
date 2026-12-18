@@ -22,6 +22,10 @@ Wrapping the term in one of the functions below restricts $\Sigma$ to a structur
 
 A wrapper is applied to an individual term, as in `cs(1 + x | g)`, so different terms of the same model can have different structures.
 
+!!! warning "Experimental feature"
+    Structured covariance matrices are an experimental feature, and the parameterizations described below may change in future releases.
+    Such a change would affect $\theta$ and anything reported in terms of it, e.g. `m.θ`, the `fitlog`, profiles and bootstrap tables, but not the fitted model: for fully converged fits, the estimates of the variances, correlations and fixed effects and the value of the objective should not change.
+
 ## An example
 
 The `machines` data contain scores of 6 workers, each of whom used each of three machines three times.
@@ -145,3 +149,56 @@ Models with structured covariances support profiling (`profile`), the parametric
 ## Implementation
 
 Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary and `zerocorr` terms, [`ScaledIdentity`](@ref) for `homdiag` and [`CompoundSymmetry`](@ref) for `homcs` and `cs`.
+
+### From $\theta$ to $\lambda$
+
+For unstructured and `zerocorr` terms, the elements of $\theta$ are copied directly into the lower triangle or the diagonal of $\lambda$.
+For the other structures, the current $\theta$ is stored in the structure itself and the internal function `updateλ!` writes the corresponding $\lambda$:
+
+- for `homdiag`, $\lambda$ is a `Diagonal` matrix with all diagonal elements equal to $a$;
+- for `homcs` and `cs`, $\lambda$ is the lower Cholesky factor of the compound-symmetric matrix $\lambda\lambda'$.
+  Each column of this factor is constant below the diagonal, so it is computed by a recursion that takes $O(S)$ operations per column rather than by a general Cholesky factorization.
+  For `cs`, the factor of the correlation matrix $R$ is computed first and its $i$th row is then scaled by $|d_i|$.
+
+The rest of the evaluation of the objective uses only $\lambda$, so it is the same as for an unstructured term with the same `S` and costs about the same.
+A structured term reduces the number of parameters that the optimizer has to search over, not the cost of evaluating the objective.
+
+### Unconstrained optimization and canonicalization
+
+As for unstructured terms, the optimizer searches over all of $\mathbb{R}^{n_\theta}$ without bounds.
+The parameterizations are chosen so that every value of $\theta$ gives a positive-semidefinite $\lambda\lambda'$ of the required form, and so that the singular boundaries, apart from a `cs` correlation of $1$, are reached at finite values of $\theta$:
+
+- $a$, $g$ and the $d_i$ enter only through their absolute values, so changing their sign does not change $\Sigma$;
+- the map $b \mapsto c = 2b + Sb^2$ is symmetric about $b = -1/S$, where it reaches its minimum $c = -1/S$, i.e. $\rho = -1/(S-1)$.
+
+Using the absolute value of $d_i$ keeps all the correlations of a `cs` term equal.
+If $\lambda$ were scaled by $d_i$ itself, a negative $d_i$ would change the sign of all correlations involving the $i$th random effect, and for `S ≥ 3` the optimizer could leave the compound-symmetric family.
+
+After the optimization, $\theta$ is mapped into the canonical region given by `lowerbd(m)` without changing $\Sigma$: $a$, $g$ and the $d_i$ are replaced by their absolute values and a value of $b$ below $-1/S$ is reflected about $-1/S$.
+This is the counterpart of flipping the signs of the columns of $\lambda$ with a negative diagonal element for unstructured terms.
+Afterwards, as for unstructured terms, parameters with a lower bound of $0$ (but not $b$) that are smaller than `optsum.xtol_zero_abs` are set to zero if this increases the objective by at most `optsum.ftol_zero_abs`.
+
+The optimization starts from the value of $\theta$ for which $\lambda\lambda' = I$: $a = 1$ for `homdiag`, $a = g = 1$ for `homcs` and $d_i = 1$, $b = 0$ for `cs`.
+
+### Difficult regions for the optimizer
+
+Two features of the `cs` parameterization make some optima hard to reach:
+
+- **A correlation near 1.** $\rho$ approaches $1$ only as $b$ goes to infinity, and $d\rho/db$ decreases like $b^{-3}$, so the objective is nearly flat in $b$ when the estimated correlation is large.
+  Derivative-free optimizers then shrink their trust region and stop before reaching the optimum.
+  Gradient-based optimizers can also stop on the flat stretch if the change in the objective per iteration falls below `optsum.ftol_abs`; setting `ftol_abs` to zero avoids this.
+- **A zero variance.** Because $\lambda$ depends on $|d_i|$, the objective has a kink at $d_i = 0$, and an optimum with a zero variance lies at the kink.
+  Derivative-free optimizers often stop near, but not at, such an optimum.
+
+For `homcs`, both singular boundaries are at finite values ($a = 0$ or $g = 0$), so neither problem arises.
+A parameterization of the `cs` correlation by an angle, which puts both of its limits at finite values, was evaluated and not adopted: it narrowed but did not close the gap for derivative-free optimizers and made no difference for gradient-based ones.
+
+Gradient-based optimizers such as `:LD_LBFGS` work with structured terms.
+The gradient of the objective is first computed with respect to the elements of $\lambda$ and then transformed to a gradient with respect to $\theta$ by the chain rule through the map from $\theta$ to $\lambda$.
+The derivative-free optimizer remains the default because the objective of `cs` models can have several local optima, and in some of the models we benchmarked a gradient-based optimizer converged to a worse one than the default optimizer (see `benchmark/structured_optimizers.jl` in the package repository).
+
+### Profiling
+
+Profiles are computed over the structure's parameters, so a `cs` term has a profile for each $d_i$ and for $b$, not for the elements of $\lambda$ or for $\rho$ directly.
+When the correlation is close to 1, the profile for $b$ levels off, as larger values of $b$ change $\rho$ only slightly.
+Points from this level stretch are left out of the splines used to interpolate the profile, so that the splines remain monotone.

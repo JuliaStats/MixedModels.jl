@@ -173,6 +173,17 @@ t31.λ
 ```@example Optimization
 MixedModels.getθ(t31)
 ```
+
+!!! note "Structured covariance matrices"
+    For terms with an unstructured or `zerocorr` covariance matrix, as above, the elements of $\theta$ are the elements of $\Lambda_\theta$ that are not constrained to be zero.
+    When the covariance matrix of a term is constrained by `homdiag`, `homcs` or `cs`, there is an additional step: $\theta$ holds the parameters of the structure, e.g. relative standard deviations and a parameter that determines the common correlation, and the diagonal blocks of $\Lambda_\theta$ for that term are computed from them.
+    The elements of $\theta$ for such terms are therefore not elements of $\Lambda_\theta$, and there are at most as many of them as there are potential nonzero elements in the diagonal block of $\Lambda_\theta$.
+    See [Random-effects covariance structures](@ref) for the parameters of each structure.
+
+!!! warning "Experimental feature"
+    Structured covariance matrices are an experimental feature, and the parameterization of $\theta$ for structured terms may change in future releases.
+    Such a change would affect $\theta$ itself and anything reported in terms of it, e.g. the `fitlog`, profiles and bootstrap tables, but not the estimated covariance matrices: for fully converged fits, the estimates of the variances, correlations and fixed effects and the value of the objective should not change.
+
 Random-effects terms with distinct grouping factors generate distinct elements of the `reterms` field of the `LinearMixedModel` object.
 Multiple `ReMat` objects are sorted by decreasing numbers of random effects.
 ```@example Optimization
