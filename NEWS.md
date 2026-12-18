@@ -1,6 +1,7 @@
 MixedModels v5.16.0 Release Notes
 ================================
 - Added support for constrained random-effects covariance structures via the formula wrappers `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry) and `cs` (heterogeneous compound symmetry), applied to individual `(lhs | grp)` terms like `zerocorr`. Each `ReMat` now carries a `CovarianceStructure` object that parameterizes its relative covariance factor `λ` in terms of `θ`; `Unstructured` (used for ordinary and `zerocorr` terms) reproduces the previous behavior. The analytic gradient (`objective_gradient!`, used by the gradient-based optimizers), `ForwardDiff`/`FiniteDiff` gradients, the parametric bootstrap, profiling and GLMMs all support the new structures.
+- `issingular` considers a `cs` term singular when its common correlation approaches 1 (the smallest singular value of the factor of its correlation matrix is below `xtol_zero_abs`), as that boundary is attained only in the limit of an infinite parameter value.
 - `ZeroCorr` is now an alias for `StructuredReTerm{ZeroCorrStruct}`; the `zerocorr` surface syntax and the `MixedModels.ZeroCorr` type are unchanged.
 - `MixedModelBootstrap` gained a `covstructs` field (needed to reconstruct `λ` from `θ` for structured terms). A backwards-compatible positional constructor defaulting to `Unstructured` is provided for downstream code.
 

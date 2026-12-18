@@ -596,10 +596,15 @@ Equality comparisons are used b/c small non-negative θ values are replaced by 0
 See also [`issingular(::MixedModel)`](@ref).
 """
 function issingular(
-    bsamp::MixedModelFitCollection; atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps()
-)
+    bsamp::MixedModelFitCollection{T}; atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps()
+) where {T}
+    (; covstructs, inds) = bsamp
+    nθs = [cs isa Unstructured ? length(ind) : nθ(cs) for (cs, ind) in zip(covstructs, inds)]
+    # the default `xtol_zero_abs`: the tolerance of the original fit is not stored
+    tol = OptSummary(T[0]).xtol_zero_abs
     return map(bsamp.θ) do θ
-        return _issingular(lowerbd(bsamp), θ; atol, rtol)
+        return _issingular(lowerbd(bsamp), θ; atol, rtol) ||
+               _anycorrsingular(covstructs, nθs, θ, tol)
     end
 end
 

@@ -147,6 +147,43 @@ structures with bounded parameters (e.g. autoregressive correlations).
 upperbd(cs::CovarianceStructure{T}) where {T} = fill(T(Inf), nθ(cs))
 
 """
+    _corrsingular(cs::CovarianceStructure, θ::AbstractVector, tol)
+
+Return `true` if `θ` is within `tol` of a singular boundary of `cs` that is not
+attained at finite `θ`, and therefore cannot be detected by comparison with
+[`lowerbd`](@ref).
+
+For [`HetCS`](@ref) this is the limit `ρ → 1`: the term is considered singular
+when the smallest singular value of the Cholesky factor of the correlation matrix,
+`1/√(1 + c)`, is less than `tol`, i.e. on the scale at which `fit!` sets small
+diagonal elements of `λ` to zero (`xtol_zero_abs`).
+"""
+_corrsingular(::CovarianceStructure, ::AbstractVector, tol) = false
+
+function _corrsingular(::HetCS, θ::AbstractVector, tol)
+    S = length(θ) - 1
+    b = last(θ)
+    c = (2 + S * b) * b
+    # the eigenvalues of R = (I + cJ)/(1 + c) are 1/(1 + c), with multiplicity S - 1,
+    # and (1 + Sc)/(1 + c); the latter vanishes at the lower bound b = -1/S
+    return inv(1 + c) < abs2(tol)
+end
+
+"""
+    _anycorrsingular(covstructs, nθs, θ, tol)
+
+Apply [`_corrsingular`](@ref) to the segments of `θ` belonging to each term.
+"""
+function _anycorrsingular(covstructs, nθs, θ::AbstractVector, tol)
+    offset = 0
+    for (cs, k) in zip(covstructs, nθs)
+        _corrsingular(cs, view(θ, (offset + 1):(offset + k)), tol) && return true
+        offset += k
+    end
+    return false
+end
+
+"""
     updateλ!(cs::CovarianceStructure, λ, θ::AbstractVector)
 
 Overwrite `λ` with the relative covariance factor corresponding to `θ` under

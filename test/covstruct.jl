@@ -356,3 +356,32 @@ end
         @test typeof(re.covstruct) == typeof(LinearAlgebra.copy_oftype(re32.covstruct, Float64))
     end
 end
+
+@testset "issingular detects a het-CS correlation approaching 1" begin
+    using MixedModels: _corrsingular
+    S = 3
+    het = CompoundSymmetry{Float64,true}(ones(S + 1))
+    hc = CompoundSymmetry{Float64,false}(ones(2))
+    @test !_corrsingular(het, [1.0, 1.0, 1.0, 0.5], 1e-3)
+    # 1/(1 + c) ≈ 1/(S b²) < 1e-6
+    @test _corrsingular(het, [1.0, 1.0, 1.0, 1e3], 1e-3)
+    @test !_corrsingular(het, [1.0, 1.0, 1.0, 1e3], 0)
+    @test !_corrsingular(hc, [0.0, 1.0], 1e-3)   # homcs: ρ = 1 at finite θ, via lowerbd
+
+    kb07 = dataset(:kb07)
+    f = @formula(rt_trunc ~ 1 + spkr + prec + load + cs(1 + spkr + prec | subj))
+    m = fit(LMM, f, kb07; progress=false)
+    θ = copy(m.θ)
+    θ[1:3] .= 0.5
+    θ[4] = 0.5
+    @test !issingular(m, θ)
+    θ[4] = 1e3
+    @test issingular(m, θ)
+    m.optsum.xtol_zero_abs = 0
+    @test !issingular(m, θ)
+    m.optsum.xtol_zero_abs = 1e-3
+
+    boot = parametricbootstrap(StableRNG(2), 20, m; progress=false)
+    @test issingular(boot) isa AbstractVector{Bool}
+    @test length(issingular(boot)) == 20
+end
