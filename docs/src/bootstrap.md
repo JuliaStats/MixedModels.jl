@@ -38,7 +38,7 @@ using Random
 ```
 
 ```@example Bootstrap
-dyestuff = MixedModelsDatasets.dataset(:dyestuff)
+dyestuff = dataset(:dyestuff)
 m1 = fit(MixedModel, @formula(yield ~ 1 + (1 | batch)), dyestuff)
 ```
 
@@ -92,7 +92,7 @@ However, it is not as straightforward to detect singularity in vector-valued ran
 
 For example, if we bootstrap a model fit to the `sleepstudy` data
 ```@example Bootstrap
-sleepstudy = MixedModelsDatasets.dataset(:sleepstudy)
+sleepstudy = dataset(:sleepstudy)
 contrasts = Dict(:subj => Grouping())
 m2 = let f = @formula reaction ~ 1+days+(1+days|subj)
     fit(MixedModel, f, sleepstudy; contrasts)
