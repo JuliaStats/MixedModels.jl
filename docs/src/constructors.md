@@ -223,6 +223,15 @@ fit(MixedModel, @formula(reaction ~ 1 + days + zerocorr(1 + fulldummy(days)|subj
 DisplayAs.Text(ans) # hide
 ```
 
+### Constraining the random effect covariance structure
+
+Beyond removing correlations entirely with `zerocorr`, the covariance matrix of a random-effects term can be constrained to a structured form by wrapping the term in `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry) or `cs` (heterogeneous compound symmetry):
+```@example Constructors
+fit(MixedModel, @formula(reaction ~ 1 + days + homcs(1 + days|subj)), sleepstudy)
+DisplayAs.Text(ans) # hide
+```
+See [Random-effects covariance structures](@ref) for the details of these structures, their parameterization and how to compare them.
+
 ## Fitting generalized linear mixed models
 
 To create a GLMM representation, the distribution family for the response, and possibly the link function, must be specified.

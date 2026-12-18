@@ -46,15 +46,16 @@ function profileθj!(
     j = parsej(sym)
     θ = copy(final)
     osj = optsum
-    pmj = m.parmap[j]
-    lbj = pmj[2] == pmj[3] ? zero(T) : T(-Inf)
+    lbj = lowerbd(m)[j]
     if length(θ) > 1      # set up the conditional optimization problem
         notj = deleteat!(collect(axes(final, 1)), j)
         # With θ[j] held fixed, flipping the sign of a column of λ is no longer a symmetry
         # of the objective, so the usual unconstrained optimization followed by `rectify!`
         # could move to the mirror image of the model at -θ[j]. Constraining the diagonal
-        # elements to be non-negative through `abs` prevents this.
-        isdiagj = [(pm = m.parmap[i]; pm[2] == pm[3]) for i in notj]
+        # elements to be non-negative through `abs` prevents this. For structured covariances,
+        # the parameters with a lower bound of zero play the role of the diagonal elements.
+        lb = lowerbd(m)
+        isdiagj = [iszero(lb[i]) for i in notj]
         osj = optsumj(optsum, j)
         function obj(x, g=T[])
             isempty(g) ||
@@ -101,16 +102,30 @@ function profileθj!(
     copyto!(θ, final)
     θ[j] += δj
     while (ζold < threshold) && (length(tbl) < 120)
+        # a saturating objective (e.g. the correlation parameter of a
+        # heterogeneous compound-symmetric term as ρ → 1) drives θ[j] off to
+        # infinity via the growing steps below; stop cleanly at the asymptote
+        isfinite(θ[j]) || break
         ζ = _ζ(profileobj!(obj, m, θ, osj), fmin, false, sym, θ[j])
         push!(tbl, merge(pnm, mkrow!(tc, m, ζ)))
-        δj = _nextstep(δj, ζ - ζold, inv(T(2)))
+        Δζ = ζ - ζold
         ζold = ζ
+        # negligible change in ζ means the profile has flattened out; further
+        # steps would only inflate θ[j] without adding information
+        abs(Δζ) < (threshold * eps(T)^(1//4)) && break
+        δj = _nextstep(δj, Δζ, inv(T(2)))
         θ[j] += δj
     end
     append!(val.tbl, tbl)
     updateL!(setθ!(m, final))
     sv = getproperty(sym).(tbl)
     ζv = getproperty(:ζ).(tbl)
+    # A profile that saturates below the threshold (e.g. the correlation parameter of a
+    # heterogeneous compound-symmetric term as ρ → 1) ends with points at geometrically
+    # growing θ[j] and nearly constant ζ, across which a cubic spline oscillates. Such
+    # points stay in the table but are left out of the splines.
+    k = _monotonespline_length(sv, ζv)
+    sv, ζv = sv[1:k], ζv[1:k]
     # A flat profile, e.g. near a boundary, or an inexact conditional optimization can
     # produce values that cannot be interpolated. Skip the spline rather than abort.
     if _splineable(sv)
@@ -132,3 +147,25 @@ end
 
 # a cubic spline needs at least four distinct, increasing values to interpolate
 _splineable(x::AbstractVector) = length(x) > 3 && issorted(x; lt=≤)
+
+"""
+    _monotonespline_length(sv, ζv)
+
+Return the largest `k` such that the forward and reverse splines through the first `k`
+points of `(sv, ζv)` are monotone, dropping points from the end only, or `length(sv)`
+if there is no such `k` with at least four points or the full splines are monotone.
+
+!!! note
+    This method is internal.
+"""
+function _monotonespline_length(sv::AbstractVector, ζv::AbstractVector)
+    n = length(sv)
+    for k in n:-1:4
+        s, ζ = view(sv, 1:k), view(ζv, 1:k)
+        (_splineable(s) && _splineable(ζ)) || continue
+        isnondecreasing(interpolate(s, ζ, BSplineOrder(4), Natural())) &&
+            isnondecreasing(interpolate(ζ, s, BSplineOrder(4), Natural())) &&
+            return k
+    end
+    return n
+end

@@ -37,9 +37,9 @@ elements of θ are held at zero and the others, starting from `θ̂`, are optimi
 function _objective_vczero!(
     m::LinearMixedModel{T}, θ̂::Vector{T}, t::Integer, k::Integer
 ) where {T}
-    (; optsum, parmap) = m
+    (; optsum) = m
     θ = copy(θ̂)
-    fixed = findall(pm -> pm[1] == t && pm[2] == k, parmap)
+    fixed = _vczeroθ(m, t, k)
     θ[fixed] .= zero(T)
     free = setdiff(eachindex(θ), fixed)
     isempty(free) && return _profileobjective!(m, θ)
@@ -53,6 +53,33 @@ function _objective_vczero!(
     end
     return profileobj!(obj, m, θ, osj, Val(osj.backend))
 end
+
+"""
+    _vczeroθ(m::LinearMixedModel, t::Integer, k::Integer)
+
+Return the positions in θ of the parameters that are held at zero to make the `k`th row of
+`λ` for the `t`th random-effects term zero.
+
+For structured covariances this may also zero other rows, e.g. all of them for a
+[`ScaledIdentity`](@ref) or homogeneous compound-symmetric term with a common variance.
+
+!!! note
+    This method is internal.
+"""
+function _vczeroθ(m::LinearMixedModel, t::Integer, k::Integer)
+    (; reterms) = m
+    offset = sum(nθ, view(reterms, 1:(t - 1)); init=0)
+    trm = reterms[t]
+    return offset .+ _vczeroθ(trm.covstruct, trm, k)
+end
+
+function _vczeroθ(::Unstructured, trm::ReMat, k::Integer)
+    n = LinearAlgebra.checksquare(trm.λ)
+    return findall(ind -> rem(ind - 1, n) + 1 == k, trm.inds)
+end
+_vczeroθ(::ScaledIdentity, ::ReMat, ::Integer) = [1]
+_vczeroθ(::HomCS, ::ReMat, ::Integer) = [1, 2]
+_vczeroθ(::HetCS, ::ReMat, k::Integer) = [k]
 
 """
      profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T}
