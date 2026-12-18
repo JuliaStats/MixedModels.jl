@@ -291,6 +291,10 @@ If the optimization converges on the boundary of the feasible region, that is if
 This means that there will be linear combinations of random effects that are constant.
 Usually convergence to a singular covariance matrix is a sign of an over-specified model.
 
+For random-effects terms with a structured covariance (`homdiag`, `homcs` and `cs`; see [Constraining the random effect covariance structure](@ref)), the elements of $\theta$ are not the elements of $\Lambda_\theta$ but the parameters of the structure.
+Their canonical region, given by `lowerbd`, depends on the structure, and fits on its boundary are singular as well.
+The common correlation of a `cs` term reaches its upper limit of 1 only as a parameter goes to infinity, so such a term is considered singular when the smallest singular value of the Cholesky factor of its correlation matrix is less than `optsum.xtol_zero_abs`.
+
 Singularity can be checked with the `issingular` predicate function.
 ```@docs
 issingular

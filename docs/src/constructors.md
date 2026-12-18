@@ -258,10 +258,9 @@ DisplayAs.Text(ans) # hide
 
 A few notes on these structures:
 
-- The common correlation of a compound-symmetric term lies in
-  `[-1/(S-1), 1)`; the value `1` is approached only in a limiting (degenerate)
-  case. For `homcs`, the singular boundary `-1/(S-1)` is attained at a finite
-  parameter value.
+- The common correlation of a compound-symmetric term lies in `[-1/(S-1), 1]`.
+  The singular boundary `-1/(S-1)` is attained at a finite parameter value for both `homcs` and `cs`, as is `1` for `homcs`.
+  For `cs`, the value `1` is approached only as a parameter goes to infinity; [`issingular`](@ref) considers such a term singular once the correlation matrix is numerically rank-deficient on the scale of `optsum.xtol_zero_abs`.
 - The parameter vector `θ` reported in `fitlog`, profiling and the bootstrap is
   in the internal parameterization of each structure, not the entries of the
   relative covariance factor `λ`.
