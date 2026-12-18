@@ -1,3 +1,4 @@
+using ForwardDiff
 using LinearAlgebra
 using MixedModels
 using Random
@@ -6,7 +7,7 @@ using StatsModels
 using Test
 
 using MixedModels: CompoundSymmetry, ScaledIdentity, Unstructured
-using MixedModels: canonicalize!, initialθ, lowerbd, nθ, updateλ!
+using MixedModels: canonicalize!, initialθ, lowerbd, nθ, updateλ!, λpullback!
 using MixedModelsDatasets: dataset
 
 include("modelcache.jl")
@@ -71,6 +72,52 @@ end
     updateλ!(CompoundSymmetry{Float64,true}(vcat(ones(S), b)), λ, vcat(ones(S), b))
     @test all(isfinite, λ)
     @test rank(λ * λ'; atol=1e-8) == S - 1
+end
+
+# Σᵢ≥ⱼ G[i,j] ∂λ[i,j]/∂θ by ForwardDiff through updateλ!
+function fd_pullback(cs, S, G, θ)
+    J = ForwardDiff.jacobian(θ) do t
+        λ = cs isa ScaledIdentity ? Diagonal(zeros(eltype(t), S)) :
+            LowerTriangular(zeros(eltype(t), S, S))
+        updateλ!(cs, λ, t)
+        return vec(Matrix(λ))
+    end
+    return J' * vec(LowerTriangular(G))
+end
+
+@testset "λpullback! agrees with ForwardDiff" begin
+    for S in 2:6
+        rng = StableRNG(7 + S)
+        for _ in 1:10
+            G = randn(rng, S, S)
+            for (cs, θ) in (
+                (ScaledIdentity{Float64}([1.0]), [0.2 + rand(rng)]),
+                (CompoundSymmetry{Float64,false}(ones(2)), 0.2 .+ rand(rng, 2)),
+                (CompoundSymmetry{Float64,true}(ones(S + 1)),
+                    vcat((0.2 .+ rand(rng, S)) .* rand(rng, [-1, 1], S), 0.5 * randn(rng))),
+            )
+                g = similar(θ)
+                λpullback!(g, cs, G, θ)
+                @test g ≈ fd_pullback(cs, S, G, θ)
+            end
+        end
+    end
+    # a zero standard deviation: abs is differentiated from the side of the sign bit,
+    # as ForwardDiff does
+    S = 4
+    G = randn(StableRNG(3), S, S)
+    cs = CompoundSymmetry{Float64,true}(ones(S + 1))
+    θ = [0.5, 0.0, 0.7, 0.9, 0.3]
+    g = similar(θ)
+    @test λpullback!(g, cs, G, θ) ≈ fd_pullback(cs, S, G, θ)
+    # allocation-free
+    λpullback!(g, cs, G, θ)
+    @test iszero(@allocated λpullback!(g, cs, G, θ))
+    hc = CompoundSymmetry{Float64,false}(ones(2))
+    g2 = zeros(2)
+    θ2 = [0.4, 0.9]
+    λpullback!(g2, hc, G, θ2)
+    @test iszero(@allocated λpullback!(g2, hc, G, θ2))
 end
 
 @testset "canonicalize! preserves λλ' and enters the canonical region" begin
