@@ -157,6 +157,40 @@ end
     @test nθ(m_hd.reterms[1]) == 1   # 1 sd
 end
 
+@testset "S = 4 fits stay in the compound-symmetric family" begin
+    kb07 = dataset(:kb07)
+    offdiag(R) = [R[i, j] for j in axes(R, 2) for i in axes(R, 1) if i > j]
+    for wrapper in (:cs, :homcs)
+        f = @eval @formula(
+            rt_trunc ~ 1 + spkr * prec * load +
+                       $wrapper(1 + spkr + prec + load | subj) +
+                       $wrapper(1 + spkr + prec + load | item)
+        )
+        m = fit(LMM, f, kb07; progress=false)
+        @test all(m.θ .>= lowerbd(m) .- 1e-8)
+        for λ in m.λ
+            Σ = λ * λ'
+            d = sqrt.(diag(Σ))
+            # rows with zero variance have no defined correlation
+            nz = findall(>(1e-6 * maximum(d)), d)
+            R = (Σ ./ (d * d'))[nz, nz]
+            ρ = offdiag(R)
+            @test all(r -> isapprox(r, first(ρ); atol=1e-6), ρ)
+            if wrapper === :homcs
+                @test all(x -> isapprox(x, first(d); rtol=1e-6), d)
+            end
+        end
+    end
+    # The derivative-free default stops short of the optimum for this model:
+    # LBFGS with an exact gradient reaches 28674.889 (the default fit, 28675.669).
+    m = fit(LMM,
+        @formula(rt_trunc ~ 1 + spkr * prec * load +
+                            cs(1 + spkr + prec + load | subj) +
+                            cs(1 + spkr + prec + load | item)),
+        kb07; progress=false)
+    @test_broken objective(m) ≤ 28674.89
+end
+
 @testset "homogeneity of variances / correlations" begin
     slp = dataset(:sleepstudy)
     mhc = fit(LMM, @formula(reaction ~ 1 + days + homcs(1 + days | subj)), slp; progress=false)
