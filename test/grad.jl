@@ -547,3 +547,42 @@ end
         @test profile(m) isa MixedModelProfile
     end
 end
+
+@testset "structured covariances" begin
+    slp = dataset(:sleepstudy)
+    kb07 = dataset(:kb07)
+    forms = (
+        (:sleepstudy, @formula(reaction ~ 1 + days + cs(1 + days | subj))),
+        (:sleepstudy, @formula(reaction ~ 1 + days + homcs(1 + days | subj))),
+        (:sleepstudy, @formula(reaction ~ 1 + days + homdiag(1 + days | subj))),
+        (:kb07, @formula(rt_trunc ~ 1 + spkr + prec + load +
+                                    cs(1 + spkr + prec + load | subj) +
+                                    homcs(1 + spkr + prec + load | item))),
+        # structured and unstructured terms together
+        (:kb07, @formula(rt_trunc ~ 1 + spkr + prec + load +
+                                    homdiag(1 + spkr + prec + load | subj) +
+                                    (1 + prec | item))),
+    )
+    @testset "vs ForwardDiff $(i) $(REML ? "REML" : "ML")" for (i, (dsnm, f)) in
+                                                                enumerate(forms),
+        REML in (false, true)
+
+        m = fit(MixedModel, f, dataset(dsnm); REML, progress=false)
+        tol = 1e-5 * max(1, norm(objective(m)))
+        @test grad_absdiff(m, m.optsum.initial) < tol
+        @test grad_absdiff(m, perturb(m.optsum.final)) < tol
+        @test grad_absdiff(m, m.optsum.final) < tol
+    end
+
+    @testset "LD_LBFGS fit" begin
+        f = @formula(rt_trunc ~ 1 + spkr * prec * load +
+                                cs(1 + spkr + prec + load | subj) +
+                                cs(1 + spkr + prec + load | item))
+        mref = fit(MixedModel, f, kb07; progress=false)
+        m = fit(MixedModel, f, kb07; optimizer=:LD_LBFGS, progress=false)
+        @test m.optsum.returnvalue in (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED)
+        # the derivative-free default stops short of the optimum for this model
+        @test m.optsum.fmin ≤ mref.optsum.fmin + 1e-6
+        @test all(m.θ .≥ lowerbd(m))
+    end
+end
