@@ -323,6 +323,28 @@ end
     idx = findfirst(==(Symbol("β1")), ci.par)
     idx0 = findfirst(==(Symbol("β1")), ci0.par)
     @test ci.lower[idx] ≈ ci0.lower[idx0] atol = 0.5
+    # the profile of the het-CS correlation parameter saturates as ρ → 1; the
+    # saturated points must not make the splines oscillate
+    @test MixedModels.isnondecreasing(pr.fwd[:θ3])
+    @test MixedModels.isnondecreasing(pr.rev[:θ3])
+    θ3 = m.θ[3]
+    upper = pr.rev[:θ3](1.96)
+    @test θ3 < upper < maximum(pr.tbl.θ3)
+    @test pr.fwd[:θ3](upper) ≈ 1.96 atol = 0.05   # separate interpolations, not exact inverses
+    lower = pr.rev[:θ3](-1.96)
+    @test lowerbd(m)[3] ≤ lower < θ3
+end
+
+@testset "saturated profile points are left out of the splines" begin
+    using MixedModels: _monotonespline_length
+    # ζ saturating at 3 while θ grows geometrically
+    θv = [-0.5, -0.3, -0.1, 0.0, 0.2, 0.5, 1.0, 2.0, 4.0, 12.0, 90.0, 1300.0]
+    ζv = 3 .* tanh.(θv .+ 0.0)
+    k = _monotonespline_length(θv, ζv)
+    @test 4 ≤ k < length(θv)
+    # a well-behaved profile is used in full
+    θw = collect(range(-1, 1; length=9))
+    @test _monotonespline_length(θw, 2 .* θw) == 9
 end
 
 @testset "serialization round trip" begin
