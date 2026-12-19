@@ -51,7 +51,7 @@ MixedModelsVcovExt = ["Vcov", "GroupedArrays"]
 
 [compat]
 Aqua = "0.8"
-Arrow = "2"
+Arrow = "2, 3"
 BSplineKit = "0.17, 0.18, 0.19"
 CategoricalArrays = "0.10, 1"
 Compat = "4.10"
@@ -71,8 +71,6 @@ Markdown = "1"
 MixedModelsDatasets = "0.2"
 NLopt = "0.6, 1"
 PRIMA = "0.2"
-# Until PRIMA releases an update (or its compat is updated in the registry), we need to cap the PRIMA_jll version explicitly
-# See https://github.com/libprima/PRIMA.jl/pull/48
 PRIMA_jll = "=0.7.1"
 PooledArrays = "0.5, 1"
 PrecompileTools = "1"
