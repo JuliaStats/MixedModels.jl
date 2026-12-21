@@ -336,8 +336,8 @@ function StatsAPI.fit!(
     xmin, fmin = optimize!(m; progress, fast, verbose, nAGQ)
 
     θopt = length(xmin) == length(θ) ? xmin : view(xmin, (length(β) + 1):lastindex(xmin))
-    rectify!(m.LMM)                  # flip signs of columns of m.λ elements with negative diagonal els
-    getθ!(θopt, m.LMM)               # use the rectified values in xmin (m.θ is not rectified)
+    rectify!(m)                      # flip signs of columns of m.λ elements with negative diagonal els
+    getθ!(θopt, m)                   # use the rectified values in xmin
 
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
@@ -787,6 +787,18 @@ end
 
 function setθ!(m::GeneralizedLinearMixedModel, v)
     setθ!(m.LMM, copyto!(m.θ, v))
+    return m
+end
+
+"""
+    rectify!(m::GeneralizedLinearMixedModel)
+
+Rectify the local linear mixed model `m.LMM`, as for a `LinearMixedModel`,
+and copy the rectified value of θ into `m.θ`, which is stored separately.
+"""
+function rectify!(m::GeneralizedLinearMixedModel)
+    rectify!(m.LMM)
+    getθ!(m.θ, m.LMM)
     return m
 end
 
