@@ -1,7 +1,7 @@
 MixedModels v5.15.1 Release Notes
 ================================
 - Profiling no longer aborts when ζ is not monotone in a fixed-effects coefficient, e.g. when the warm-started conditional fits jump between local optima of a multimodal objective.
-  Same as with the variance components, the splines for that coefficient are simply skipped with a warning and `confint` reports `NaN` limits for it.
+  Same as with the variance components, the splines for that coefficient are simply skipped with a warning and `confint` reports `NaN` limits for it.[#945]
 
 MixedModels v5.15.0 Release Notes
 ================================
@@ -950,3 +950,4 @@ Package dependencies
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
 [#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940
+[#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
