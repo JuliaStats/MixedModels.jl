@@ -337,7 +337,7 @@ function StatsAPI.fit!(
 
     θopt = length(xmin) == length(θ) ? xmin : view(xmin, (length(β) + 1):lastindex(xmin))
     rectify!(m.LMM)                  # flip signs of columns of m.λ elements with negative diagonal els
-    getθ!(θopt, m)                   # use the rectified values in xmin
+    getθ!(θopt, m.LMM)               # use the rectified values in xmin (m.θ is not rectified)
 
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
