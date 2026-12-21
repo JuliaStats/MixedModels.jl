@@ -225,7 +225,7 @@ DisplayAs.Text(ans) # hide
 
 ### Constraining the random effect covariance structure
 
-Beyond removing correlations entirely with `zerocorr`, the covariance matrix of a random-effects term can be constrained to a structured form by wrapping the term in `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry), `cs` (heterogeneous compound symmetry), `homar1` and `ar1` (autoregressive), `homtoep` and `toep` (Toeplitz) or `rr` (reduced rank, e.g. `rr(1 + days|subj, 1)`):
+Beyond removing correlations entirely with `zerocorr`, the covariance matrix of a random-effects term can be constrained to a structured form by wrapping the term in `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry), `cs` (heterogeneous compound symmetry), `homar1` and `ar1` (autoregressive), `homtoep` and `toep` (Toeplitz), `kronhomcs` (Kronecker product of compound symmetry for the cells of a two-factor design) or `rr` (reduced rank, e.g. `rr(1 + days|subj, 1)`):
 ```@example Constructors
 fit(MixedModel, @formula(reaction ~ 1 + days + homcs(1 + days|subj)), sleepstudy)
 DisplayAs.Text(ans) # hide

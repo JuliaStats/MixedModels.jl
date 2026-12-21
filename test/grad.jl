@@ -570,6 +570,8 @@ end
         (:machines, @formula(score ~ 1 + Machine + homar1(0 + Machine | Worker))),
         (:machines, @formula(score ~ 1 + Machine + toep(0 + Machine | Worker))),
         (:machines, @formula(score ~ 1 + Machine + homtoep(0 + Machine | Worker))),
+        (:kb07, @formula(rt_trunc ~ 1 + spkr * prec +
+                                    kronhomcs(0 + spkr & prec | subj) + (1 | item))),
     )
     @testset "vs ForwardDiff $(i) $(REML ? "REML" : "ML")" for (i, (dsnm, f)) in
                                                                 enumerate(forms),

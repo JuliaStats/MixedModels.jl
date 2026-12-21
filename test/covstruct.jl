@@ -7,7 +7,7 @@ using StatsModels
 using Test
 
 using MixedModels: Autoregressive, CompoundSymmetry, HetAR1, HomAR1, ScaledIdentity
-using MixedModels: HetToep, HomToep, Toeplitz
+using MixedModels: HetToep, HomToep, KroneckerHomCS, Toeplitz
 using MixedModels: Unstructured, upperbd, _corrsingular
 using MixedModels: canonicalize!, initialθ, lowerbd, nθ, updateλ!, λpullback!
 using MixedModelsDatasets: dataset
@@ -858,6 +858,193 @@ end
         io = IOBuffer()
         saveoptsum(io, m)
         m2 = LMM(f, mach)
+        seekstart(io)
+        restoreoptsum!(m2, io)
+        @test objective(m2) ≈ objective(m)
+    end
+end
+
+# the homogeneous compound-symmetric factor of dimension n of a KroneckerHomCS
+function kroncs_R(α, n)
+    v = 1 + (n - 2) * cos(2α) / n
+    c = -2 * cos(2α) / n
+    return (v - c) * I(n) + c * ones(n, n)
+end
+
+# cell-means data for a two-factor within-subject design with Kronecker covariance
+function kron_data(rng, n₁, n₂, θ; nsubj=40, nrep=2)
+    L = cholesky(Symmetric(θ[1]^2 * kron(kroncs_R(θ[3], n₂), kroncs_R(θ[2], n₁)))).L
+    subj, A, B, y = String[], String[], String[], Float64[]
+    for s in 1:nsubj
+        b = L * randn(rng, n₁ * n₂)
+        for j₂ in 1:n₂, j₁ in 1:n₁, _ in 1:nrep
+            push!(subj, "S$s")
+            push!(A, "a$j₁")
+            push!(B, "b$j₂")
+            push!(y, b[(j₂ - 1) * n₁ + j₁] + randn(rng))
+        end
+    end
+    return (; subj, A, B, y)
+end
+
+# behind a function barrier, so that the scope of the testset does not allocate
+kron_pullback_allocs(g, cs, G) = @allocated λpullback!(g, cs, G, cs.θ)
+
+@testset "Kronecker product of homogeneous compound symmetry" begin
+    @testset "updateλ! builds the correct factor" begin
+        rng = StableRNG(31)
+        for (n₁, n₂) in ((2, 2), (3, 4), (4, 3), (2, 5))
+            S = n₁ * n₂
+            cs = KroneckerHomCS{Float64}(n₁, n₂)
+            λ = LowerTriangular(zeros(S, S))
+            for _ in 1:20
+                θ = [randn(rng), 4 * randn(rng), 4 * randn(rng)]
+                updateλ!(cs, λ, θ)
+                @test λ * λ' ≈ θ[1]^2 * kron(kroncs_R(θ[3], n₂), kroncs_R(θ[2], n₁))
+            end
+            updateλ!(cs, λ, initialθ(cs))
+            @test λ ≈ I(S)
+        end
+        # the correlations at the bounds of α
+        @test kroncs_R(0, 4)[1, 2] / kroncs_R(0, 4)[1, 1] ≈ -1 / 3
+        @test kroncs_R(π / 2, 4)[1, 2] / kroncs_R(π / 2, 4)[1, 1] ≈ 1
+        λ = LowerTriangular(zeros(6, 6))
+        updateλ!(KroneckerHomCS{Float64}(2, 3), λ, [1.0, 0.0, π / 2])
+        @test all(isfinite, λ)
+        @test rank(λ * λ'; atol=1e-8) == 1
+    end
+
+    @testset "λpullback! agrees with ForwardDiff" begin
+        rng = StableRNG(37)
+        for (n₁, n₂) in ((2, 2), (3, 4), (4, 3)), _ in 1:10
+            S = n₁ * n₂
+            cs = KroneckerHomCS{Float64}(n₁, n₂)
+            G = randn(rng, S, S)
+            θ = [randn(rng), 4 * randn(rng), 4 * randn(rng)]
+            g = similar(θ)
+            @test λpullback!(g, cs, G, θ) ≈ fd_pullback(cs, S, G, θ)
+        end
+        cs = KroneckerHomCS{Float64}(3, 4)
+        G = randn(StableRNG(2), 12, 12)
+        θ = [0.0, 0.3, 0.7]
+        @test λpullback!(similar(θ), cs, G, θ) ≈ fd_pullback(cs, 12, G, θ)
+        # at the singular boundaries αₖ ∈ {0, π/2} the derivatives of the vanishing
+        # diagonal elements of the factor are not defined (ForwardDiff gives NaN) and
+        # are taken to be zero
+        for θ in ([0.5, 0.0, 0.7], [0.5, π / 2, 0.7])
+            @test all(isfinite, λpullback!(similar(θ), cs, G, θ))
+        end
+        g = similar(cs.θ)
+        λpullback!(g, cs, G, cs.θ)
+        @test kron_pullback_allocs(g, cs, G) == 0
+    end
+
+    @testset "canonicalize!, bounds, initialθ, singularity" begin
+        rng = StableRNG(41)
+        cs = KroneckerHomCS{Float64}(3, 2)
+        λ = LowerTriangular(zeros(6, 6))
+        λc = LowerTriangular(zeros(6, 6))
+        for _ in 1:25
+            θ = [randn(rng), 10 * randn(rng), 10 * randn(rng)]
+            copyto!(cs.θ, θ)
+            updateλ!(cs, λ, θ)
+            canonicalize!(cs)
+            updateλ!(cs, λc, cs.θ)
+            @test λ * λ' ≈ λc * λc'
+            @test all(lowerbd(cs) .≤ cs.θ .≤ upperbd(cs))
+        end
+        @test nθ(cs) == 3
+        @test lowerbd(cs) == zeros(3)
+        @test upperbd(cs) == [Inf, π / 2, π / 2]
+        @test _corrsingular(cs, [1.0, π / 2 - 1e-8, 0.7], 1e-5)
+        @test _corrsingular(cs, [1.0, 0.7, 1e-8], 1e-5)
+        @test !_corrsingular(cs, [1.0, 0.7, 1.2], 1e-5)
+        @test KroneckerHomCS{Float64}(copy(cs.θ), 3, 2) == cs
+        @test KroneckerHomCS{Float64}(copy(cs.θ), 2, 3) != cs
+        @test LinearAlgebra.copy_oftype(cs, Float32) isa KroneckerHomCS{Float32}
+        @test LinearAlgebra.copy_oftype(cs, Float32) ≈ cs
+    end
+
+    @testset "invalid terms" begin
+        d = kron_data(StableRNG(1), 2, 3, [1.0, π / 4, π / 4]; nsubj=5)
+        for f in (
+            @formula(y ~ 1 + kronhomcs(1 + A | subj)),
+            @formula(y ~ 1 + kronhomcs(0 + A | subj)),
+            @formula(y ~ 1 + kronhomcs(1 + A & B | subj)),
+            @formula(y ~ 1 + kronhomcs(0 + A + B | subj)),
+        )
+            @test_throws ArgumentError LMM(f, d)
+        end
+        # a factor with one level
+        d1 = merge(d, (; A=fill("a1", length(d.A))))
+        @test_throws ArgumentError LMM(@formula(y ~ 1 + kronhomcs(0 + A & B | subj)), d1)
+    end
+
+    @testset "fits, show, nesting and the Kronecker pattern" begin
+        θtrue = [2.0, 0.5, 1.1]
+        d = kron_data(StableRNG(42), 3, 4, θtrue; nsubj=60, nrep=3)
+        f = @formula(y ~ 1 + A * B + kronhomcs(0 + A & B | subj))
+        m = fit(LMM, f, d; progress=false)
+        @test only(m.reterms).covstruct isa KroneckerHomCS{Float64}
+        @test sprint(show, MIME("text/plain"), formula(m).rhs[end]) ==
+              "kronhomcs(0 + A & B | subj)"
+        @test all(lowerbd(m) .≤ m.θ .≤ upperbd(m))
+        @test dof(m) == 12 + 3 + 1
+        @test m.θ ≈ θtrue rtol = 0.1
+        Σ = only(m.reterms).λ * only(m.reterms).λ'
+        R = Σ ./ sqrt.(diag(Σ) * diag(Σ)')
+        # the correlation of two cells is the product of those along A and along B
+        @test R[2, 1] ≈ R[5, 4]
+        @test R[4, 1] ≈ R[6, 3]
+        @test R[5, 1] ≈ R[2, 1] * R[4, 1]
+        @test all(≈(Σ[1, 1]), diag(Σ))
+        mg = fit(LMM, f, d; progress=false, optimizer=:LD_LBFGS)
+        @test objective(mg) ≈ objective(m) atol = 1e-4
+        # zero correlations along both factors are a special case
+        mh = fit(LMM, @formula(y ~ 1 + A * B + homdiag(0 + A & B | subj)), d;
+            progress=false)
+        @test objective(m) ≤ objective(mh) + 1e-6
+    end
+
+    @testset "kb07 and GLMMs" begin
+        kb07 = dataset(:kb07)
+        m = fit(LMM,
+            @formula(rt_trunc ~ 1 + spkr * prec + kronhomcs(0 + spkr & prec | subj) +
+                                (1 | item)), kb07; progress=false)
+        @test any(t -> t.covstruct isa KroneckerHomCS{Float64}, m.reterms)
+        vb = dataset(:verbagg)
+        g = fit(MixedModel,
+            @formula(r2 ~ 1 + anger + gender + btype * mode +
+                          kronhomcs(0 + btype & mode | subj) + (1 | item)),
+            vb, Bernoulli(); progress=false, fast=true)
+        @test any(t -> t.covstruct isa KroneckerHomCS{Float64}, g.reterms)
+        @test deviance(g) < deviance(
+            fit(MixedModel,
+                @formula(r2 ~ 1 + anger + gender + btype * mode +
+                              homcs(0 + btype & mode | subj) + (1 | item)),
+                vb, Bernoulli(); progress=false, fast=true),
+        )
+    end
+
+    @testset "profile, bootstrap and serialization" begin
+        d = kron_data(StableRNG(3), 2, 3, [1.5, 0.4, 1.0]; nsubj=30, nrep=2)
+        f = @formula(y ~ 1 + kronhomcs(0 + A & B | subj))
+        m = fit(LMM, f, d; progress=false)
+        pr = profile(m)
+        for p in (:θ2, :θ3)
+            rows = pr.tbl.p .== p
+            @test all(0 .≤ getproperty(pr.tbl, p)[rows] .≤ π / 2)
+        end
+        @test all(isfinite, collect(confint(pr).lower))
+        boot = parametricbootstrap(StableRNG(1), 20, m; progress=false)
+        @test all(x -> x isa KroneckerHomCS{Float64}, boot.covstructs)
+        io = IOBuffer()
+        savereplicates(io, boot)
+        seekstart(io)
+        @test restorereplicates(io, m) == boot
+        io = IOBuffer()
+        saveoptsum(io, m)
+        m2 = LMM(f, d)
         seekstart(io)
         restoreoptsum!(m2, io)
         @test objective(m2) ≈ objective(m)

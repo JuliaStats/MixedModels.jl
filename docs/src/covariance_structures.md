@@ -37,6 +37,7 @@ Wrapping the term in one of the functions below restricts $\Sigma$ to a structur
 | `ar1` | heterogeneous first-order autoregressive: separate variances and correlations $\rho^{\lvert i-j\rvert}$ | `S + 1` |
 | `homtoep` | homogeneous Toeplitz: a common variance and correlations that depend only on $\lvert i-j\rvert$ | `S` |
 | `toep` | heterogeneous Toeplitz: separate variances and correlations that depend only on $\lvert i-j\rvert$ | `2S - 1` |
+| `kronhomcs` | Kronecker product of two `homcs` matrices, for the cells of a two-factor design | 3 |
 | `rr` (with rank `k`) | reduced rank: rank at most `k` | `kS - k(k-1)/2` |
 
 A wrapper is applied to an individual term, as in `cs(1 + x | g)` or `rr(1 + x + y | g, 2)`, so different terms of the same model can have different structures.
@@ -302,6 +303,65 @@ lrtest(fm_ar1, fm_toep)
 ```
 The additional partial autocorrelations do not improve the fit significantly, so the simpler AR(1) structure is adequate for these data.
 
+## Kronecker product: `kronhomcs`
+
+In a design with two crossed within-group factors `A` and `B`, e.g. two experimental manipulations within each subject, the random effects for the cell means, `(0 + A & B | g)`, have an unstructured covariance matrix with `S(S+1)/2` parameters for the $S = n_A n_B$ cells, e.g. 78 for a $3 \times 4$ design.
+[`kronhomcs`](@ref) assumes instead that the covariance matrix is *separable*:
+```math
+\lambda\lambda' = r^2 \, (R_B \otimes R_A),
+```
+where $R_A$ and $R_B$ are homogeneous compound-symmetric matrices of dimension $n_A$ and $n_B$ with correlations $\rho_A$ and $\rho_B$.
+All cells have a common variance, the correlation of two cells that differ only in the level of `A` is $\rho_A$, of two cells that differ only in the level of `B` is $\rho_B$, and of two cells that differ in both is $\rho_A \rho_B$.
+This takes 3 parameters, whatever the numbers of levels.
+The cells are ordered with `A` varying fastest, as in the columns for `A & B`; for $n_A = n_B = 2$, with $\ell_A = \sqrt{1 - \rho_A^2}$ and $\ell_B = \sqrt{1 - \rho_B^2}$,
+```math
+\lambda = r \begin{bmatrix}
+1 & 0 & 0 & 0 \\
+\rho_A & \ell_A & 0 & 0 \\
+\rho_B & 0 & \ell_B & 0 \\
+\rho_A\rho_B & \ell_A\rho_B & \rho_A\ell_B & \ell_A\ell_B
+\end{bmatrix},
+\qquad
+\lambda\lambda' = r^2 \begin{bmatrix}
+1 & \rho_A & \rho_B & \rho_A\rho_B \\
+\rho_A & 1 & \rho_A\rho_B & \rho_B \\
+\rho_B & \rho_A\rho_B & 1 & \rho_A \\
+\rho_A\rho_B & \rho_B & \rho_A & 1
+\end{bmatrix}.
+```
+In general, $\lambda = r\,(L_B \otimes L_A)$, where $L_A$ and $L_B$ are the Cholesky factors of $R_A$ and $R_B$, so $\lambda$ is lower triangular.
+
+The overall scale of a Kronecker product cannot be attributed to one of its factors, so it is carried by $r$ alone and $\theta = [r, \alpha_A, \alpha_B]$.
+Each factor is parameterized by an angle: $R_A$ has diagonal $1 + (n_A - 2)\cos(2\alpha_A)/n_A$ and off-diagonal $-2\cos(2\alpha_A)/n_A$, which is the identity at $\alpha_A = \pi/4$.
+This gives $\rho_A = -1/(n_A - 1)$ at $\alpha_A = 0$ and $\rho_A = 1$ at $\alpha_A = \pi/2$, so both singular boundaries are at finite values and the canonical region is $r \ge 0$, $0 \le \alpha_A, \alpha_B \le \pi/2$; for $n_A = 2$, $\rho_A = -\cos(2\alpha_A)$.
+
+The left-hand side of the term must be the interaction of two categorical variables without an intercept, `0 + A & B`, for which StatsModels uses one indicator column for each cell (full dummy coding), and each factor must have at least two levels.
+The common correlation along a factor is a statement about the cells, so the structure is not defined for contrast-coded random effects such as `1 + A * B`.
+
+Separability is related to the decomposition of the variability between subjects into variance components, `(1 | g) + (1 | g & A) + (1 | g & B) + (1 | g & A & B)`.
+Both models have the same eigenvectors, and their covariance matrices are determined by four eigenvalues, one for each of the grand mean, the main effects of `A` and `B` and the interaction.
+The variance-components model requires the four variances to be non-negative and so the correlations to be non-negative, whereas `kronhomcs` allows negative correlations but constrains the four eigenvalues: the ratio of the eigenvalues for the interaction and for the main effect of `A` is the same as the ratio of those for the main effect of `B` and for the grand mean.
+Neither model is a special case of the other.
+
+The `verbagg` data have a $3 \times 2$ design within subjects: the type of verbally aggressive behavior, `btype`, and whether the subject would want to or would do it, `mode`.
+For these binary responses, `kronhomcs` fits much better than a common correlation of all cells, with one more parameter:
+```@example CovStruct
+verbagg = MixedModels.dataset(:verbagg)
+gm_hcs = fit(MixedModel,
+             @formula(r2 ~ 1 + anger + gender + btype * mode +
+                           homcs(0 + btype & mode | subj) + (1 | item)),
+             verbagg, Bernoulli(); fast=true)
+gm_kron = fit(MixedModel,
+              @formula(r2 ~ 1 + anger + gender + btype * mode +
+                            kronhomcs(0 + btype & mode | subj) + (1 | item)),
+              verbagg, Bernoulli(); fast=true)
+(; hcs=(; dof=dof(gm_hcs), aic=aic(gm_hcs)), kron=(; dof=dof(gm_kron), aic=aic(gm_kron)))
+```
+```@example CovStruct
+VarCorr(gm_kron)
+```
+The correlation of the responses of a subject is $0.65$ between the types of behavior for the same mode and $0.78$ between the modes for the same type, and $0.65 \times 0.78 \approx 0.51$ when both differ.
+
 ## Reduced rank: `rr`
 
 [`rr`](@ref) restricts $\Sigma$ to rank at most `k`, which is given as the second argument, e.g. `rr(1 + x + y | g, 2)`.
@@ -388,6 +448,7 @@ Because $\lambda$ enters $\Sigma$ without absolute values or other kinks, gradie
 The structures are nested: `homdiag` is a special case of both `zerocorr` and `homcs`, `homcs` is a special case of `cs`, and `zerocorr` and `cs` are special cases of the unstructured covariance matrix.
 Likewise, `homdiag` is a special case of `homar1` (at $\rho = 0$), `homar1` of `ar1`, and `zerocorr` and `ar1` are special cases of the unstructured covariance matrix.
 `homar1` and `homcs` are special cases of `homtoep`, `ar1` and `cs` of `toep`, `homtoep` of `toep`, and `toep` of the unstructured covariance matrix.
+`homdiag` is a special case of `kronhomcs` (at $\alpha_A = \alpha_B = \pi/4$), and `kronhomcs` of the unstructured covariance matrix; `kronhomcs` and `homcs` are not nested.
 Nested models can be compared with likelihood-ratio tests:
 ```@example CovStruct
 lrtest(fm_hd, fm_hcs, fm_cs, fm_un)
@@ -410,6 +471,7 @@ objective(fm_cs), objective(fm_cs1)
 ```
 The assumptions of common variances and correlations are most natural when the random effects are on comparable scales, e.g. one random effect for each level of a factor as above.
 For `ar1`, `homar1`, `toep` and `homtoep`, the order of the random effects matters as well.
+`kronhomcs` requires the cell-means coding `0 + A & B`.
 
 ## Parameters, singular fits and inference
 
@@ -417,11 +479,13 @@ For the structured forms, the parameter vector $\theta$, as reported by `m.θ`, 
 The optimization is unconstrained, followed by a mapping of $\theta$ into a canonical region, given by `lowerbd(m)`, without changing $\Sigma$: all parameters are non-negative, except for $b$ in `cs`, which is at least $-1/S$.
 For `rr`, $\theta$ consists of the elements of $\lambda$, as for unstructured terms, and only the diagonal elements of $\lambda$ are non-negative.
 For `ar1`, `homar1`, `toep` and `homtoep`, the angles $\varphi$ are also bounded above: $-\pi/2 \le \varphi \le \pi/2$, as given by `lowerbd(m)` and [`upperbd`](@ref)`(m)`.
+For `kronhomcs`, the angles are bounded by $0 \le \alpha_A, \alpha_B \le \pi/2$.
 
 A fit is singular if $\theta$ is on the boundary of the canonical region, e.g. a zero variance or a common correlation of $-1/(S-1)$.
 For `cs`, a correlation of $1$ is attained only as $b$ goes to infinity, so [`issingular`](@ref) considers such a term singular when the smallest singular value of the Cholesky factor of its correlation matrix is less than `optsum.xtol_zero_abs`.
 For `ar1` and `homar1`, a correlation of $1$ is attained at the upper bound $\varphi = \pi/2$, and such a term is considered singular when $\cos\varphi = \sqrt{1 - \rho^2}$, the smallest diagonal element of $L_\varphi$, is less than `optsum.xtol_zero_abs`.
 Likewise, a `toep` or `homtoep` term is considered singular when the smallest diagonal element of $L_\varphi$, $\prod_h \lvert\cos\varphi_h\rvert$, is less than `optsum.xtol_zero_abs`.
+A `kronhomcs` term is considered singular when the smaller of the two distinct singular values of the factor of $R_A$ or $R_B$, $\sqrt{2}\min(\lvert\cos\alpha\rvert, \lvert\sin\alpha\rvert)$, is less than `optsum.xtol_zero_abs`.
 
 Models with structured covariances support profiling (`profile`), the parametric bootstrap (`parametricbootstrap`) and generalized linear mixed models.
 
@@ -433,6 +497,7 @@ Models with structured covariances support profiling (`profile`), the parametric
 - In particular, a random intercept cannot be combined with an `ar1` or `toep` term for the same grouping factor, as in `(1 | subj) + ar1(0 + time | subj)`.
   A copy of the grouping variable under another name, e.g. `subj2`, avoids the combination of the terms.
 - For a scalar term (`S = 1`), `homdiag` and `rr` make no difference.
+- `kronhomcs` supports only two factors, each with a homogeneous compound-symmetric covariance matrix.
 - For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop short of the optimum, especially when the common correlation is large or a variance is estimated as zero.
   A gradient-based optimizer, e.g. `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum and is faster, but the objective of such models can have several local optima (differing in which variances are estimated as zero), and neither optimizer finds the best one in every case.
   Comparing the objectives of fits with both is cheap insurance.
@@ -442,7 +507,7 @@ Models with structured covariances support profiling (`profile`), the parametric
 
 ## Implementation
 
-Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag`, [`CompoundSymmetry`](@ref) for `homcs` and `cs` and [`Autoregressive`](@ref) for `homar1` and `ar1` and [`Toeplitz`](@ref) for `homtoep` and `toep`.
+Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag`, [`CompoundSymmetry`](@ref) for `homcs` and `cs` and [`Autoregressive`](@ref) for `homar1` and `ar1`, [`Toeplitz`](@ref) for `homtoep` and `toep` and [`KroneckerHomCS`](@ref) for `kronhomcs`.
 
 ### From $\theta$ to $\lambda$
 
@@ -454,7 +519,8 @@ For the other structures, the current $\theta$ is stored in the structure itself
   Each column of this factor is constant below the diagonal, so it is computed by a recursion that takes $O(S)$ operations per column rather than by a general Cholesky factorization.
   For `cs`, the factor of the correlation matrix $R$ is computed first and its $i$th row is then scaled by $|d_i|$.
 - for `homar1` and `ar1`, $\lambda$ is the closed-form factor $L_\varphi$ above, scaled by $d$ or with its $i$th row scaled by $|d_i|$;
-- for `homtoep` and `toep`, $L_\varphi = U C$, where $U$ is the inverse of the unit lower-triangular matrix of the negated Durbin–Levinson coefficients and $C$ is diagonal with $C_{jj} = \prod_{h<j} \cos\varphi_h$, scaled in the same way.
+- for `homtoep` and `toep`, $L_\varphi = U C$, where $U$ is the inverse of the unit lower-triangular matrix of the negated Durbin–Levinson coefficients and $C$ is diagonal with $C_{jj} = \prod_{h<j} \cos\varphi_h$, scaled in the same way;
+- for `kronhomcs`, $\lambda = r\,(L_B \otimes L_A)$, with $L_A$ and $L_B$ computed by the same recursion as for `homcs`.
 
 The rest of the evaluation of the objective uses only $\lambda$, so it is the same as for an unstructured term with the same `S` and costs about the same.
 A structured term reduces the number of parameters that the optimizer has to search over, not the cost of evaluating the objective.
@@ -472,6 +538,7 @@ If $\lambda$ were scaled by $d_i$ itself, a negative $d_i$ would change the sign
 
 After the optimization, $\theta$ is mapped into the canonical region given by `lowerbd(m)` without changing $\Sigma$: $a$, $g$ and the $d_i$ are replaced by their absolute values and a value of $b$ below $-1/S$ is reflected about $-1/S$.
 For `homar1`, `ar1`, `homtoep` and `toep`, each $\varphi$ is mapped into $[-\pi/2, \pi/2]$ without changing its sine.
+For `kronhomcs`, $r$ is replaced by its absolute value and each $\alpha$ is mapped into $[0, \pi/2]$ without changing $\cos(2\alpha)$.
 This is the counterpart of flipping the signs of the columns of $\lambda$ with a negative diagonal element for unstructured terms.
 Afterwards, as for unstructured terms, parameters with a lower bound of $0$ (but not $b$) that are smaller than `optsum.xtol_zero_abs` are set to zero if this increases the objective by at most `optsum.ftol_zero_abs`.
 
@@ -499,4 +566,4 @@ The derivative-free optimizer remains the default because the objective of `cs` 
 Profiles are computed over the structure's parameters, so a `cs` term has a profile for each $d_i$ and for $b$, not for the elements of $\lambda$ or for $\rho$ directly.
 When the correlation is close to 1, the profile for $b$ levels off, as larger values of $b$ change $\rho$ only slightly.
 Points from this level stretch are left out of the splines used to interpolate the profile, so that the splines remain monotone.
-The profiles for the angles $\varphi$ of `ar1`, `homar1`, `toep` and `homtoep` terms stop at the bounds $\pm\pi/2$.
+The profiles for the angles $\varphi$ of `ar1`, `homar1`, `toep` and `homtoep` terms stop at the bounds $\pm\pi/2$, and those for the angles $\alpha$ of `kronhomcs` terms at $0$ and $\pi/2$.

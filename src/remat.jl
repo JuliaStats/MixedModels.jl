@@ -1122,6 +1122,29 @@ function structure!(A::ReMat{T,S}, ::Type{ScaledIdentity}) where {T,S}
     return A
 end
 
+"""
+    kronhomcs!(A::ReMat, n₁::Integer)
+
+Impose a [`KroneckerHomCS`](@ref) structure with `n₁` levels of the first (fastest
+varying) factor on `A`.
+"""
+function kronhomcs!(A::ReMat{T,S}, n₁::Integer) where {T,S}
+    n₂, rem₁ = divrem(S, n₁)
+    (n₁ ≥ 2 && n₂ ≥ 2 && iszero(rem₁)) || throw(
+        ArgumentError(
+            "a Kronecker structure requires at least two levels of each factor, " *
+            "got $S random effects and $n₁ levels of the first factor",
+        ),
+    )
+    cs = KroneckerHomCS{T}(n₁, n₂)
+    A.λ = LowerTriangular(Matrix{T}(I, S, S))
+    m = reshape(1:abs2(S), (S, S))
+    A.inds = [m[i, j] for j in 1:S for i in j:S]
+    A.covstruct = cs
+    updateλ!(cs, A.λ, cs.θ)
+    return A
+end
+
 _structurename(::Type{<:CompoundSymmetry}) = "compound symmetry"
 _structurename(::Type{<:Autoregressive}) = "an autoregressive structure"
 _structurename(::Type{<:Toeplitz}) = "a Toeplitz structure"

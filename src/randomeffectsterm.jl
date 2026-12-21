@@ -340,6 +340,57 @@ See [`Toeplitz`](@ref) for the parameterization.
 toep(x) = StructuredReTerm{HetToep}(x)
 
 """
+    kronhomcs(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the cell-means random effects of a two-factor
+design, `kronhomcs(0 + A & B | g)`, to the Kronecker product of two homogeneous
+compound-symmetric matrices, one for each factor.
+
+The correlation of two cells is the product of a correlation along `A` and a
+correlation along `B`, one for each factor in which the cells differ, and all cells
+have a common variance.
+This takes three parameters, whatever the numbers of levels of `A` and `B`.
+
+The left-hand side must be the interaction of two categorical variables, each with
+at least two levels, without an intercept and with full dummy coding (the default
+for `0 + A & B`).
+
+See [`KroneckerHomCS`](@ref) for the parameterization.
+"""
+kronhomcs(x) = StructuredReTerm{KroneckerHomCS}(x)
+
+"""
+    _krondims(lhs)
+
+Return the number of levels of the first factor of the cell-means interaction `lhs`
+of a [`kronhomcs`](@ref) term, checking that `lhs` is of the form `0 + A & B` with
+full dummy coding of `A` and `B`.
+"""
+function _krondims(lhs)
+    trms = lhs isa StatsModels.MatrixTerm ? collect(lhs.terms) : [lhs]
+    filter!(t -> !(t isa InterceptTerm{false}), trms)
+    ok = length(trms) == 1 && only(trms) isa InteractionTerm
+    if ok
+        facs = only(trms).terms
+        ok =
+            length(facs) == 2 && all(facs) do f
+                return f isa CategoricalTerm && f.contrasts.matrix == I
+            end
+    end
+    ok || throw(
+        ArgumentError(
+            "kronhomcs requires the cell means of two categorical variables, " *
+            "e.g. kronhomcs(0 + A & B | g), got $(lhs)",
+        ),
+    )
+    return StatsModels.width(first(facs))
+end
+
+function StatsModels.modelcols(t::StructuredReTerm{KroneckerHomCS}, d::NamedTuple)
+    return kronhomcs!(modelcols(t.term, d), _krondims(t.term.lhs))
+end
+
+"""
     rr(term::RandomEffectsTerm, k::Integer)
 
 Constrain the covariance matrix of the random effects in `term` to have rank at
@@ -425,6 +476,7 @@ for (f, C) in (
     (:ar1, :HetAR1),
     (:homtoep, :HomToep),
     (:toep, :HetToep),
+    (:kronhomcs, :KroneckerHomCS),
 )
     fstr = string(f)
     @eval begin

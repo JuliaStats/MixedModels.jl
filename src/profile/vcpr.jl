@@ -84,6 +84,7 @@ _vczeroθ(::HomAR1, ::ReMat, ::Integer) = [1]
 _vczeroθ(::HetAR1, ::ReMat, k::Integer) = [k]
 _vczeroθ(::HomToep, ::ReMat, ::Integer) = [1]
 _vczeroθ(::HetToep, ::ReMat, k::Integer) = [k]
+_vczeroθ(::KroneckerHomCS, ::ReMat, ::Integer) = [1]
 
 """
      profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T}

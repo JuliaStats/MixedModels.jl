@@ -118,6 +118,7 @@ export @formula,
     homar1,
     homcs,
     homtoep,
+    kronhomcs,
     homdiag,
     isfitted,
     islinear,
@@ -184,7 +185,7 @@ export savereplicates, restorereplicates, savedversion
 
 @compat public dataset, rePCA, PCA, opt_params, optimizers
 @compat public CovarianceStructure, Unstructured, ScaledIdentity, CompoundSymmetry
-@compat public Autoregressive, Toeplitz
+@compat public Autoregressive, Toeplitz, KroneckerHomCS
 
 """
     MixedModel

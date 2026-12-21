@@ -256,6 +256,11 @@ _covstruct_to_dict(cs::HomAR1) = Dict{String,Any}("type" => "HomAR1", "θ" => cs
 _covstruct_to_dict(cs::HetAR1) = Dict{String,Any}("type" => "HetAR1", "θ" => cs.θ)
 _covstruct_to_dict(cs::HomToep) = Dict{String,Any}("type" => "HomToep", "θ" => cs.θ)
 _covstruct_to_dict(cs::HetToep) = Dict{String,Any}("type" => "HetToep", "θ" => cs.θ)
+function _covstruct_to_dict(cs::KroneckerHomCS)
+    return Dict{String,Any}(
+        "type" => "KroneckerHomCS", "θ" => cs.θ, "n₁" => cs.n₁, "n₂" => cs.n₂
+    )
+end
 
 function _covstruct_from_dict(d::AbstractDict, ::Type{T}) where {T}
     type = d["type"]
@@ -268,6 +273,7 @@ function _covstruct_from_dict(d::AbstractDict, ::Type{T}) where {T}
     type == "HetAR1" && return HetAR1{T}(θ)
     type == "HomToep" && return HomToep{T}(θ)
     type == "HetToep" && return HetToep{T}(θ)
+    type == "KroneckerHomCS" && return KroneckerHomCS{T}(θ, d["n₁"], d["n₂"])
     throw(ArgumentError("unsupported covariance structure $type in saved replicates"))
 end
 

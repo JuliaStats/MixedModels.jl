@@ -238,6 +238,54 @@ function Toeplitz{T,Het}(S::Integer) where {T,Het}
     return Toeplitz{T,Het}(θ)
 end
 
+"""
+    KroneckerHomCS{T} <: CovarianceStructure{T}
+
+Kronecker product of two homogeneous compound-symmetric covariance matrices, for the
+cell-means random effects of a two-factor design, `kronhomcs(0 + A & B | g)`.
+
+With `n₁` levels of the first factor, `A`, and `n₂` levels of the second, `B`, the
+random effects are ordered with `A` varying fastest (as for `A & B` in StatsModels),
+and the covariance matrix is (relative to `σ²`)
+
+    λλ' = r² (R₂ ⊗ R₁),
+
+where `Rₖ` is the homogeneous compound-symmetric matrix of dimension `nₖ` with
+diagonal `vₖ = 1 + (nₖ - 2)cos(2αₖ)/nₖ` and off-diagonal `-2cos(2αₖ)/nₖ`.
+Equivalently, in the parameterization of [`CompoundSymmetry`](@ref),
+`Rₖ = aₖ²(I - J/nₖ) + gₖ²J/nₖ` with `aₖ = √2 cos(αₖ)` and `gₖ = √2 sin(αₖ)`, so that
+`Rₖ = I` at `αₖ = π/4`. The correlation along factor `k` is
+
+    ρₖ = (gₖ² - aₖ²) / ((nₖ - 1)aₖ² + gₖ²),
+
+which is `-1/(nₖ - 1)` at `αₖ = 0`, zero at `αₖ = π/4` and one at `αₖ = π/2`, and the
+correlation of two cells is the product of the correlations along the factors in which
+they differ. All cells have the variance `r² v₁ v₂` (relative to `σ²`).
+
+`θ = [r, α₁, α₂]`, with `λ = r (L₂ ⊗ L₁)` for the Cholesky factors `Lₖ` of the `Rₖ`.
+The overall scale, which is not identified separately for the two factors, is
+carried by `r` alone. The canonical region is `r ≥ 0`, `0 ≤ αₖ ≤ π/2`; both singular
+boundaries of each factor are at finite `αₖ`.
+
+The fields `n₁` and `n₂` are the numbers of levels of the factors and `H₁` and `H₂`
+are workspace for [`λpullback!`](@ref).
+"""
+struct KroneckerHomCS{T} <: CovarianceStructure{T}
+    θ::Vector{T}
+    n₁::Int
+    n₂::Int
+    H₁::Matrix{T}
+    H₂::Matrix{T}
+end
+
+function KroneckerHomCS{T}(θ::Vector{T}, n₁::Integer, n₂::Integer) where {T}
+    return KroneckerHomCS{T}(θ, n₁, n₂, zeros(T, n₁, n₁), zeros(T, n₂, n₂))
+end
+
+function KroneckerHomCS{T}(n₁::Integer, n₂::Integer) where {T}
+    return KroneckerHomCS{T}([one(T), T(π) / 4, T(π) / 4], n₁, n₂)
+end
+
 # number of leading standard-deviation parameters
 _nd(::Toeplitz{<:Any,Het}, S::Integer) where {Het} = Het ? S : 1
 
@@ -257,6 +305,7 @@ function initialθ(cs::Toeplitz{T}) where {T}
     nd = _nd(cs, S)
     return vcat(ones(T, nd), zeros(T, S - 1))
 end
+initialθ(::KroneckerHomCS{T}) where {T} = [one(T), T(π) / 4, T(π) / 4]
 
 lowerbd(cs::ScaledIdentity{T}) where {T} = zeros(T, 1)
 lowerbd(cs::HomCS{T}) where {T} = zeros(T, 2)
@@ -269,6 +318,7 @@ function lowerbd(cs::Toeplitz{T}) where {T}
     S = _toepS(cs, length(cs.θ))
     return vcat(zeros(T, _nd(cs, S)), fill(-T(π) / 2, S - 1))
 end
+lowerbd(::KroneckerHomCS{T}) where {T} = zeros(T, 3)
 
 """
     upperbd(cs::CovarianceStructure{T})
@@ -284,6 +334,7 @@ function upperbd(cs::Toeplitz{T}) where {T}
     S = _toepS(cs, length(cs.θ))
     return vcat(fill(T(Inf), _nd(cs, S)), fill(T(π) / 2, S - 1))
 end
+upperbd(::KroneckerHomCS{T}) where {T} = [T(Inf), T(π) / 2, T(π) / 2]
 
 """
     _corrsingular(cs::CovarianceStructure, θ::AbstractVector, tol)
@@ -319,6 +370,12 @@ _corrsingular(::Autoregressive, θ::AbstractVector, tol) = abs(cos(last(θ))) < 
 function _corrsingular(cs::Toeplitz, θ::AbstractVector, tol)
     S = _toepS(cs, length(θ))
     return abs(prod(cos, view(θ, (_nd(cs, S) + 1):length(θ)); init=one(eltype(θ)))) < tol
+end
+
+# The singular values of the factor of Rₖ in a Kronecker product of homogeneous
+# compound-symmetric matrices are √2|cos(αₖ)| and √2|sin(αₖ)|.
+function _corrsingular(::KroneckerHomCS, θ::AbstractVector, tol)
+    return any(α -> sqrt(2) * min(abs(cos(α)), abs(sin(α))) < tol, view(θ, 2:3))
 end
 
 """
@@ -486,6 +543,48 @@ function _cscholesky!(data::AbstractMatrix, v, c)
         s += abs2(m)
     end
     return data
+end
+
+# one step of the column recursion of `_cscholesky!`: the diagonal element `ℓ` and the
+# common subdiagonal element `m` of the current column, and the updated running sum `s`
+function _csstep(v, c, s)
+    ℓ = sqrt(max(v - s, zero(s)))
+    m = iszero(ℓ) ? zero(ℓ) : (c - s) / ℓ
+    return ℓ, m, s + abs2(m)
+end
+
+# the diagonal and off-diagonal of the factor Rₖ of a `KroneckerHomCS` and their
+# derivatives with respect to αₖ
+function _kroncs(α, n::Integer)
+    s, c = sincos(2 * α)
+    return 1 + (n - 2) * c / n, -2 * c / n, -2 * (n - 2) * s / n, 4 * s / n
+end
+
+function updateλ!(cs::KroneckerHomCS, λ::LowerTriangular, θ::AbstractVector)
+    data = λ.data
+    (; n₁, n₂) = cs
+    r = θ[1]
+    v₁, c₁ = _kroncs(θ[2], n₁)
+    v₂, c₂ = _kroncs(θ[3], n₂)
+    z = zero(eltype(data))
+    s₂ = zero(v₂)
+    for j₂ in 1:n₂
+        ℓ₂, m₂, s₂ = _csstep(v₂, c₂, s₂)
+        s₁ = zero(v₁)
+        for j₁ in 1:n₁
+            ℓ₁, m₁, s₁ = _csstep(v₁, c₁, s₁)
+            q = (j₂ - 1) * n₁ + j₁
+            for i₂ in j₂:n₂
+                f = r * (i₂ == j₂ ? ℓ₂ : m₂)
+                for i₁ in 1:n₁
+                    p = (i₂ - 1) * n₁ + i₁
+                    p < q && continue
+                    data[p, q] = i₁ < j₁ ? z : f * (i₁ == j₁ ? ℓ₁ : m₁)
+                end
+            end
+        end
+    end
+    return λ
 end
 
 """
@@ -658,6 +757,42 @@ function λpullback!(g::AbstractVector, cs::Toeplitz{<:Any,Het}, G::AbstractMatr
     return g
 end
 
+# With λ = r (L₂ ⊗ L₁), the gradient with respect to L₁ is r H₁ with
+# H₁[i₁, j₁] = Σ L₂[i₂, j₂] G[p, q] over the blocks, and likewise for L₂.
+function λpullback!(g::AbstractVector, cs::KroneckerHomCS, G::AbstractMatrix,
+    θ::AbstractVector)
+    (; n₁, n₂, H₁, H₂) = cs
+    r = θ[1]
+    v₁, c₁, dv₁, dc₁ = _kroncs(θ[2], n₁)
+    v₂, c₂, dv₂, dc₂ = _kroncs(θ[3], n₂)
+    fill!(H₁, 0)
+    fill!(H₂, 0)
+    gr = zero(eltype(g))
+    s₂ = zero(v₂)
+    for j₂ in 1:n₂
+        ℓ₂, m₂, s₂ = _csstep(v₂, c₂, s₂)
+        s₁ = zero(v₁)
+        for j₁ in 1:n₁
+            ℓ₁, m₁, s₁ = _csstep(v₁, c₁, s₁)
+            q = (j₂ - 1) * n₁ + j₁
+            for i₂ in j₂:n₂
+                L₂ = i₂ == j₂ ? ℓ₂ : m₂
+                for i₁ in j₁:n₁
+                    L₁ = i₁ == j₁ ? ℓ₁ : m₁
+                    Gpq = G[(i₂ - 1) * n₁ + i₁, q]
+                    H₁[i₁, j₁] += L₂ * Gpq
+                    H₂[i₂, j₂] += L₁ * Gpq
+                    gr += L₁ * L₂ * Gpq
+                end
+            end
+        end
+    end
+    g[1] = gr
+    g[2] = r * _cstangent(H₁, nothing, v₁, c₁, dv₁, dc₁)
+    g[3] = r * _cstangent(H₂, nothing, v₂, c₂, dv₂, dc₂)
+    return g
+end
+
 # the derivative of abs at x, taking the side given by the sign bit at zero
 _sgn(x) = signbit(x) ? -one(x) : one(x)
 
@@ -754,6 +889,17 @@ function canonicalize!(cs::Toeplitz)
     return cs
 end
 
+# λ depends on αₖ only through cos(2αₖ), which is even and of period π
+function canonicalize!(cs::KroneckerHomCS)
+    θ = cs.θ
+    θ[1] = abs(θ[1])
+    for k in 2:3
+        ψ = rem(abs(θ[k]), oftype(θ[k], π))
+        θ[k] = ψ > π / 2 ? oftype(ψ, π) - ψ : ψ
+    end
+    return cs
+end
+
 function LinearAlgebra.copy_oftype(::Unstructured, ::Type{T}) where {T}
     return Unstructured{T}()
 end
@@ -774,6 +920,10 @@ function LinearAlgebra.copy_oftype(cs::Toeplitz{<:Any,Het}, ::Type{T}) where {T,
     return Toeplitz{T,Het}(convert(Vector{T}, copy(cs.θ)))
 end
 
+function LinearAlgebra.copy_oftype(cs::KroneckerHomCS, ::Type{T}) where {T}
+    return KroneckerHomCS{T}(convert(Vector{T}, copy(cs.θ)), cs.n₁, cs.n₂)
+end
+
 # comparisons are deliberately agnostic to the element type so that, e.g.,
 # a bootstrap can be compared across a change in the stored precision
 Base.:(==)(::CovarianceStructure, ::CovarianceStructure) = false
@@ -788,6 +938,9 @@ function Base.:(==)(a::Autoregressive{<:Any,Het}, b::Autoregressive{<:Any,Het}) 
     return a.θ == b.θ
 end
 Base.:(==)(a::Toeplitz{<:Any,Het}, b::Toeplitz{<:Any,Het}) where {Het} = a.θ == b.θ
+function Base.:(==)(a::KroneckerHomCS, b::KroneckerHomCS)
+    return a.n₁ == b.n₁ && a.n₂ == b.n₂ && a.θ == b.θ
+end
 
 Base.isapprox(::CovarianceStructure, ::CovarianceStructure; kwargs...) = false
 Base.isapprox(::Unstructured, ::Unstructured; kwargs...) = true
@@ -808,4 +961,8 @@ function Base.isapprox(
     a::Toeplitz{<:Any,Het}, b::Toeplitz{<:Any,Het}; kwargs...
 ) where {Het}
     return isapprox(a.θ, b.θ; kwargs...)
+end
+
+function Base.isapprox(a::KroneckerHomCS, b::KroneckerHomCS; kwargs...)
+    return a.n₁ == b.n₁ && a.n₂ == b.n₂ && isapprox(a.θ, b.θ; kwargs...)
 end
