@@ -80,6 +80,8 @@ end
 _vczeroθ(::ScaledIdentity, ::ReMat, ::Integer) = [1]
 _vczeroθ(::HomCS, ::ReMat, ::Integer) = [1, 2]
 _vczeroθ(::HetCS, ::ReMat, k::Integer) = [k]
+_vczeroθ(::HomAR1, ::ReMat, ::Integer) = [1]
+_vczeroθ(::HetAR1, ::ReMat, k::Integer) = [k]
 
 """
      profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T}

@@ -280,6 +280,36 @@ See [`CompoundSymmetry`](@ref) for the parameterization.
 cs(x) = StructuredReTerm{HetCS}(x)
 
 """
+    homar1(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a homogeneous
+first-order autoregressive (AR(1)) structure: a common variance and correlation
+`ρ^|i - j|` between the `i`th and `j`th random effects.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `homar1(0 + time | subj)` with
+`time` a factor.
+
+See [`Autoregressive`](@ref) for the parameterization.
+"""
+homar1(x) = StructuredReTerm{HomAR1}(x)
+
+"""
+    ar1(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a
+(heterogeneous) first-order autoregressive (AR(1)) structure: per-coefficient
+variances and correlation `ρ^|i - j|` between the `i`th and `j`th random effects.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `ar1(0 + time | subj)` with
+`time` a factor.
+
+See [`Autoregressive`](@ref) for the parameterization.
+"""
+ar1(x) = StructuredReTerm{HetAR1}(x)
+
+"""
     rr(term::RandomEffectsTerm, k::Integer)
 
 Constrain the covariance matrix of the random effects in `term` to have rank at
@@ -361,6 +391,8 @@ for (f, C) in (
     (:homdiag, :ScaledIdentity),
     (:homcs, :HomCS),
     (:cs, :HetCS),
+    (:homar1, :HomAR1),
+    (:ar1, :HetAR1),
 )
     fstr = string(f)
     @eval begin

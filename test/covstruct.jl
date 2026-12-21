@@ -6,7 +6,8 @@ using StableRNGs
 using StatsModels
 using Test
 
-using MixedModels: CompoundSymmetry, ScaledIdentity, Unstructured
+using MixedModels: Autoregressive, CompoundSymmetry, HetAR1, HomAR1, ScaledIdentity
+using MixedModels: Unstructured, upperbd, _corrsingular
 using MixedModels: canonicalize!, initialθ, lowerbd, nθ, updateλ!, λpullback!
 using MixedModelsDatasets: dataset
 
@@ -509,5 +510,171 @@ end
         restoreoptsum!(m2, io)
         @test objective(m2) ≈ objective(m)
         @test m2.θ ≈ m.θ
+    end
+end
+
+function ar1_cov(d, φ)
+    S = length(d)
+    ρ = sin(φ)
+    return Diagonal(d) * [ρ^abs(i - j) for i in 1:S, j in 1:S] * Diagonal(d)
+end
+
+@testset "autoregressive" begin
+    mach = dataset(:machines)
+
+    @testset "updateλ! builds the correct factor" begin
+        for S in 2:5
+            λ = LowerTriangular(zeros(S, S))
+            rng = StableRNG(11 + S)
+            for _ in 1:25
+                d = (0.2 .+ rand(rng, S)) .* rand(rng, [-1, 1], S)
+                φ = 3 * randn(rng)
+                updateλ!(HetAR1{Float64}(S), λ, vcat(d, φ))
+                @test λ * λ' ≈ ar1_cov(abs.(d), φ)
+                updateλ!(HomAR1{Float64}(S), λ, [d[1], φ])
+                @test λ * λ' ≈ ar1_cov(fill(abs(d[1]), S), φ)
+            end
+        end
+        # ρ = ±1 at finite φ: finite, rank-1 factors
+        λ = LowerTriangular(zeros(4, 4))
+        for φ in (π / 2, -π / 2)
+            updateλ!(HetAR1{Float64}(4), λ, [1.0, 2.0, 0.5, 1.5, φ])
+            @test all(isfinite, λ)
+            @test rank(λ * λ'; atol=1e-8) == 1
+        end
+    end
+
+    @testset "λpullback! agrees with ForwardDiff" begin
+        for S in 2:6
+            rng = StableRNG(5 + S)
+            for _ in 1:10
+                G = randn(rng, S, S)
+                φ = 2 * randn(rng)
+                for (cs, θ) in (
+                    (HomAR1{Float64}(S), [randn(rng), φ]),
+                    (HetAR1{Float64}(S), vcat(randn(rng, S), φ)),
+                )
+                    g = similar(θ)
+                    @test λpullback!(g, cs, G, θ) ≈ fd_pullback(cs, S, G, θ)
+                end
+            end
+        end
+        # a zero standard deviation and ρ = 0 (powers of zero)
+        S = 4
+        G = randn(StableRNG(2), S, S)
+        cs = HetAR1{Float64}(S)
+        θ = [0.5, 0.0, 0.7, 0.9, 0.0]
+        g = similar(θ)
+        @test λpullback!(g, cs, G, θ) ≈ fd_pullback(cs, S, G, θ)
+        @test iszero(@allocated λpullback!(g, cs, G, θ))
+    end
+
+    @testset "canonicalize! preserves λλ' and enters the canonical region" begin
+        rng = StableRNG(3)
+        λ = LowerTriangular(zeros(4, 4))
+        λc = LowerTriangular(zeros(4, 4))
+        for cs in (HomAR1{Float64}(4), HetAR1{Float64}(4)), _ in 1:25
+            θ = vcat(randn(rng, nθ(cs) - 1), 10 * randn(rng))
+            copyto!(cs.θ, θ)
+            updateλ!(cs, λ, θ)
+            canonicalize!(cs)
+            updateλ!(cs, λc, cs.θ)
+            @test λ * λ' ≈ λc * λc'
+            @test all(lowerbd(cs) .≤ cs.θ .≤ upperbd(cs))
+            @test all(≥(0), diag(λc))
+        end
+    end
+
+    @testset "nθ, bounds, initialθ, singularity" begin
+        het = HetAR1{Float64}(3)
+        hom = HomAR1{Float64}(3)
+        @test nθ(het) == 4
+        @test nθ(hom) == 2
+        @test lowerbd(het) == [0, 0, 0, -π / 2]
+        @test upperbd(het) == [Inf, Inf, Inf, π / 2]
+        @test lowerbd(hom) == [0, -π / 2]
+        @test upperbd(hom) == [Inf, π / 2]
+        λ = LowerTriangular(zeros(3, 3))
+        for cs in (het, hom)
+            updateλ!(cs, λ, initialθ(cs))
+            @test λ ≈ I(3)
+        end
+        @test _corrsingular(hom, [1.0, π / 2 - 1e-8], 1e-5)
+        @test !_corrsingular(hom, [1.0, 1.2], 1e-5)
+    end
+
+    @testset "S = 1 and S = 2" begin
+        @test_throws ArgumentError LMM(
+            @formula(score ~ 1 + Machine + ar1(1 | Worker)), mach)
+        slp = dataset(:sleepstudy)
+        # for S = 2 there is a single correlation
+        m_ar = fit(LMM, @formula(reaction ~ 1 + days + ar1(1 + days | subj)), slp;
+            progress=false)
+        m_un = fit(LMM, @formula(reaction ~ 1 + days + (1 + days | subj)), slp;
+            progress=false)
+        @test objective(m_ar) ≈ objective(m_un) rtol = 1e-6
+        m_har = fit(LMM, @formula(reaction ~ 1 + days + homar1(1 + days | subj)), slp;
+            progress=false)
+        m_hcs = fit(LMM, @formula(reaction ~ 1 + days + homcs(1 + days | subj)), slp;
+            progress=false)
+        @test objective(m_har) ≈ objective(m_hcs) rtol = 1e-6
+    end
+
+    @testset "fits, show and the AR(1) pattern" begin
+        f = @formula(score ~ 1 + Machine + ar1(0 + Machine | Worker))
+        m = fit(LMM, f, mach; progress=false)
+        @test only(m.reterms).covstruct isa HetAR1{Float64}
+        @test sprint(show, MIME("text/plain"), formula(m).rhs[end]) ==
+              "ar1(0 + Machine | Worker)"
+        @test all(lowerbd(m) .≤ m.θ .≤ upperbd(m))
+        ρ = sin(last(m.θ))
+        λ = only(m.reterms).λ
+        Σ = λ * λ'
+        R = Σ ./ sqrt.(diag(Σ) * diag(Σ)')
+        @test R[2, 1] ≈ ρ
+        @test R[3, 2] ≈ ρ
+        @test R[3, 1] ≈ ρ^2
+        @test dof(m) == 3 + 4 + 1
+        # gradient-based optimizer reaches the same optimum
+        mg = fit(LMM, f, mach; progress=false, optimizer=:LD_LBFGS)
+        @test objective(mg) ≈ objective(m) atol = 1e-4
+        # homogeneous version is nested
+        mh = fit(LMM, @formula(score ~ 1 + Machine + homar1(0 + Machine | Worker)),
+            mach; progress=false)
+        @test objective(mh) ≥ objective(m) - 1e-6
+        @test dof(mh) == 3 + 2 + 1
+    end
+
+    @testset "profile respects the bounds of φ" begin
+        f = @formula(score ~ 1 + Machine + homar1(0 + Machine | Worker))
+        m = fit(LMM, f, mach; progress=false)
+        pr = profile(m)
+        rows = pr.tbl.p .== :θ2
+        φ = pr.tbl.θ2[rows]
+        @test all(-π / 2 .≤ φ .≤ π / 2)
+        @test issorted(pr.tbl.ζ[rows])
+        # a correlation near 1: the profile stops at the upper bound
+        simulate!(StableRNG(4), m; θ=[3.0, asin(0.999)])
+        refit!(m; progress=false)
+        pr = profile(m)
+        rows = pr.tbl.p .== :θ2
+        @test maximum(pr.tbl.θ2[rows]) ≤ π / 2
+    end
+
+    @testset "bootstrap and serialization" begin
+        f = @formula(score ~ 1 + Machine + ar1(0 + Machine | Worker))
+        m = fit(LMM, f, mach; progress=false)
+        boot = parametricbootstrap(StableRNG(1), 20, m; progress=false)
+        @test all(x -> x isa HetAR1{Float64}, boot.covstructs)
+        io = IOBuffer()
+        savereplicates(io, boot)
+        seekstart(io)
+        @test restorereplicates(io, m) == boot
+        io = IOBuffer()
+        saveoptsum(io, m)
+        m2 = LMM(f, mach)
+        seekstart(io)
+        restoreoptsum!(m2, io)
+        @test objective(m2) ≈ objective(m)
     end
 end

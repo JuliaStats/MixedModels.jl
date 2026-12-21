@@ -86,6 +86,7 @@ export @formula,
     VarCorr,
     aic,
     aicc,
+    ar1,
     bic,
     coef,
     coefnames,
@@ -114,6 +115,7 @@ export @formula,
     fnames,
     GHnorm,
     glmm,
+    homar1,
     homcs,
     homdiag,
     isfitted,
@@ -169,6 +171,7 @@ export @formula,
     stderror,
     stderror!,
     updateL!,
+    upperbd,
     varest,
     vcov,
     weights,
@@ -179,6 +182,7 @@ export savereplicates, restorereplicates, savedversion
 
 @compat public dataset, rePCA, PCA, opt_params, optimizers
 @compat public CovarianceStructure, Unstructured, ScaledIdentity, CompoundSymmetry
+@compat public Autoregressive
 
 """
     MixedModel

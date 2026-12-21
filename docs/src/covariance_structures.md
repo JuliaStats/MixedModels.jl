@@ -33,6 +33,8 @@ Wrapping the term in one of the functions below restricts $\Sigma$ to a structur
 | `homdiag` | scaled identity: independent random effects with a common variance | 1 |
 | `homcs` | homogeneous compound symmetry: a common variance and a common correlation | 2 |
 | `cs` | heterogeneous compound symmetry: separate variances and a common correlation | `S + 1` |
+| `homar1` | homogeneous first-order autoregressive: a common variance and correlations $\rho^{\lvert i-j\rvert}$ | 2 |
+| `ar1` | heterogeneous first-order autoregressive: separate variances and correlations $\rho^{\lvert i-j\rvert}$ | `S + 1` |
 | `rr` (with rank `k`) | reduced rank: rank at most `k` | `kS - k(k-1)/2` |
 
 A wrapper is applied to an individual term, as in `cs(1 + x | g)` or `rr(1 + x + y | g, 2)`, so different terms of the same model can have different structures.
@@ -177,6 +179,80 @@ DisplayAs.Text(ans) # hide
 For `S = 2`, heterogeneous compound symmetry is the same as an unstructured covariance matrix, as there is only one correlation.
 `cs` requires `S ≥ 2`.
 
+## Autoregressive: `homar1` and `ar1`
+
+[`homar1`](@ref) and [`ar1`](@ref) impose a first-order autoregressive (AR(1)) structure: the correlation of the $i$th and $j$th random effects is $\rho^{\lvert i-j\rvert}$, decaying with their distance.
+This is meant for random effects that are ordered and equally spaced, e.g. one random effect per level of a factor for time or position, as in `ar1(0 + time | subj)`.
+The order is that of the columns of the model matrix of the term, i.e. for a factor the order of its levels.
+
+The correlation is parameterized by an angle $\varphi$ with $\rho = \sin\varphi$, so that both singular boundaries $\rho = \pm 1$ are attained at finite values, $\varphi = \pm\pi/2$.
+The lower Cholesky factor $L_\varphi$ of the correlation matrix has a closed form, with $s = \sin\varphi$ and $c = \cos\varphi$:
+```math
+L_\varphi = \begin{bmatrix}
+1 & 0 & 0 \\
+s & c & 0 \\
+s^2 & sc & c
+\end{bmatrix},
+\qquad
+L_\varphi L_\varphi' = \begin{bmatrix}
+1 & \rho & \rho^2 \\
+\rho & 1 & \rho \\
+\rho^2 & \rho & 1
+\end{bmatrix}.
+```
+All columns but the first are scaled by $c$, so $L_\varphi L_\varphi'$ depends on $\varphi$ only through $\rho = \sin\varphi$.
+
+For `homar1`, $\theta = [d, \varphi]$ and $\lambda = d\,L_\varphi$, so that $\lambda\lambda' = d^2 L_\varphi L_\varphi'$.
+For `ar1`, $\theta = [d_1, \ldots, d_S, \varphi]$ and the rows of $L_\varphi$ are scaled by the $|d_i|$, as for `cs`:
+```math
+\lambda = \begin{bmatrix}
+|d_1| & 0 & 0 \\
+|d_2|s & |d_2|c & 0 \\
+|d_3|s^2 & |d_3|sc & |d_3|c
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+d_1^2 & \rho d_1 d_2 & \rho^2 d_1 d_3 \\
+\rho d_1 d_2 & d_2^2 & \rho d_2 d_3 \\
+\rho^2 d_1 d_3 & \rho d_2 d_3 & d_3^2
+\end{bmatrix}.
+```
+For `S = 2`, `ar1` is the same as an unstructured covariance matrix and `homar1` the same as `homcs`.
+Both require `S ≥ 2`.
+
+In the `sleepstudy` data, the reaction times of each subject were measured on 10 consecutive days.
+A random effect for each subject and day, with correlations that decay over the days, is an alternative to the usual random intercept and slope for `days`:
+```@example CovStruct
+using DataFrames
+sleepstudy = DataFrame(MixedModelsDatasets.dataset(:sleepstudy))
+sleepstudy.dayf = string.(sleepstudy.days)   # levels "0", …, "9" sort in the right order
+fm_har1 = fit(MixedModel, @formula(reaction ~ 1 + days + homar1(0 + dayf | subj)), sleepstudy)
+DisplayAs.Text(ans) # hide
+```
+```@example CovStruct
+fm_ar1 = fit(MixedModel, @formula(reaction ~ 1 + days + ar1(0 + dayf | subj)), sleepstudy)
+DisplayAs.Text(ans) # hide
+```
+The estimated correlation of two consecutive days is
+```@example CovStruct
+sin(last(fm_ar1.θ))
+```
+`homar1` is nested in `ar1`, and both can be compared with the model with a random intercept and slope by an information criterion:
+```@example CovStruct
+fm_slope = fit(MixedModel, @formula(reaction ~ 1 + days + (1 + days | subj)), sleepstudy)
+lrtest(fm_har1, fm_ar1)
+```
+```@example CovStruct
+DataFrame(; model=["homar1", "ar1", "1 + days"],
+          dof=dof.([fm_har1, fm_ar1, fm_slope]),
+          aic=aic.([fm_har1, fm_ar1, fm_slope]),
+          bic=bic.([fm_har1, fm_ar1, fm_slope]))
+```
+AIC prefers `ar1` to the random intercept and slope, while BIC, with its larger penalty for the 8 additional parameters, hardly distinguishes the two.
+
+With one observation per subject and day, the variance of the per-day random effects and the residual variance are distinguished only through the correlation structure.
+For short series or a correlation that is close to zero, the residual standard deviation may then be poorly determined.
+
 ## Reduced rank: `rr`
 
 [`rr`](@ref) restricts $\Sigma$ to rank at most `k`, which is given as the second argument, e.g. `rr(1 + x + y | g, 2)`.
@@ -227,7 +303,6 @@ MixedModels.rePCA(fm_max)
 Instead of removing random effects to arrive at a simpler model, the rank of $\Sigma$ can be reduced directly.
 We fit the models with ranks 1 to 4 for both terms:
 ```@example CovStruct
-using DataFrames
 fits = Dict(
     (ks, ki) => fit(MixedModel,
                     @eval(@formula(rt_trunc ~ 1 + spkr * prec * load +
@@ -262,6 +337,7 @@ Because $\lambda$ enters $\Sigma$ without absolute values or other kinks, gradie
 ## Comparing structures
 
 The structures are nested: `homdiag` is a special case of both `zerocorr` and `homcs`, `homcs` is a special case of `cs`, and `zerocorr` and `cs` are special cases of the unstructured covariance matrix.
+Likewise, `homdiag` is a special case of `homar1` (at $\rho = 0$), `homar1` of `ar1`, and `zerocorr` and `ar1` are special cases of the unstructured covariance matrix.
 Nested models can be compared with likelihood-ratio tests:
 ```@example CovStruct
 lrtest(fm_hd, fm_hcs, fm_cs, fm_un)
@@ -283,15 +359,18 @@ fm_cs1 = fit(MixedModel, @formula(score ~ 1 + Machine + cs(1 + Machine | Worker)
 objective(fm_cs), objective(fm_cs1)
 ```
 The assumptions of common variances and correlations are most natural when the random effects are on comparable scales, e.g. one random effect for each level of a factor as above.
+For `ar1` and `homar1`, the order of the random effects matters as well.
 
 ## Parameters, singular fits and inference
 
 For the structured forms, the parameter vector $\theta$, as reported by `m.θ`, in the `fitlog` of the `optsum`, in profiles and in the bootstrap, holds the parameters of the structure described above, not the elements of $\lambda$.
 The optimization is unconstrained, followed by a mapping of $\theta$ into a canonical region, given by `lowerbd(m)`, without changing $\Sigma$: all parameters are non-negative, except for $b$ in `cs`, which is at least $-1/S$.
 For `rr`, $\theta$ consists of the elements of $\lambda$, as for unstructured terms, and only the diagonal elements of $\lambda$ are non-negative.
+For `ar1` and `homar1`, the angle $\varphi$ is also bounded above: $-\pi/2 \le \varphi \le \pi/2$, as given by `lowerbd(m)` and [`upperbd`](@ref)`(m)`.
 
 A fit is singular if $\theta$ is on the boundary of the canonical region, e.g. a zero variance or a common correlation of $-1/(S-1)$.
 For `cs`, a correlation of $1$ is attained only as $b$ goes to infinity, so [`issingular`](@ref) considers such a term singular when the smallest singular value of the Cholesky factor of its correlation matrix is less than `optsum.xtol_zero_abs`.
+For `ar1` and `homar1`, a correlation of $1$ is attained at the upper bound $\varphi = \pi/2$, and such a term is considered singular when $\cos\varphi = \sqrt{1 - \rho^2}$, the smallest diagonal element of $L_\varphi$, is less than `optsum.xtol_zero_abs`.
 
 Models with structured covariances support profiling (`profile`), the parametric bootstrap (`parametricbootstrap`) and generalized linear mixed models.
 
@@ -300,6 +379,8 @@ Models with structured covariances support profiling (`profile`), the parametric
 - A term with a structured covariance other than `zerocorr` and `rr` may not share its grouping factor with another random-effects term, as terms with the same grouping factor are otherwise combined into one term; such a model raises an error.
   `zerocorr` and `rr` terms are combined with the other terms as usual, keeping their structure as a diagonal block of the combined $\lambda$.
 - The wrappers cannot be nested, e.g. `zerocorr(cs(lhs | g))` raises an error.
+- In particular, a random intercept cannot be combined with an `ar1` term for the same grouping factor, as in `(1 | subj) + ar1(0 + time | subj)`.
+  A copy of the grouping variable under another name, e.g. `subj2`, avoids the combination of the terms.
 - For a scalar term (`S = 1`), `homdiag` and `rr` make no difference.
 - For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop short of the optimum, especially when the common correlation is large or a variance is estimated as zero.
   A gradient-based optimizer, e.g. `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum and is faster, but the objective of such models can have several local optima (differing in which variances are estimated as zero), and neither optimizer finds the best one in every case.
@@ -307,7 +388,7 @@ Models with structured covariances support profiling (`profile`), the parametric
 
 ## Implementation
 
-Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag` and [`CompoundSymmetry`](@ref) for `homcs` and `cs`.
+Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag`, [`CompoundSymmetry`](@ref) for `homcs` and `cs` and [`Autoregressive`](@ref) for `homar1` and `ar1`.
 
 ### From $\theta$ to $\lambda$
 
@@ -318,6 +399,7 @@ For the other structures, the current $\theta$ is stored in the structure itself
 - for `homcs` and `cs`, $\lambda$ is the lower Cholesky factor of the compound-symmetric matrix $\lambda\lambda'$.
   Each column of this factor is constant below the diagonal, so it is computed by a recursion that takes $O(S)$ operations per column rather than by a general Cholesky factorization.
   For `cs`, the factor of the correlation matrix $R$ is computed first and its $i$th row is then scaled by $|d_i|$.
+- for `homar1` and `ar1`, $\lambda$ is the closed-form factor $L_\varphi$ above, scaled by $d$ or with its $i$th row scaled by $|d_i|$.
 
 The rest of the evaluation of the objective uses only $\lambda$, so it is the same as for an unstructured term with the same `S` and costs about the same.
 A structured term reduces the number of parameters that the optimizer has to search over, not the cost of evaluating the objective.
@@ -334,6 +416,7 @@ Using the absolute value of $d_i$ keeps all the correlations of a `cs` term equa
 If $\lambda$ were scaled by $d_i$ itself, a negative $d_i$ would change the sign of all correlations involving the $i$th random effect, and for `S ≥ 3` the optimizer could leave the compound-symmetric family.
 
 After the optimization, $\theta$ is mapped into the canonical region given by `lowerbd(m)` without changing $\Sigma$: $a$, $g$ and the $d_i$ are replaced by their absolute values and a value of $b$ below $-1/S$ is reflected about $-1/S$.
+For `homar1` and `ar1`, $\varphi$ is mapped into $[-\pi/2, \pi/2]$ without changing $\sin\varphi$.
 This is the counterpart of flipping the signs of the columns of $\lambda$ with a negative diagonal element for unstructured terms.
 Afterwards, as for unstructured terms, parameters with a lower bound of $0$ (but not $b$) that are smaller than `optsum.xtol_zero_abs` are set to zero if this increases the objective by at most `optsum.ftol_zero_abs`.
 
@@ -361,3 +444,4 @@ The derivative-free optimizer remains the default because the objective of `cs` 
 Profiles are computed over the structure's parameters, so a `cs` term has a profile for each $d_i$ and for $b$, not for the elements of $\lambda$ or for $\rho$ directly.
 When the correlation is close to 1, the profile for $b$ levels off, as larger values of $b$ change $\rho$ only slightly.
 Points from this level stretch are left out of the splines used to interpolate the profile, so that the splines remain monotone.
+The profile for the angle $\varphi$ of an `ar1` or `homar1` term stops at the bounds $\pm\pi/2$.

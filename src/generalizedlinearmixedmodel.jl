@@ -592,6 +592,13 @@ unconstrained optimization with post-fit canonicalization.
 """
 lowerbd(m::GeneralizedLinearMixedModel) = lowerbd(m.LMM)
 
+"""
+    upperbd(m::GeneralizedLinearMixedModel)
+
+Return the vector of _canonical_ upper bounds on the parameters, `θ`.
+"""
+upperbd(m::GeneralizedLinearMixedModel) = upperbd(m.LMM)
+
 # Base.Fix1 doesn't forward kwargs
 function objective!(m::GeneralizedLinearMixedModel; fast=false, kwargs...)
     return x -> _objective!(m, x, Val(fast); kwargs...)

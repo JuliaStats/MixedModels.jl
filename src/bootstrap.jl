@@ -252,6 +252,8 @@ function _covstruct_to_dict(cs::ScaledIdentity)
 end
 _covstruct_to_dict(cs::HomCS) = Dict{String,Any}("type" => "HomCS", "θ" => cs.θ)
 _covstruct_to_dict(cs::HetCS) = Dict{String,Any}("type" => "HetCS", "θ" => cs.θ)
+_covstruct_to_dict(cs::HomAR1) = Dict{String,Any}("type" => "HomAR1", "θ" => cs.θ)
+_covstruct_to_dict(cs::HetAR1) = Dict{String,Any}("type" => "HetAR1", "θ" => cs.θ)
 
 function _covstruct_from_dict(d::AbstractDict, ::Type{T}) where {T}
     type = d["type"]
@@ -260,6 +262,8 @@ function _covstruct_from_dict(d::AbstractDict, ::Type{T}) where {T}
     type == "ScaledIdentity" && return ScaledIdentity{T}(θ)
     type == "HomCS" && return HomCS{T}(θ)
     type == "HetCS" && return HetCS{T}(θ)
+    type == "HomAR1" && return HomAR1{T}(θ)
+    type == "HetAR1" && return HetAR1{T}(θ)
     throw(ArgumentError("unsupported covariance structure $type in saved replicates"))
 end
 

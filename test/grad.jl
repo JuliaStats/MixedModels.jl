@@ -566,6 +566,8 @@ end
         (:kb07, @formula(rt_trunc ~ 1 + spkr + prec + load +
                                     rr(1 + spkr + prec + load | subj, 2) +
                                     rr(1 + spkr + prec + load | item, 1))),
+        (:machines, @formula(score ~ 1 + Machine + ar1(0 + Machine | Worker))),
+        (:machines, @formula(score ~ 1 + Machine + homar1(0 + Machine | Worker))),
     )
     @testset "vs ForwardDiff $(i) $(REML ? "REML" : "ML")" for (i, (dsnm, f)) in
                                                                 enumerate(forms),

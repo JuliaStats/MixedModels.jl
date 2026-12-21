@@ -47,6 +47,7 @@ function profileθj!(
     θ = copy(final)
     osj = optsum
     lbj = lowerbd(m)[j]
+    ubj = upperbd(m)[j]   # finite for, e.g., the angle of an autoregressive term
     if length(θ) > 1      # set up the conditional optimization problem
         notj = deleteat!(collect(axes(final, 1)), j)
         # With θ[j] held fixed, flipping the sign of a column of λ is no longer a symmetry
@@ -100,21 +101,23 @@ function profileθj!(
     end
     ζold = zero(T)
     copyto!(θ, final)
-    θ[j] += δj
-    while (ζold < threshold) && (length(tbl) < 120)
+    θ[j] = min(ubj, θ[j] + δj)
+    # increasing values of θ[j], unless the estimate is on the upper bound
+    while θj < ubj && (ζold < threshold) && (length(tbl) < 120)
         # a saturating objective (e.g. the correlation parameter of a
         # heterogeneous compound-symmetric term as ρ → 1) drives θ[j] off to
         # infinity via the growing steps below; stop cleanly at the asymptote
         isfinite(θ[j]) || break
         ζ = _ζ(profileobj!(obj, m, θ, osj), fmin, false, sym, θ[j])
         push!(tbl, merge(pnm, mkrow!(tc, m, ζ)))
+        θ[j] == ubj && break
         Δζ = ζ - ζold
         ζold = ζ
         # negligible change in ζ means the profile has flattened out; further
         # steps would only inflate θ[j] without adding information
         abs(Δζ) < (threshold * eps(T)^(1//4)) && break
         δj = _nextstep(δj, Δζ, inv(T(2)))
-        θ[j] += δj
+        θ[j] = min(ubj, θ[j] + δj)
     end
     append!(val.tbl, tbl)
     updateL!(setθ!(m, final))

@@ -135,6 +135,52 @@ function CompoundSymmetry{T,Het}(S::Integer) where {T,Het}
     return CompoundSymmetry{T,Het}(θ)
 end
 
+"""
+    Autoregressive{T,Het} <: CovarianceStructure{T}
+
+First-order autoregressive (AR(1)) covariance structure, homogeneous
+(`Het == false`) or heterogeneous (`Het == true`) in the variances.
+
+The correlation of the `i`th and `j`th random effects is `ρ^|i - j|`, so the
+random effects are taken to be ordered and equally spaced, e.g. one random
+effect for each level of an ordered factor.
+
+The correlation is parameterized by an angle `φ` with `ρ = sin(φ)`.
+The lower Cholesky factor `L` of the correlation matrix is then
+
+    L[i, 1] = sin(φ)^(i - 1),    L[i, j] = cos(φ) sin(φ)^(i - j)  for 2 ≤ j ≤ i,
+
+and `LL'` depends on `φ` only through `sin(φ)`, as all columns but the first
+are scaled by `cos(φ)`. As `φ` ranges over `ℝ`, `ρ` covers `[-1, 1]` with both
+singular boundaries `ρ = ±1` attained at the finite values `φ = ±π/2`.
+The canonical region for `φ` is `[-π/2, π/2]`, in which `L` has a non-negative
+diagonal.
+
+# Homogeneous case (`HomAR1`)
+
+`θ = [d, φ]` and `λ = d L`, so that all variances equal `d²` (relative to `σ²`).
+The canonical region is `d ≥ 0, -π/2 ≤ φ ≤ π/2`.
+
+# Heterogeneous case (`HetAR1`)
+
+`θ = [d₁, …, d_S, φ]` and `λ = Diagonal(abs.(d)) L`, so that `λλ' = D R D`
+with `D = Diagonal(d)` and `R[i, j] = ρ^|i - j|`. As for [`CompoundSymmetry`](@ref),
+the absolute values keep a negative `dᵢ` from changing the sign of the
+correlations of the `i`th random effect. The canonical region is
+`dᵢ ≥ 0, -π/2 ≤ φ ≤ π/2`.
+"""
+struct Autoregressive{T,Het} <: CovarianceStructure{T}
+    θ::Vector{T}
+end
+
+const HomAR1{T} = Autoregressive{T,false}
+const HetAR1{T} = Autoregressive{T,true}
+
+function Autoregressive{T,Het}(S::Integer) where {T,Het}
+    θ = Het ? vcat(ones(T, Int(S)), zero(T)) : [one(T), zero(T)]
+    return Autoregressive{T,Het}(θ)
+end
+
 nθ(cs::CovarianceStructure) = length(cs.θ)
 
 """
@@ -145,6 +191,7 @@ Return the initial value of `θ` for `cs`, chosen such that `λλ' = I`.
 initialθ(cs::ScaledIdentity{T}) where {T} = ones(T, 1)
 initialθ(cs::HomCS{T}) where {T} = ones(T, 2)
 initialθ(cs::HetCS{T}) where {T} = vcat(ones(T, length(cs.θ) - 1), zero(T))
+initialθ(cs::Autoregressive{T}) where {T} = vcat(ones(T, length(cs.θ) - 1), zero(T))
 
 lowerbd(cs::ScaledIdentity{T}) where {T} = zeros(T, 1)
 lowerbd(cs::HomCS{T}) where {T} = zeros(T, 2)
@@ -152,16 +199,18 @@ function lowerbd(cs::HetCS{T}) where {T}
     S = length(cs.θ) - 1
     return vcat(zeros(T, S), -inv(T(S)))
 end
+lowerbd(cs::Autoregressive{T}) where {T} = vcat(zeros(T, length(cs.θ) - 1), -T(π) / 2)
 
 """
     upperbd(cs::CovarianceStructure{T})
 
 Return the elementwise upper bounds of the canonical region for `θ`.
 
-Currently `+Inf` for all implemented structures; provided as a seam for future
-structures with bounded parameters (e.g. autoregressive correlations).
+`+Inf` except for the angle `φ` of an [`Autoregressive`](@ref) structure, which
+is at most `π/2`.
 """
 upperbd(cs::CovarianceStructure{T}) where {T} = fill(T(Inf), nθ(cs))
+upperbd(cs::Autoregressive{T}) where {T} = vcat(fill(T(Inf), length(cs.θ) - 1), T(π) / 2)
 
 """
     _corrsingular(cs::CovarianceStructure, θ::AbstractVector, tol)
@@ -185,6 +234,12 @@ function _corrsingular(::HetCS, θ::AbstractVector, tol)
     # and (1 + Sc)/(1 + c); the latter vanishes at the lower bound b = -1/S
     return inv(1 + c) < abs2(tol)
 end
+
+# For an AR(1) structure, ρ = 1 is attained at the upper bound φ = π/2, which the
+# comparison with `lowerbd` does not detect. As for the diagonal elements of an
+# unstructured λ, the term is considered singular when the smallest diagonal element
+# of the factor of the correlation matrix, |cos(φ)| = √(1 - ρ²), is less than `tol`.
+_corrsingular(::Autoregressive, θ::AbstractVector, tol) = abs(cos(last(θ))) < tol
 
 """
     _anycorrsingular(covstructs, nθs, θ, tol)
@@ -236,6 +291,25 @@ function updateλ!(::HetCS, λ::LowerTriangular, θ::AbstractVector)
     # leave the compound-symmetric family (mixed-sign correlations) for S ≥ 3
     for j in 1:S, i in j:S
         data[i, j] *= abs(θ[i])
+    end
+    return λ
+end
+
+function updateλ!(::Autoregressive{<:Any,Het}, λ::LowerTriangular,
+    θ::AbstractVector) where {Het}
+    data = λ.data
+    S = size(data, 1)
+    s, c = sincos(last(θ))
+    for j in 1:S
+        v = isone(j) ? one(s) : c
+        for i in j:S
+            data[i, j] = v
+            v *= s
+        end
+    end
+    # see the HetCS method for the absolute values
+    for j in 1:S, i in j:S
+        data[i, j] *= Het ? abs(θ[i]) : first(θ)
     end
     return λ
 end
@@ -323,6 +397,39 @@ function λpullback!(g::AbstractVector, ::HetCS, G::AbstractMatrix, θ::Abstract
     return g
 end
 
+function λpullback!(g::AbstractVector, ::Autoregressive{<:Any,Het}, G::AbstractMatrix,
+    θ::AbstractVector) where {Het}
+    S = size(G, 1)
+    s, c = sincos(last(θ))
+    nd = Het ? S : 1
+    for i in 1:nd
+        g[i] = zero(eltype(g))
+    end
+    gφ = zero(eltype(g))
+    for j in 1:S
+        # L[i, j] = a sⁱ⁻ʲ with a = 1 for j = 1 and a = c otherwise
+        a, da = isone(j) ? (one(s), zero(s)) : (c, -s)
+        p = one(s)      # sᵏ, k = i - j
+        q = zero(s)     # k sᵏ⁻¹, the derivative of sᵏ with respect to s
+        for i in j:S
+            L = a * p
+            dL = da * p + a * c * q
+            Gij = G[i, j]
+            if Het
+                g[i] += _sgn(θ[i]) * Gij * L
+                gφ += abs(θ[i]) * Gij * dL
+            else
+                g[1] += Gij * L
+                gφ += first(θ) * Gij * dL
+            end
+            q = q * s + p
+            p *= s
+        end
+    end
+    g[nd + 1] = gφ
+    return g
+end
+
 # the derivative of abs at x, taking the side given by the sign bit at zero
 _sgn(x) = signbit(x) ? -one(x) : one(x)
 
@@ -384,6 +491,28 @@ function canonicalize!(cs::HetCS)
     return cs
 end
 
+function canonicalize!(cs::Autoregressive)
+    θ = cs.θ
+    for i in 1:(length(θ) - 1)
+        θ[i] = abs(θ[i])
+    end
+    θ[end] = _canonicalangle(θ[end])
+    return cs
+end
+
+"""
+    _canonicalangle(φ)
+
+Return the angle in `[-π/2, π/2]` with the same sine as `φ`.
+"""
+function _canonicalangle(φ)
+    ψ = rem2pi(φ, RoundNearest)     # in [-π, π]
+    halfπ = oftype(ψ, π) / 2
+    ψ > halfπ && return oftype(ψ, π) - ψ
+    ψ < -halfπ && return -oftype(ψ, π) - ψ
+    return ψ
+end
+
 function LinearAlgebra.copy_oftype(::Unstructured, ::Type{T}) where {T}
     return Unstructured{T}()
 end
@@ -396,6 +525,10 @@ function LinearAlgebra.copy_oftype(cs::CompoundSymmetry{<:Any,Het}, ::Type{T}) w
     return CompoundSymmetry{T,Het}(convert(Vector{T}, copy(cs.θ)))
 end
 
+function LinearAlgebra.copy_oftype(cs::Autoregressive{<:Any,Het}, ::Type{T}) where {T,Het}
+    return Autoregressive{T,Het}(convert(Vector{T}, copy(cs.θ)))
+end
+
 # comparisons are deliberately agnostic to the element type so that, e.g.,
 # a bootstrap can be compared across a change in the stored precision
 Base.:(==)(::CovarianceStructure, ::CovarianceStructure) = false
@@ -406,6 +539,9 @@ function Base.:(==)(
 ) where {Het}
     return a.θ == b.θ
 end
+function Base.:(==)(a::Autoregressive{<:Any,Het}, b::Autoregressive{<:Any,Het}) where {Het}
+    return a.θ == b.θ
+end
 
 Base.isapprox(::CovarianceStructure, ::CovarianceStructure; kwargs...) = false
 Base.isapprox(::Unstructured, ::Unstructured; kwargs...) = true
@@ -414,6 +550,11 @@ function Base.isapprox(a::ScaledIdentity, b::ScaledIdentity; kwargs...)
 end
 function Base.isapprox(
     a::CompoundSymmetry{<:Any,Het}, b::CompoundSymmetry{<:Any,Het}; kwargs...
+) where {Het}
+    return isapprox(a.θ, b.θ; kwargs...)
+end
+function Base.isapprox(
+    a::Autoregressive{<:Any,Het}, b::Autoregressive{<:Any,Het}; kwargs...
 ) where {Het}
     return isapprox(a.θ, b.θ; kwargs...)
 end

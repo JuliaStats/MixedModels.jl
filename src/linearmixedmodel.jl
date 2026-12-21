@@ -1097,6 +1097,18 @@ function lowerbd(m::LinearMixedModel{T}) where {T}
     return reduce(vcat, lowerbd.(m.reterms))
 end
 
+"""
+    upperbd(m::LinearMixedModel)
+
+Return the vector of upper bounds on the canonical region for the covariance parameters.
+
+These are `+Inf` except for bounded parameters of structured covariances, e.g. the angle
+of an autoregressive term.
+"""
+function upperbd(m::LinearMixedModel{T}) where {T}
+    return reduce(vcat, upperbd.(m.reterms))
+end
+
 # entries are (index of term, row of λ, column of λ) for each element of θ;
 # for terms with a non-trivial covariance structure the θ elements do not
 # correspond to entries of λ and the sentinel (k, 0, 0) is stored instead

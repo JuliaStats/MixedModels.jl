@@ -284,6 +284,19 @@ end
 _lowerbd(cs::CovarianceStructure, ::ReMat) = lowerbd(cs)
 
 """
+    upperbd(A::ReMat{T})
+
+Return the vector of _canonical_ upper bounds on the parameters `θ` associated with `A`.
+
+These are `+Inf` except for bounded parameters of a structured covariance, e.g.
+the angle of an [`Autoregressive`](@ref) structure.
+"""
+upperbd(A::ReMat) = _upperbd(A.covstruct, A)
+
+_upperbd(::Unstructured, A::ReMat{T}) where {T} = fill(T(Inf), length(A.inds))
+_upperbd(cs::CovarianceStructure, ::ReMat) = upperbd(cs)
+
+"""
     initialθ(A::ReMat{T})
 
 Return the initial value of the parameters `θ` associated with `A`, chosen
@@ -1109,10 +1122,15 @@ function structure!(A::ReMat{T,S}, ::Type{ScaledIdentity}) where {T,S}
     return A
 end
 
-function structure!(A::ReMat{T,S}, ::Type{C}) where {T,S,C<:CompoundSymmetry}
+_structurename(::Type{<:CompoundSymmetry}) = "compound symmetry"
+_structurename(::Type{<:Autoregressive}) = "an autoregressive structure"
+
+function structure!(
+    A::ReMat{T,S}, ::Type{C}
+) where {T,S,C<:Union{CompoundSymmetry,Autoregressive}}
     S > 1 || throw(
         ArgumentError(
-            "compound symmetry requires at least two random effects per level; " *
+            "$(_structurename(C)) requires at least two random effects per level; " *
             "drop the wrapper for scalar random-effects terms",
         ),
     )
