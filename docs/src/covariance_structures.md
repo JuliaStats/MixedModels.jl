@@ -437,7 +437,8 @@ Models with structured covariances support profiling (`profile`), the parametric
   A gradient-based optimizer, e.g. `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum and is faster, but the objective of such models can have several local optima (differing in which variances are estimated as zero), and neither optimizer finds the best one in every case.
   Comparing the objectives of fits with both is cheap insurance.
 - The same holds for `toep` and `homtoep` terms, whose likelihood can also have several local optima.
-  For profiles, the conditional fits for the fixed effects can then jump between local optima, which makes the profile non-monotone and `profile` fail.
+  For profiles, the conditional fits for the fixed effects can then jump between local optima, which makes the profile non-monotone.
+  `profile` then skips the splines for the affected coefficient with a warning, and `confint` reports `NaN` limits for it.
 
 ## Implementation
 

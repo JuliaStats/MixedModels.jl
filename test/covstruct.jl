@@ -841,6 +841,14 @@ end
         end
         f = @formula(score ~ 1 + Machine + homtoep(0 + Machine | Worker))
         m = fit(LMM, f, mach; progress=false)
+        # the β profile that jumps between optima loses its splines but does not abort
+        pr = @test_logs (:warn, r"ζ is not strictly increasing") match_mode = :any profile(
+            m
+        )
+        ci = confint(pr)
+        par, lower = collect(ci.par), collect(ci.lower)
+        @test any(isnan, lower)
+        @test isfinite(lower[findfirst(==(:β1), par)])
         boot = parametricbootstrap(StableRNG(1), 20, m; progress=false)
         @test all(x -> x isa HomToep{Float64}, boot.covstructs)
         io = IOBuffer()
