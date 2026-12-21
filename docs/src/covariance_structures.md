@@ -35,6 +35,8 @@ Wrapping the term in one of the functions below restricts $\Sigma$ to a structur
 | `cs` | heterogeneous compound symmetry: separate variances and a common correlation | `S + 1` |
 | `homar1` | homogeneous first-order autoregressive: a common variance and correlations $\rho^{\lvert i-j\rvert}$ | 2 |
 | `ar1` | heterogeneous first-order autoregressive: separate variances and correlations $\rho^{\lvert i-j\rvert}$ | `S + 1` |
+| `homtoep` | homogeneous Toeplitz: a common variance and correlations that depend only on $\lvert i-j\rvert$ | `S` |
+| `toep` | heterogeneous Toeplitz: separate variances and correlations that depend only on $\lvert i-j\rvert$ | `2S - 1` |
 | `rr` (with rank `k`) | reduced rank: rank at most `k` | `kS - k(k-1)/2` |
 
 A wrapper is applied to an individual term, as in `cs(1 + x | g)` or `rr(1 + x + y | g, 2)`, so different terms of the same model can have different structures.
@@ -253,6 +255,53 @@ AIC prefers `ar1` to the random intercept and slope, while BIC, with its larger 
 With one observation per subject and day, the variance of the per-day random effects and the residual variance are distinguished only through the correlation structure.
 For short series or a correlation that is close to zero, the residual standard deviation may then be poorly determined.
 
+## Toeplitz: `homtoep` and `toep`
+
+[`homtoep`](@ref) and [`toep`](@ref) generalize the AR(1) structures: the correlation of the $i$th and $j$th random effects is $r_{\lvert i-j\rvert}$, an arbitrary function of the distance $\lvert i-j\rvert$, with $S - 1$ free correlations $r_1, \ldots, r_{S-1}$.
+As for AR(1), the random effects are taken to be ordered and equally spaced.
+
+Not every sequence $r_1, \ldots, r_{S-1}$ gives a positive-definite correlation matrix.
+Instead, the correlations are parameterized by the *partial autocorrelations* $\pi_1, \ldots, \pi_{S-1}$: $\pi_h$ is the correlation of two random effects at distance $h$ given the $h - 1$ random effects between them.
+Any $\pi_h \in (-1, 1)$ give a positive-definite Toeplitz correlation matrix and every such matrix arises in this way.
+As for AR(1), each $\pi_h$ is the sine of an angle, $\pi_h = \sin\varphi_h$, so the canonical region is the box $-\pi/2 \le \varphi_h \le \pi/2$, and $\lvert\pi_h\rvert = 1$, which makes the correlation matrix singular with rank $h$, is attained at finite values.
+For `S = 3`, with $s_h = \sin\varphi_h$ and $c_h = \cos\varphi_h$, the Cholesky factor of the correlation matrix and the correlation matrix are
+```math
+L_\varphi = \begin{bmatrix}
+1 & 0 & 0 \\
+s_1 & c_1 & 0 \\
+s_1^2(1 - s_2) + s_2 & s_1(1 - s_2)c_1 & c_1 c_2
+\end{bmatrix},
+\qquad
+L_\varphi L_\varphi' = \begin{bmatrix}
+1 & r_1 & r_2 \\
+r_1 & 1 & r_1 \\
+r_2 & r_1 & 1
+\end{bmatrix},
+```
+with $r_1 = \pi_1$ and $r_2 = \pi_1^2 + \pi_2(1 - \pi_1^2)$.
+In general, $L_\varphi$ is computed from the Durbin–Levinson recursion, which gives the coefficients of the autoregressions of each random effect on the preceding ones, without square roots or divisions, so it is finite and smooth for all $\varphi$.
+
+For `homtoep`, $\theta = [d, \varphi_1, \ldots, \varphi_{S-1}]$ and $\lambda = d\,L_\varphi$; for `toep`, $\theta = [d_1, \ldots, d_S, \varphi_1, \ldots, \varphi_{S-1}]$ and the $i$th row of $L_\varphi$ is scaled by $|d_i|$:
+```math
+\lambda\lambda' = \begin{bmatrix}
+d_1^2 & r_1 d_1 d_2 & r_2 d_1 d_3 \\
+r_1 d_1 d_2 & d_2^2 & r_1 d_2 d_3 \\
+r_2 d_1 d_3 & r_1 d_2 d_3 & d_3^2
+\end{bmatrix}.
+```
+The AR(1) structure is the special case $\varphi_2 = \cdots = \varphi_{S-1} = 0$, i.e. no partial autocorrelation beyond distance 1, and a compound-symmetric correlation matrix is also Toeplitz.
+For `S = 2`, `toep` is the same as an unstructured covariance matrix and `homtoep` the same as `homcs`.
+
+For the `sleepstudy` data, `toep` has 8 more parameters than `ar1`.
+For terms with many random effects such as this one, the default derivative-free optimizer can stop well short of the optimum of a `toep` model, here even at a worse value of the objective than the optimum of the nested `ar1` model.
+A gradient-based optimizer is faster and more reliable:
+```@example CovStruct
+fm_toep = fit(MixedModel, @formula(reaction ~ 1 + days + toep(0 + dayf | subj)), sleepstudy;
+              optimizer=:LD_LBFGS)
+lrtest(fm_ar1, fm_toep)
+```
+The additional partial autocorrelations do not improve the fit significantly, so the simpler AR(1) structure is adequate for these data.
+
 ## Reduced rank: `rr`
 
 [`rr`](@ref) restricts $\Sigma$ to rank at most `k`, which is given as the second argument, e.g. `rr(1 + x + y | g, 2)`.
@@ -338,6 +387,7 @@ Because $\lambda$ enters $\Sigma$ without absolute values or other kinks, gradie
 
 The structures are nested: `homdiag` is a special case of both `zerocorr` and `homcs`, `homcs` is a special case of `cs`, and `zerocorr` and `cs` are special cases of the unstructured covariance matrix.
 Likewise, `homdiag` is a special case of `homar1` (at $\rho = 0$), `homar1` of `ar1`, and `zerocorr` and `ar1` are special cases of the unstructured covariance matrix.
+`homar1` and `homcs` are special cases of `homtoep`, `ar1` and `cs` of `toep`, `homtoep` of `toep`, and `toep` of the unstructured covariance matrix.
 Nested models can be compared with likelihood-ratio tests:
 ```@example CovStruct
 lrtest(fm_hd, fm_hcs, fm_cs, fm_un)
@@ -359,18 +409,19 @@ fm_cs1 = fit(MixedModel, @formula(score ~ 1 + Machine + cs(1 + Machine | Worker)
 objective(fm_cs), objective(fm_cs1)
 ```
 The assumptions of common variances and correlations are most natural when the random effects are on comparable scales, e.g. one random effect for each level of a factor as above.
-For `ar1` and `homar1`, the order of the random effects matters as well.
+For `ar1`, `homar1`, `toep` and `homtoep`, the order of the random effects matters as well.
 
 ## Parameters, singular fits and inference
 
 For the structured forms, the parameter vector $\theta$, as reported by `m.θ`, in the `fitlog` of the `optsum`, in profiles and in the bootstrap, holds the parameters of the structure described above, not the elements of $\lambda$.
 The optimization is unconstrained, followed by a mapping of $\theta$ into a canonical region, given by `lowerbd(m)`, without changing $\Sigma$: all parameters are non-negative, except for $b$ in `cs`, which is at least $-1/S$.
 For `rr`, $\theta$ consists of the elements of $\lambda$, as for unstructured terms, and only the diagonal elements of $\lambda$ are non-negative.
-For `ar1` and `homar1`, the angle $\varphi$ is also bounded above: $-\pi/2 \le \varphi \le \pi/2$, as given by `lowerbd(m)` and [`upperbd`](@ref)`(m)`.
+For `ar1`, `homar1`, `toep` and `homtoep`, the angles $\varphi$ are also bounded above: $-\pi/2 \le \varphi \le \pi/2$, as given by `lowerbd(m)` and [`upperbd`](@ref)`(m)`.
 
 A fit is singular if $\theta$ is on the boundary of the canonical region, e.g. a zero variance or a common correlation of $-1/(S-1)$.
 For `cs`, a correlation of $1$ is attained only as $b$ goes to infinity, so [`issingular`](@ref) considers such a term singular when the smallest singular value of the Cholesky factor of its correlation matrix is less than `optsum.xtol_zero_abs`.
 For `ar1` and `homar1`, a correlation of $1$ is attained at the upper bound $\varphi = \pi/2$, and such a term is considered singular when $\cos\varphi = \sqrt{1 - \rho^2}$, the smallest diagonal element of $L_\varphi$, is less than `optsum.xtol_zero_abs`.
+Likewise, a `toep` or `homtoep` term is considered singular when the smallest diagonal element of $L_\varphi$, $\prod_h \lvert\cos\varphi_h\rvert$, is less than `optsum.xtol_zero_abs`.
 
 Models with structured covariances support profiling (`profile`), the parametric bootstrap (`parametricbootstrap`) and generalized linear mixed models.
 
@@ -379,16 +430,18 @@ Models with structured covariances support profiling (`profile`), the parametric
 - A term with a structured covariance other than `zerocorr` and `rr` may not share its grouping factor with another random-effects term, as terms with the same grouping factor are otherwise combined into one term; such a model raises an error.
   `zerocorr` and `rr` terms are combined with the other terms as usual, keeping their structure as a diagonal block of the combined $\lambda$.
 - The wrappers cannot be nested, e.g. `zerocorr(cs(lhs | g))` raises an error.
-- In particular, a random intercept cannot be combined with an `ar1` term for the same grouping factor, as in `(1 | subj) + ar1(0 + time | subj)`.
+- In particular, a random intercept cannot be combined with an `ar1` or `toep` term for the same grouping factor, as in `(1 | subj) + ar1(0 + time | subj)`.
   A copy of the grouping variable under another name, e.g. `subj2`, avoids the combination of the terms.
 - For a scalar term (`S = 1`), `homdiag` and `rr` make no difference.
 - For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop short of the optimum, especially when the common correlation is large or a variance is estimated as zero.
   A gradient-based optimizer, e.g. `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum and is faster, but the objective of such models can have several local optima (differing in which variances are estimated as zero), and neither optimizer finds the best one in every case.
   Comparing the objectives of fits with both is cheap insurance.
+- The same holds for `toep` and `homtoep` terms, whose likelihood can also have several local optima.
+  For profiles, the conditional fits for the fixed effects can then jump between local optima, which makes the profile non-monotone and `profile` fail.
 
 ## Implementation
 
-Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag`, [`CompoundSymmetry`](@ref) for `homcs` and `cs` and [`Autoregressive`](@ref) for `homar1` and `ar1`.
+Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag`, [`CompoundSymmetry`](@ref) for `homcs` and `cs` and [`Autoregressive`](@ref) for `homar1` and `ar1` and [`Toeplitz`](@ref) for `homtoep` and `toep`.
 
 ### From $\theta$ to $\lambda$
 
@@ -399,7 +452,8 @@ For the other structures, the current $\theta$ is stored in the structure itself
 - for `homcs` and `cs`, $\lambda$ is the lower Cholesky factor of the compound-symmetric matrix $\lambda\lambda'$.
   Each column of this factor is constant below the diagonal, so it is computed by a recursion that takes $O(S)$ operations per column rather than by a general Cholesky factorization.
   For `cs`, the factor of the correlation matrix $R$ is computed first and its $i$th row is then scaled by $|d_i|$.
-- for `homar1` and `ar1`, $\lambda$ is the closed-form factor $L_\varphi$ above, scaled by $d$ or with its $i$th row scaled by $|d_i|$.
+- for `homar1` and `ar1`, $\lambda$ is the closed-form factor $L_\varphi$ above, scaled by $d$ or with its $i$th row scaled by $|d_i|$;
+- for `homtoep` and `toep`, $L_\varphi = U C$, where $U$ is the inverse of the unit lower-triangular matrix of the negated Durbin–Levinson coefficients and $C$ is diagonal with $C_{jj} = \prod_{h<j} \cos\varphi_h$, scaled in the same way.
 
 The rest of the evaluation of the objective uses only $\lambda$, so it is the same as for an unstructured term with the same `S` and costs about the same.
 A structured term reduces the number of parameters that the optimizer has to search over, not the cost of evaluating the objective.
@@ -416,7 +470,7 @@ Using the absolute value of $d_i$ keeps all the correlations of a `cs` term equa
 If $\lambda$ were scaled by $d_i$ itself, a negative $d_i$ would change the sign of all correlations involving the $i$th random effect, and for `S ≥ 3` the optimizer could leave the compound-symmetric family.
 
 After the optimization, $\theta$ is mapped into the canonical region given by `lowerbd(m)` without changing $\Sigma$: $a$, $g$ and the $d_i$ are replaced by their absolute values and a value of $b$ below $-1/S$ is reflected about $-1/S$.
-For `homar1` and `ar1`, $\varphi$ is mapped into $[-\pi/2, \pi/2]$ without changing $\sin\varphi$.
+For `homar1`, `ar1`, `homtoep` and `toep`, each $\varphi$ is mapped into $[-\pi/2, \pi/2]$ without changing its sine.
 This is the counterpart of flipping the signs of the columns of $\lambda$ with a negative diagonal element for unstructured terms.
 Afterwards, as for unstructured terms, parameters with a lower bound of $0$ (but not $b$) that are smaller than `optsum.xtol_zero_abs` are set to zero if this increases the objective by at most `optsum.ftol_zero_abs`.
 
@@ -444,4 +498,4 @@ The derivative-free optimizer remains the default because the objective of `cs` 
 Profiles are computed over the structure's parameters, so a `cs` term has a profile for each $d_i$ and for $b$, not for the elements of $\lambda$ or for $\rho$ directly.
 When the correlation is close to 1, the profile for $b$ levels off, as larger values of $b$ change $\rho$ only slightly.
 Points from this level stretch are left out of the splines used to interpolate the profile, so that the splines remain monotone.
-The profile for the angle $\varphi$ of an `ar1` or `homar1` term stops at the bounds $\pm\pi/2$.
+The profiles for the angles $\varphi$ of `ar1`, `homar1`, `toep` and `homtoep` terms stop at the bounds $\pm\pi/2$.

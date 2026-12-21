@@ -310,6 +310,36 @@ See [`Autoregressive`](@ref) for the parameterization.
 ar1(x) = StructuredReTerm{HetAR1}(x)
 
 """
+    homtoep(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a homogeneous
+Toeplitz structure: a common variance and a correlation between the `i`th and
+`j`th random effects that depends only on `|i - j|`.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `homtoep(0 + time | subj)` with
+`time` a factor.
+
+See [`Toeplitz`](@ref) for the parameterization.
+"""
+homtoep(x) = StructuredReTerm{HomToep}(x)
+
+"""
+    toep(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a
+(heterogeneous) Toeplitz structure: per-coefficient variances and a correlation
+between the `i`th and `j`th random effects that depends only on `|i - j|`.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `toep(0 + time | subj)` with
+`time` a factor.
+
+See [`Toeplitz`](@ref) for the parameterization.
+"""
+toep(x) = StructuredReTerm{HetToep}(x)
+
+"""
     rr(term::RandomEffectsTerm, k::Integer)
 
 Constrain the covariance matrix of the random effects in `term` to have rank at
@@ -393,6 +423,8 @@ for (f, C) in (
     (:cs, :HetCS),
     (:homar1, :HomAR1),
     (:ar1, :HetAR1),
+    (:homtoep, :HomToep),
+    (:toep, :HetToep),
 )
     fstr = string(f)
     @eval begin

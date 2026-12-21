@@ -117,6 +117,7 @@ export @formula,
     glmm,
     homar1,
     homcs,
+    homtoep,
     homdiag,
     isfitted,
     islinear,
@@ -170,6 +171,7 @@ export @formula,
     std,
     stderror,
     stderror!,
+    toep,
     updateL!,
     upperbd,
     varest,
@@ -182,7 +184,7 @@ export savereplicates, restorereplicates, savedversion
 
 @compat public dataset, rePCA, PCA, opt_params, optimizers
 @compat public CovarianceStructure, Unstructured, ScaledIdentity, CompoundSymmetry
-@compat public Autoregressive
+@compat public Autoregressive, Toeplitz
 
 """
     MixedModel

@@ -181,6 +181,66 @@ function Autoregressive{T,Het}(S::Integer) where {T,Het}
     return Autoregressive{T,Het}(θ)
 end
 
+"""
+    Toeplitz{T,Het} <: CovarianceStructure{T}
+
+Toeplitz covariance structure, homogeneous (`Het == false`) or heterogeneous
+(`Het == true`) in the variances.
+
+The correlation of the `i`th and `j`th random effects depends only on `|i - j|`,
+so the random effects are taken to be ordered and equally spaced, e.g. one random
+effect for each level of an ordered factor.
+
+The `S - 1` free correlations are parameterized by the partial autocorrelations
+`πₕ = sin(φₕ)`, `h = 1, …, S - 1`, which are in one-to-one correspondence with
+the positive-definite Toeplitz correlation matrices for `πₕ ∈ (-1, 1)`.
+The lower Cholesky factor of the correlation matrix is `L = U C`, where `U` is the
+inverse of the unit lower-triangular matrix `T` whose rows hold the negated
+Durbin–Levinson (autoregressive) coefficients and `C` is diagonal with
+`C[j, j] = ∏_{h < j} cos(φₕ)`. As for [`Autoregressive`](@ref), `LL'` depends on
+the `φₕ` only through the `sin(φₕ)`, each `φₕ` ranges over `ℝ` and the singular
+boundaries `πₕ = ±1` are attained at `φₕ = ±π/2`. The canonical region for each
+`φₕ` is `[-π/2, π/2]`. `L` is a polynomial in the `sin(φₕ)` and `cos(φₕ)`, so it
+is finite and smooth everywhere, including at the boundaries.
+
+An AR(1) structure is the special case `φ₂ = ⋯ = φ_{S-1} = 0` and a compound-symmetric
+correlation matrix is also Toeplitz.
+
+# Homogeneous case (`HomToep`)
+
+`θ = [d, φ₁, …, φ_{S-1}]` and `λ = d L`. The canonical region is `d ≥ 0`,
+`-π/2 ≤ φₕ ≤ π/2`.
+
+# Heterogeneous case (`HetToep`)
+
+`θ = [d₁, …, d_S, φ₁, …, φ_{S-1}]` and `λ = Diagonal(abs.(d)) L`. The canonical
+region is `dᵢ ≥ 0`, `-π/2 ≤ φₕ ≤ π/2`.
+
+The field `work` is workspace for [`λpullback!`](@ref).
+"""
+struct Toeplitz{T,Het} <: CovarianceStructure{T}
+    θ::Vector{T}
+    work::Matrix{T}
+end
+
+const HomToep{T} = Toeplitz{T,false}
+const HetToep{T} = Toeplitz{T,true}
+
+_toepS(::Toeplitz{<:Any,Het}, nθ::Integer) where {Het} = Het ? (nθ + 1) ÷ 2 : nθ
+
+function Toeplitz{T,Het}(θ::Vector{T}) where {T,Het}
+    S = Het ? (length(θ) + 1) ÷ 2 : length(θ)
+    return Toeplitz{T,Het}(θ, zeros(T, S, 4S))
+end
+
+function Toeplitz{T,Het}(S::Integer) where {T,Het}
+    θ = vcat(ones(T, Het ? Int(S) : 1), zeros(T, Int(S) - 1))
+    return Toeplitz{T,Het}(θ)
+end
+
+# number of leading standard-deviation parameters
+_nd(::Toeplitz{<:Any,Het}, S::Integer) where {Het} = Het ? S : 1
+
 nθ(cs::CovarianceStructure) = length(cs.θ)
 
 """
@@ -192,6 +252,11 @@ initialθ(cs::ScaledIdentity{T}) where {T} = ones(T, 1)
 initialθ(cs::HomCS{T}) where {T} = ones(T, 2)
 initialθ(cs::HetCS{T}) where {T} = vcat(ones(T, length(cs.θ) - 1), zero(T))
 initialθ(cs::Autoregressive{T}) where {T} = vcat(ones(T, length(cs.θ) - 1), zero(T))
+function initialθ(cs::Toeplitz{T}) where {T}
+    S = _toepS(cs, length(cs.θ))
+    nd = _nd(cs, S)
+    return vcat(ones(T, nd), zeros(T, S - 1))
+end
 
 lowerbd(cs::ScaledIdentity{T}) where {T} = zeros(T, 1)
 lowerbd(cs::HomCS{T}) where {T} = zeros(T, 2)
@@ -200,17 +265,25 @@ function lowerbd(cs::HetCS{T}) where {T}
     return vcat(zeros(T, S), -inv(T(S)))
 end
 lowerbd(cs::Autoregressive{T}) where {T} = vcat(zeros(T, length(cs.θ) - 1), -T(π) / 2)
+function lowerbd(cs::Toeplitz{T}) where {T}
+    S = _toepS(cs, length(cs.θ))
+    return vcat(zeros(T, _nd(cs, S)), fill(-T(π) / 2, S - 1))
+end
 
 """
     upperbd(cs::CovarianceStructure{T})
 
 Return the elementwise upper bounds of the canonical region for `θ`.
 
-`+Inf` except for the angle `φ` of an [`Autoregressive`](@ref) structure, which
-is at most `π/2`.
+`+Inf` except for the angles `φ` of an [`Autoregressive`](@ref) or
+[`Toeplitz`](@ref) structure, which are at most `π/2`.
 """
 upperbd(cs::CovarianceStructure{T}) where {T} = fill(T(Inf), nθ(cs))
 upperbd(cs::Autoregressive{T}) where {T} = vcat(fill(T(Inf), length(cs.θ) - 1), T(π) / 2)
+function upperbd(cs::Toeplitz{T}) where {T}
+    S = _toepS(cs, length(cs.θ))
+    return vcat(fill(T(Inf), _nd(cs, S)), fill(T(π) / 2, S - 1))
+end
 
 """
     _corrsingular(cs::CovarianceStructure, θ::AbstractVector, tol)
@@ -240,6 +313,13 @@ end
 # unstructured λ, the term is considered singular when the smallest diagonal element
 # of the factor of the correlation matrix, |cos(φ)| = √(1 - ρ²), is less than `tol`.
 _corrsingular(::Autoregressive, θ::AbstractVector, tol) = abs(cos(last(θ))) < tol
+
+# The smallest diagonal element of the factor of the correlation matrix of a
+# Toeplitz term is ∏ₕ |cos(φₕ)|, which vanishes when any |πₕ| = 1.
+function _corrsingular(cs::Toeplitz, θ::AbstractVector, tol)
+    S = _toepS(cs, length(θ))
+    return abs(prod(cos, view(θ, (_nd(cs, S) + 1):length(θ)); init=one(eltype(θ)))) < tol
+end
 
 """
     _anycorrsingular(covstructs, nθs, θ, tol)
@@ -312,6 +392,74 @@ function updateλ!(::Autoregressive{<:Any,Het}, λ::LowerTriangular,
         data[i, j] *= Het ? abs(θ[i]) : first(θ)
     end
     return λ
+end
+
+function updateλ!(cs::Toeplitz{<:Any,Het}, λ::LowerTriangular,
+    θ::AbstractVector) where {Het}
+    data = λ.data
+    S = size(data, 1)
+    nd = _nd(cs, S)
+    φ = view(θ, (nd + 1):(nd + S - 1))
+    _toepT!(data, φ)
+    _unitlowerinv!(data)
+    # scale column j by ∏_{h < j} cos(φₕ)
+    c = one(eltype(data))
+    for j in 1:S
+        for i in j:S
+            data[i, j] *= c
+        end
+        j < S && (c *= cos(φ[j]))
+    end
+    # see the HetCS method for the absolute values
+    for j in 1:S, i in j:S
+        data[i, j] *= Het ? abs(θ[i]) : first(θ)
+    end
+    return λ
+end
+
+"""
+    _toepT!(data::AbstractMatrix, φ::AbstractVector)
+
+Overwrite the lower triangle of `data` with the unit lower-triangular matrix `T`
+whose `t`th row holds the negated coefficients of the Durbin–Levinson recursion of
+order `t - 1` for the partial autocorrelations `sin.(φ)`, so that `T R T'` is
+diagonal for the corresponding Toeplitz correlation matrix `R`.
+"""
+function _toepT!(data::AbstractMatrix, φ::AbstractVector)
+    S = size(data, 1)
+    for j in 1:S, i in j:S
+        data[i, j] = i == j ? one(eltype(data)) : zero(eltype(data))
+    end
+    for t in 1:(S - 1)
+        πt = sin(φ[t])
+        for j in 1:(t - 1)
+            data[t + 1, t + 1 - j] = data[t, t - j] - πt * data[t, j]
+        end
+        data[t + 1, 1] = -πt
+    end
+    return data
+end
+
+"""
+    _unitlowerinv!(data::AbstractMatrix)
+
+Overwrite the strictly lower triangle of `data` with that of the inverse of the
+unit lower-triangular matrix it holds, in place and without divisions.
+"""
+function _unitlowerinv!(data::AbstractMatrix)
+    S = size(data, 1)
+    # U T = I: U[i, j] = -Σ_{k=j+1}^{i} U[i, k] T[k, j], columns right to left and,
+    # within a column, rows bottom to top so that T[k, j], k < i, is still available
+    for j in (S - 1):-1:1
+        for i in S:-1:(j + 1)
+            acc = data[i, j]
+            for k in (j + 1):(i - 1)
+                acc += data[i, k] * data[k, j]
+            end
+            data[i, j] = -acc
+        end
+    end
+    return data
 end
 
 """
@@ -430,6 +578,86 @@ function λpullback!(g::AbstractVector, ::Autoregressive{<:Any,Het}, G::Abstract
     return g
 end
 
+function λpullback!(g::AbstractVector, cs::Toeplitz{<:Any,Het}, G::AbstractMatrix,
+    θ::AbstractVector) where {Het}
+    S = size(G, 1)
+    nd = _nd(cs, S)
+    φ = view(θ, (nd + 1):(nd + S - 1))
+    work = cs.work
+    Tm = view(work, :, 1:S)
+    U = view(work, :, (S + 1):(2S))
+    B = view(work, :, (2S + 1):(3S))         # Ū, then T̄
+    X = view(work, :, (3S + 1):(4S))
+    _toepT!(Tm, φ)
+    copyto!(U, Tm)
+    _unitlowerinv!(U)
+    w(i) = Het ? abs(θ[i]) : first(θ)
+    for i in eachindex(g)
+        g[i] = zero(eltype(g))
+    end
+    # λ[i, j] = w(i) U[i, j] C[j]; X[:, 1] holds C̄ and X[:, 2] holds C until X is reused
+    c = one(eltype(g))
+    for j in 1:S
+        cbar = zero(eltype(g))
+        for i in j:S
+            Gij = G[i, j]
+            Uij = i == j ? one(c) : U[i, j]
+            if Het
+                g[i] += _sgn(θ[i]) * Gij * Uij * c
+            else
+                g[1] += Gij * Uij * c
+            end
+            cbar += Gij * w(i) * Uij
+            i > j && (B[i, j] = Gij * w(i) * c)
+        end
+        X[j, 1] = cbar      # C̄[j]
+        X[j, 2] = c         # C[j]
+        j < S && (c *= cos(φ[j]))
+    end
+    # φ̄ from the column scales: ∂C[j]/∂φₜ = -sin(φₜ) ∏_{h < j, h ≠ t} cos(φₕ)
+    for t in 1:(S - 1)
+        acc = zero(eltype(g))
+        for j in (t + 1):S
+            p = one(eltype(g))
+            for h in 1:(j - 1)
+                p *= h == t ? -sin(φ[h]) : cos(φ[h])
+            end
+            acc += X[j, 1] * p
+        end
+        g[nd + t] = acc
+    end
+    # T̄ = -(U' Ū U') on the strictly lower triangle, with Ū strictly lower in B
+    for j in 1:S, k in 1:S
+        acc = zero(eltype(g))       # X[k, j] = Σ_l Ū[k, l] U[j, l], l < k, l ≤ j
+        for l in 1:min(k - 1, j)
+            acc += B[k, l] * (l == j ? one(acc) : U[j, l])
+        end
+        X[k, j] = acc
+    end
+    for j in 1:S
+        for i in (j + 1):S
+            acc = zero(eltype(g))   # Σ_{k ≥ i} U[k, i] X[k, j]
+            for k in i:S
+                acc += (k == i ? one(acc) : U[k, i]) * X[k, j]
+            end
+            B[i, j] = -acc
+        end
+    end
+    # reverse the Durbin–Levinson recursion of `_toepT!`
+    for t in (S - 1):-1:1
+        πt = sin(φ[t])
+        πbar = -B[t + 1, 1]
+        for j in (t - 1):-1:1
+            b = B[t + 1, t + 1 - j]
+            B[t, t - j] += b
+            B[t, j] -= πt * b
+            πbar -= Tm[t, j] * b
+        end
+        g[nd + t] += πbar * cos(φ[t])
+    end
+    return g
+end
+
 # the derivative of abs at x, taking the side given by the sign bit at zero
 _sgn(x) = signbit(x) ? -one(x) : one(x)
 
@@ -513,6 +741,19 @@ function _canonicalangle(φ)
     return ψ
 end
 
+function canonicalize!(cs::Toeplitz)
+    θ = cs.θ
+    S = _toepS(cs, length(θ))
+    nd = _nd(cs, S)
+    for i in 1:nd
+        θ[i] = abs(θ[i])
+    end
+    for i in (nd + 1):length(θ)
+        θ[i] = _canonicalangle(θ[i])
+    end
+    return cs
+end
+
 function LinearAlgebra.copy_oftype(::Unstructured, ::Type{T}) where {T}
     return Unstructured{T}()
 end
@@ -529,6 +770,10 @@ function LinearAlgebra.copy_oftype(cs::Autoregressive{<:Any,Het}, ::Type{T}) whe
     return Autoregressive{T,Het}(convert(Vector{T}, copy(cs.θ)))
 end
 
+function LinearAlgebra.copy_oftype(cs::Toeplitz{<:Any,Het}, ::Type{T}) where {T,Het}
+    return Toeplitz{T,Het}(convert(Vector{T}, copy(cs.θ)))
+end
+
 # comparisons are deliberately agnostic to the element type so that, e.g.,
 # a bootstrap can be compared across a change in the stored precision
 Base.:(==)(::CovarianceStructure, ::CovarianceStructure) = false
@@ -542,6 +787,7 @@ end
 function Base.:(==)(a::Autoregressive{<:Any,Het}, b::Autoregressive{<:Any,Het}) where {Het}
     return a.θ == b.θ
 end
+Base.:(==)(a::Toeplitz{<:Any,Het}, b::Toeplitz{<:Any,Het}) where {Het} = a.θ == b.θ
 
 Base.isapprox(::CovarianceStructure, ::CovarianceStructure; kwargs...) = false
 Base.isapprox(::Unstructured, ::Unstructured; kwargs...) = true
@@ -555,6 +801,11 @@ function Base.isapprox(
 end
 function Base.isapprox(
     a::Autoregressive{<:Any,Het}, b::Autoregressive{<:Any,Het}; kwargs...
+) where {Het}
+    return isapprox(a.θ, b.θ; kwargs...)
+end
+function Base.isapprox(
+    a::Toeplitz{<:Any,Het}, b::Toeplitz{<:Any,Het}; kwargs...
 ) where {Het}
     return isapprox(a.θ, b.θ; kwargs...)
 end

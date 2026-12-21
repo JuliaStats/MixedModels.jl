@@ -568,6 +568,8 @@ end
                                     rr(1 + spkr + prec + load | item, 1))),
         (:machines, @formula(score ~ 1 + Machine + ar1(0 + Machine | Worker))),
         (:machines, @formula(score ~ 1 + Machine + homar1(0 + Machine | Worker))),
+        (:machines, @formula(score ~ 1 + Machine + toep(0 + Machine | Worker))),
+        (:machines, @formula(score ~ 1 + Machine + homtoep(0 + Machine | Worker))),
     )
     @testset "vs ForwardDiff $(i) $(REML ? "REML" : "ML")" for (i, (dsnm, f)) in
                                                                 enumerate(forms),

@@ -7,6 +7,7 @@ using StatsModels
 using Test
 
 using MixedModels: Autoregressive, CompoundSymmetry, HetAR1, HomAR1, ScaledIdentity
+using MixedModels: HetToep, HomToep, Toeplitz
 using MixedModels: Unstructured, upperbd, _corrsingular
 using MixedModels: canonicalize!, initialθ, lowerbd, nθ, updateλ!, λpullback!
 using MixedModelsDatasets: dataset
@@ -666,6 +667,182 @@ end
         m = fit(LMM, f, mach; progress=false)
         boot = parametricbootstrap(StableRNG(1), 20, m; progress=false)
         @test all(x -> x isa HetAR1{Float64}, boot.covstructs)
+        io = IOBuffer()
+        savereplicates(io, boot)
+        seekstart(io)
+        @test restorereplicates(io, m) == boot
+        io = IOBuffer()
+        saveoptsum(io, m)
+        m2 = LMM(f, mach)
+        seekstart(io)
+        restoreoptsum!(m2, io)
+        @test objective(m2) ≈ objective(m)
+    end
+end
+
+# autocorrelations r₀, …, r_p from partial autocorrelations by the Durbin–Levinson recursion
+function pacf2acf(πs)
+    p = length(πs)
+    r = zeros(p + 1)
+    r[1] = 1
+    a = Float64[]
+    for m in 1:p
+        v = prod(1 .- abs2.(πs[1:(m - 1)]))
+        r[m + 1] = sum(a .* reverse(r[2:m])) + πs[m] * v
+        a = vcat(a .- πs[m] .* reverse(a), πs[m])
+    end
+    return r
+end
+
+function toep_cov(d, φ)
+    S = length(d)
+    r = pacf2acf(sin.(φ))
+    return Diagonal(d) * [r[abs(i - j) + 1] for i in 1:S, j in 1:S] * Diagonal(d)
+end
+
+@testset "Toeplitz" begin
+    mach = dataset(:machines)
+    slp = dataset(:sleepstudy)
+
+    @testset "updateλ! builds the correct factor" begin
+        for S in 2:6
+            λ = LowerTriangular(zeros(S, S))
+            rng = StableRNG(17 + S)
+            for _ in 1:20
+                d = randn(rng, S)
+                φ = 2 * randn(rng, S - 1)
+                updateλ!(HetToep{Float64}(S), λ, vcat(d, φ))
+                @test λ * λ' ≈ toep_cov(abs.(d), φ)
+                @test all(isfinite, λ)
+                updateλ!(HomToep{Float64}(S), λ, vcat(d[1], φ))
+                @test λ * λ' ≈ toep_cov(fill(abs(d[1]), S), φ)
+            end
+        end
+        # AR(1) is the special case φ₂ = ⋯ = 0
+        S = 5
+        λ1 = LowerTriangular(zeros(S, S))
+        λ2 = LowerTriangular(zeros(S, S))
+        d = [0.5, 1.0, 1.5, 0.7, 1.2]
+        updateλ!(HetAR1{Float64}(S), λ1, vcat(d, 0.7))
+        updateλ!(HetToep{Float64}(S), λ2, vcat(d, 0.7, zeros(S - 2)))
+        @test λ1 ≈ λ2
+        # a partial autocorrelation of 1 at lag h gives rank h
+        λ = LowerTriangular(zeros(4, 4))
+        updateλ!(HetToep{Float64}(4), λ, [1, 1, 1, 1, 0.3, π / 2, 0.2])
+        @test all(isfinite, λ)
+        @test rank(λ * λ'; atol=1e-8) == 2
+    end
+
+    @testset "λpullback! agrees with ForwardDiff" begin
+        for S in 2:6
+            rng = StableRNG(23 + S)
+            for _ in 1:10
+                G = randn(rng, S, S)
+                φ = 2 * randn(rng, S - 1)
+                for (cs, θ) in ((HomToep{Float64}(S), vcat(randn(rng), φ)),
+                    (HetToep{Float64}(S), vcat(randn(rng, S), φ)))
+                    g = similar(θ)
+                    @test λpullback!(g, cs, G, θ) ≈ fd_pullback(cs, S, G, θ)
+                end
+            end
+        end
+        # at the boundary and at zero partial autocorrelations
+        S = 4
+        G = randn(StableRNG(9), S, S)
+        cs = HetToep{Float64}(S)
+        for θ in ([0.5, 0.0, 0.7, 0.9, 0.0, 0.0, 0.0], [0.5, 1.0, 0.7, 0.9, π / 2, -0.3, 0.4])
+            g = similar(θ)
+            @test λpullback!(g, cs, G, θ) ≈ fd_pullback(cs, S, G, θ)
+        end
+        g = similar(cs.θ)
+        λpullback!(g, cs, G, cs.θ)
+        @test iszero(@allocated λpullback!(g, cs, G, cs.θ))
+    end
+
+    @testset "canonicalize!, bounds, initialθ, singularity" begin
+        rng = StableRNG(5)
+        λ = LowerTriangular(zeros(4, 4))
+        λc = LowerTriangular(zeros(4, 4))
+        for cs in (HomToep{Float64}(4), HetToep{Float64}(4)), _ in 1:25
+            θ = vcat(randn(rng, nθ(cs) - 3), 10 * randn(rng, 3))
+            copyto!(cs.θ, θ)
+            updateλ!(cs, λ, θ)
+            canonicalize!(cs)
+            updateλ!(cs, λc, cs.θ)
+            @test λ * λ' ≈ λc * λc'
+            @test all(lowerbd(cs) .≤ cs.θ .≤ upperbd(cs))
+            @test all(≥(0), diag(λc))
+        end
+        het = HetToep{Float64}(3)
+        hom = HomToep{Float64}(3)
+        @test nθ(het) == 5
+        @test nθ(hom) == 3
+        @test lowerbd(het) == [0, 0, 0, -π / 2, -π / 2]
+        @test upperbd(hom) == [Inf, π / 2, π / 2]
+        λ = LowerTriangular(zeros(3, 3))
+        for cs in (het, hom)
+            updateλ!(cs, λ, initialθ(cs))
+            @test λ ≈ I(3)
+        end
+        @test _corrsingular(hom, [1.0, 0.2, π / 2 - 1e-8], 1e-5)
+        @test !_corrsingular(hom, [1.0, 0.2, 1.2], 1e-5)
+        @test HetToep{Float64}(copy(het.θ)) == het
+        @test LinearAlgebra.copy_oftype(het, Float32) isa HetToep{Float32}
+    end
+
+    @testset "S = 1 and S = 2" begin
+        @test_throws ArgumentError LMM(
+            @formula(score ~ 1 + Machine + toep(1 | Worker)), mach)
+        m_t = fit(LMM, @formula(reaction ~ 1 + days + toep(1 + days | subj)), slp;
+            progress=false)
+        m_un = fit(LMM, @formula(reaction ~ 1 + days + (1 + days | subj)), slp;
+            progress=false)
+        @test objective(m_t) ≈ objective(m_un) rtol = 1e-6
+        m_ht = fit(LMM, @formula(reaction ~ 1 + days + homtoep(1 + days | subj)), slp;
+            progress=false)
+        m_hcs = fit(LMM, @formula(reaction ~ 1 + days + homcs(1 + days | subj)), slp;
+            progress=false)
+        @test objective(m_ht) ≈ objective(m_hcs) rtol = 1e-6
+    end
+
+    @testset "fits, show, nesting and the Toeplitz pattern" begin
+        f = @formula(score ~ 1 + Machine + toep(0 + Machine | Worker))
+        m = fit(LMM, f, mach; progress=false)
+        @test only(m.reterms).covstruct isa HetToep{Float64}
+        @test sprint(show, MIME("text/plain"), formula(m).rhs[end]) ==
+              "toep(0 + Machine | Worker)"
+        @test all(lowerbd(m) .≤ m.θ .≤ upperbd(m))
+        @test dof(m) == 3 + 3 + 2 + 1
+        λ = only(m.reterms).λ
+        Σ = λ * λ'
+        R = Σ ./ sqrt.(diag(Σ) * diag(Σ)')
+        @test R[2, 1] ≈ R[3, 2]
+        @test R[2, 1] ≈ sin(m.θ[4])
+        mg = fit(LMM, f, mach; progress=false, optimizer=:LD_LBFGS)
+        @test objective(mg) ≈ objective(m) atol = 1e-4
+        # ar1 is nested in toep, homtoep in toep
+        mar = fit(LMM, @formula(score ~ 1 + Machine + ar1(0 + Machine | Worker)), mach;
+            progress=false)
+        @test objective(m) ≤ objective(mar) + 1e-6
+        mh = fit(LMM, @formula(score ~ 1 + Machine + homtoep(0 + Machine | Worker)),
+            mach; progress=false)
+        @test objective(m) ≤ objective(mh) + 1e-6
+    end
+
+    @testset "profile, bootstrap and serialization" begin
+        # the likelihood of the homtoep model for these data has two local optima,
+        # between which the conditional fits of the β profiles jump, so profile toep
+        mt = fit(LMM, @formula(score ~ 1 + Machine + toep(0 + Machine | Worker)), mach;
+            progress=false)
+        pr = profile(mt)
+        for p in (:θ4, :θ5)
+            rows = pr.tbl.p .== p
+            @test all(-π / 2 .≤ getproperty(pr.tbl, p)[rows] .≤ π / 2)
+        end
+        f = @formula(score ~ 1 + Machine + homtoep(0 + Machine | Worker))
+        m = fit(LMM, f, mach; progress=false)
+        boot = parametricbootstrap(StableRNG(1), 20, m; progress=false)
+        @test all(x -> x isa HomToep{Float64}, boot.covstructs)
         io = IOBuffer()
         savereplicates(io, boot)
         seekstart(io)

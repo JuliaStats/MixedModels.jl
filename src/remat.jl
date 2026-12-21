@@ -1124,10 +1124,11 @@ end
 
 _structurename(::Type{<:CompoundSymmetry}) = "compound symmetry"
 _structurename(::Type{<:Autoregressive}) = "an autoregressive structure"
+_structurename(::Type{<:Toeplitz}) = "a Toeplitz structure"
 
 function structure!(
     A::ReMat{T,S}, ::Type{C}
-) where {T,S,C<:Union{CompoundSymmetry,Autoregressive}}
+) where {T,S,C<:Union{CompoundSymmetry,Autoregressive,Toeplitz}}
     S > 1 || throw(
         ArgumentError(
             "$(_structurename(C)) requires at least two random effects per level; " *
