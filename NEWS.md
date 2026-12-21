@@ -1,7 +1,7 @@
 MixedModels v5.15.1 Release Notes
 ================================
 - Profiling no longer aborts when ζ is not monotone in a fixed-effects coefficient, e.g. when the warm-started conditional fits jump between local optima of a multimodal objective.
-  As for the variance components, the splines for that coefficient are skipped with a warning and `confint` reports `NaN` limits for it.
+  Same as with the variance components, the splines for that coefficient are simply skipped with a warning and `confint` reports `NaN` limits for it.
 
 MixedModels v5.15.0 Release Notes
 ================================
