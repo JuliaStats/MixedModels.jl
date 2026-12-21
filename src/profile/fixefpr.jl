@@ -115,7 +115,29 @@ function profileβj!(
     append!(val.tbl, tbl)
     ζv = getproperty.(tbl, :ζ)
     βv = getproperty.(tbl, sym)
-    val.fwd[sym] = interpolate(βv, ζv, BSplineOrder(4), Natural())
-    val.rev[sym] = interpolate(ζv, βv, BSplineOrder(4), Natural())
+    _βsplines!(val.fwd, val.rev, sym, βv, ζv)
     return val
+end
+
+"""
+    _βsplines!(fwd, rev, sym, βv, ζv)
+
+Store the forward and reverse interpolation splines for the profile `(βv, ζv)` of the
+fixed-effects coefficient `sym` in `fwd[sym]` and `rev[sym]`.
+
+`βv` is an increasing grid, but `ζv` need not be monotone in `βv`: on a multimodal
+objective, the warm-started conditional fits can jump between local optima. In that case
+no splines are stored and a warning is issued, rather than aborting the whole profile.
+"""
+function _βsplines!(fwd::AbstractDict, rev::AbstractDict, sym::Symbol, βv, ζv)
+    if _splineable(ζv)
+        fwd[sym] = interpolate(βv, ζv, BSplineOrder(4), Natural())
+        rev[sym] = interpolate(ζv, βv, BSplineOrder(4), Natural())
+        isnondecreasing(rev[sym]) || @warn "Reverse spline for $sym is not monotone."
+    else
+        @warn "ζ is not strictly increasing in the profile of $sym, " *
+            "so no splines were constructed. " *
+            "The objective may have multiple local optima."
+    end
+    return nothing
 end
