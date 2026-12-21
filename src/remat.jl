@@ -91,6 +91,8 @@ function _amalgamate(reterms::Vector, T::Type)
                 λ = Diagonal{T}(I(Snew))
             else
                 λ = LowerTriangular(Matrix{T}(I, Snew, Snew))
+                # the columns dropped by an `rr` term have no free diagonal element
+                λ.data[.!vec(btemp)] .= zero(T)
             end
             scratch = foldl(vcat, rr.scratch for rr in trms)
 
@@ -1064,6 +1066,26 @@ function zerocorr!(A::ReMat{T}) where {T}
 end
 
 """
+    reducedrank!(A::ReMat, k::Integer)
+
+Restrict `λ` of `A` to its first `k` columns, so that `λλ'` has rank at most `k`.
+
+The free parameters are the lower-trapezoidal elements of these columns.
+The remaining columns are set to zero and are no longer part of `θ`.
+For `k ≥ S` the term is left unchanged.
+"""
+function reducedrank!(A::ReMat{T,S}, k::Integer) where {T,S}
+    k ≥ 1 || throw(ArgumentError("the rank of an `rr` term must be positive, got $k"))
+    k < S || return A
+    λ = A.λ
+    λ isa LowerTriangular ||
+        throw(ArgumentError("`rr` requires a term with a full lower-triangular λ"))
+    fill!(view(λ.data, :, (k + 1):S), zero(T))
+    A.inds = filter(ind -> div(ind - 1, S) < k, A.inds)
+    return A
+end
+
+"""
     structure!(A::ReMat, C)
 
 Impose the covariance structure tagged by `C` on `A`, replacing `λ`, `inds`
@@ -1071,6 +1093,7 @@ and `covstruct` as necessary and initializing `θ` such that `λ` is the
 identity.
 """
 structure!(A::ReMat, ::Type{ZeroCorrStruct}) = zerocorr!(A)
+structure!(A::ReMat, ::Type{ReducedRankStruct{K}}) where {K} = reducedrank!(A, K)
 
 # for a scalar term a scaled identity is exactly the (unstructured) single
 # variance component, so leave it as-is rather than converting the 1×1 λ to a

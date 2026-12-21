@@ -279,6 +279,29 @@ See [`CompoundSymmetry`](@ref) for the parameterization.
 """
 cs(x) = StructuredReTerm{HetCS}(x)
 
+"""
+    rr(term::RandomEffectsTerm, k::Integer)
+
+Constrain the covariance matrix of the random effects in `term` to have rank at
+most `k` (a *reduced-rank* or *factor-analytic* structure).
+
+The relative covariance factor `λ` is restricted to its first `k` columns, i.e.
+`λ` is an `S × k` lower-trapezoidal matrix, and `θ` consists of its elements.
+This takes `k*S - k*(k-1)/2` parameters instead of `S*(S+1)/2`.
+For `k ≥ S` the term is unconstrained.
+
+In a formula, the rank is given as a second argument, e.g. `rr(1 + x + y | g, 2)`.
+
+Every positive-semidefinite matrix of rank at most `k` has such a factor (take
+the LQ decomposition of any `S × k` factor), so, unlike the other structures,
+the model does not depend on the order of the random effects or on the coding
+of `term`.
+"""
+function rr(x, k::Integer)
+    k ≥ 1 || throw(ArgumentError("the rank of an `rr` term must be positive, got $k"))
+    return StructuredReTerm{ReducedRankStruct{Int(k)}}(x)
+end
+
 # for schema extraction (from runtime-created wrappers)
 StatsModels.terms(t::StructuredReTerm) = StatsModels.terms(t.term)
 StatsModels.termvars(t::StructuredReTerm) = StatsModels.termvars(t.term)
@@ -361,4 +384,38 @@ for (f, C) in (
             return print(io, $fstr, t.term)
         end
     end
+end
+
+function _rr_args(t::FunctionTerm{typeof(rr)})
+    args = t.args
+    if length(args) != 2 || !(last(args) isa ConstantTerm{<:Integer})
+        throw(
+            ArgumentError(
+                "rr requires a random-effects term and an integer rank, e.g. rr(1 + x | g, 2)"
+            ),
+        )
+    end
+    return first(args), last(args).n
+end
+
+# see the note on the degree hack above
+function StatsModels.degree(t::FunctionTerm{typeof(rr)})
+    return StatsModels.degree(first(_rr_args(t)))
+end
+
+function schema(t::FunctionTerm{typeof(rr)}, data, hints::Dict{Symbol})
+    return schema(first(_rr_args(t)), data, hints)
+end
+
+function StatsModels.apply_schema(
+    t::FunctionTerm{typeof(rr)}, sch::MultiSchema, Mod::Type{<:MixedModel}
+)
+    re, k = _rr_args(t)
+    return rr(_structured_inner("rr", apply_schema(re, sch, Mod)), k)
+end
+
+function Base.show(
+    io::IO, ::MIME"text/plain", t::StructuredReTerm{ReducedRankStruct{K}}
+) where {K}
+    return print(io, "rr(", t.term.lhs, " | ", t.term.rhs, ", ", K, ")")
 end

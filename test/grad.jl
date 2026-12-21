@@ -562,6 +562,10 @@ end
         (:kb07, @formula(rt_trunc ~ 1 + spkr + prec + load +
                                     homdiag(1 + spkr + prec + load | subj) +
                                     (1 + prec | item))),
+        # reduced rank: Unstructured with a restricted set of free elements of λ
+        (:kb07, @formula(rt_trunc ~ 1 + spkr + prec + load +
+                                    rr(1 + spkr + prec + load | subj, 2) +
+                                    rr(1 + spkr + prec + load | item, 1))),
     )
     @testset "vs ForwardDiff $(i) $(REML ? "REML" : "ML")" for (i, (dsnm, f)) in
                                                                 enumerate(forms),

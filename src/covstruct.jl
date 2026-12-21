@@ -41,10 +41,24 @@ than by a dedicated `CovarianceStructure` subtype, so this tag is not itself a
 struct ZeroCorrStruct end
 
 """
+    ReducedRankStruct{K}
+
+Tag type used to route `structure!` (and thus [`rr`](@ref)) to `reducedrank!`
+with rank `K`.
+
+Like zero-correlation terms, reduced-rank terms are represented by an
+[`Unstructured`](@ref) covariance structure with a restricted set of free
+indices: the lower-trapezoidal first `K` columns of `λ`. This tag is not itself
+a `CovarianceStructure`.
+"""
+struct ReducedRankStruct{K} end
+
+"""
     Unstructured{T} <: CovarianceStructure{T}
 
 The trivial covariance structure: `θ` consists of the potential nonzeros of `λ`
-(the lower triangle for a general term, the diagonal for a `zerocorr` term) and
+(the lower triangle for a general term, the diagonal for a `zerocorr` term, the
+first `k` columns of the lower triangle for an `rr(…, k)` term) and
 is scattered directly into `λ` via the `inds` field of the `ReMat`.
 """
 struct Unstructured{T} <: CovarianceStructure{T} end

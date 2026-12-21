@@ -407,3 +407,107 @@ end
     @test issingular(boot) isa AbstractVector{Bool}
     @test length(issingular(boot)) == 20
 end
+
+@testset "reduced rank" begin
+    slp = dataset(:sleepstudy)
+    kb07 = dataset(:kb07)
+    contrasts = Dict(:spkr => EffectsCoding(), :prec => EffectsCoding(),
+        :load => EffectsCoding())
+    lhs = @formula(0 ~ 1 + spkr + prec + load).rhs
+
+    @testset "formula, show and θ layout" begin
+        f = @formula(rt_trunc ~ 1 + spkr + prec + load +
+                                rr(1 + spkr + prec + load | subj, 2))
+        m = LMM(f, kb07; contrasts)
+        A = only(m.reterms)
+        S = 4
+        @test A.covstruct isa Unstructured
+        @test nθ(A) == 2S - 1
+        # free elements are the lower-trapezoidal first two columns
+        @test A.inds == [1, 2, 3, 4, 6, 7, 8]
+        @test iszero(A.λ[:, 3:4])
+        @test lowerbd(A) == [0, -Inf, -Inf, -Inf, 0, -Inf, -Inf]
+        @test initialθ(A) == [1, 0, 0, 0, 1, 0, 0]
+        @test sprint(show, MIME("text/plain"), formula(m).rhs[end]) ==
+              "rr(1 + spkr + prec + load | subj, 2)"
+        # the wrapper also works on a runtime-constructed term
+        re = term(1) + term(:spkr) + term(:prec) + term(:load) | term(:subj)
+        f2 = term(:rt_trunc) ~ term(1) + term(:spkr) + term(:prec) + term(:load) +
+                               rr(re, 2)
+        @test only(LMM(f2, kb07; contrasts).reterms).inds == A.inds
+    end
+
+    @testset "invalid ranks" begin
+        @test_throws ArgumentError rr(term(1) | term(:subj), 0)
+        # some of these are caught when the formula is constructed
+        @test_throws ArgumentError LMM(
+            @formula(reaction ~ 1 + days + rr(1 + days | subj, 0)), slp)
+        @test_throws ArgumentError LMM(
+            @formula(reaction ~ 1 + days + rr(1 + days | subj, 1.5)), slp)
+        @test_throws ArgumentError LMM(@formula(reaction ~ 1 + days + rr(1 + days | subj)),
+            slp)
+        @test_throws ArgumentError LMM(
+            @formula(reaction ~ 1 + days + rr(zerocorr(1 + days | subj), 1)), slp)
+    end
+
+    @testset "rank ≥ S is unstructured" begin
+        m0 = fit(LMM, @formula(reaction ~ 1 + days + (1 + days | subj)), slp;
+            progress=false)
+        for k in (2, 3)
+            m = fit(LMM, @eval(@formula(reaction ~ 1 + days + rr(1 + days | subj, $k))),
+                slp; progress=false)
+            @test m.θ ≈ m0.θ
+            @test objective(m) ≈ objective(m0)
+        end
+    end
+
+    @testset "fits are nested in k and have rank ≤ k" begin
+        objs = map(1:4) do k
+            f = @eval @formula(rt_trunc ~ 1 + spkr * prec * load +
+                                          rr(1 + spkr * prec * load | subj, $k) +
+                                          (1 | item))
+            m = fit(LMM, f, kb07; contrasts, progress=false)
+            A = first(m.reterms)
+            @test dof(m) == 8 + 1 + 1 + (8k - k * (k - 1) ÷ 2)
+            @test rank(A.λ * A.λ') ≤ k
+            @test all(m.θ .≥ lowerbd(m))
+            return objective(m)
+        end
+        @test issorted(objs; rev=true, lt=(a, b) -> a < b - 0.01)
+    end
+
+    @testset "amalgamation keeps the rank restriction" begin
+        f = @formula(reaction ~ 1 + days + rr(1 + days | subj, 1) + (0 + days | subj))
+        m = LMM(f, slp)
+        A = only(m.reterms)
+        # the rank-1 block of the first term and the scalar second term
+        @test A.inds == [1, 2, 9]
+        @test iszero(A.λ[2, 2])
+        fit!(m; progress=false)
+        @test iszero(A.λ[2, 2])
+        @test iszero(A.λ[3, 2])
+    end
+
+    @testset "bootstrap, profile and serialization" begin
+        f = @formula(rt_trunc ~ 1 + spkr + prec + load +
+                                rr(1 + spkr + prec + load | subj, 1) + (1 | item))
+        m = fit(LMM, f, kb07; contrasts, progress=false)
+        boot = parametricbootstrap(StableRNG(1), 20, m; progress=false)
+        @test boot.inds[1] == first(m.reterms).inds
+        @test all(θ -> length(θ) == nθ(m), boot.θ)
+        # rank 1: every correlation of the subj random effects is ±1
+        ap = boot.allpars
+        ρs = ap.value[(ap.type .== "ρ") .& (ap.group .== "subj")]
+        @test !isempty(ρs)
+        @test all(ρ -> abs(ρ) ≈ 1, ρs)
+        pr = profile(m)
+        @test pr isa MixedModelProfile
+        io = IOBuffer()
+        saveoptsum(io, m)
+        m2 = LMM(f, kb07; contrasts)
+        seekstart(io)
+        restoreoptsum!(m2, io)
+        @test objective(m2) ≈ objective(m)
+        @test m2.θ ≈ m.θ
+    end
+end

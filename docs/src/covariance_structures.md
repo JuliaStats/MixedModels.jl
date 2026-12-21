@@ -9,6 +9,20 @@ Their covariance matrix is $\Sigma = \sigma^2 \lambda \lambda'$, where $\sigma$ 
 The covariance parameters $\theta$ determine $\lambda$.
 
 By default, the covariance matrix is *unstructured*: any positive-semidefinite matrix is allowed, and $\theta$ consists of the elements of the lower triangle of $\lambda$.
+For `S = 3`, as in all the displays below, with $\sigma_i^2$ the relative variances and $\rho_{ij}$ the correlations:
+```math
+\lambda = \begin{bmatrix}
+\theta_1 & 0 & 0 \\
+\theta_2 & \theta_4 & 0 \\
+\theta_3 & \theta_5 & \theta_6
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+\sigma_1^2 & \rho_{12}\sigma_1\sigma_2 & \rho_{13}\sigma_1\sigma_3 \\
+\rho_{12}\sigma_1\sigma_2 & \sigma_2^2 & \rho_{23}\sigma_2\sigma_3 \\
+\rho_{13}\sigma_1\sigma_3 & \rho_{23}\sigma_2\sigma_3 & \sigma_3^2
+\end{bmatrix}.
+```
 This takes `S(S+1)/2` parameters, which grows quickly with `S`, and the estimates are often singular for terms with many random effects.
 Wrapping the term in one of the functions below restricts $\Sigma$ to a structured form with fewer parameters.
 
@@ -19,8 +33,9 @@ Wrapping the term in one of the functions below restricts $\Sigma$ to a structur
 | `homdiag` | scaled identity: independent random effects with a common variance | 1 |
 | `homcs` | homogeneous compound symmetry: a common variance and a common correlation | 2 |
 | `cs` | heterogeneous compound symmetry: separate variances and a common correlation | `S + 1` |
+| `rr` (with rank `k`) | reduced rank: rank at most `k` | `kS - k(k-1)/2` |
 
-A wrapper is applied to an individual term, as in `cs(1 + x | g)`, so different terms of the same model can have different structures.
+A wrapper is applied to an individual term, as in `cs(1 + x | g)` or `rr(1 + x + y | g, 2)`, so different terms of the same model can have different structures.
 
 !!! warning "Experimental feature"
     Structured covariance matrices are an experimental feature, and the parameterizations described below may change in future releases.
@@ -47,7 +62,20 @@ DisplayAs.Text(ans) # hide
 ## Diagonal: `zerocorr`
 
 [`zerocorr`](@ref) removes the correlations, keeping a separate variance for each random effect.
-Here, $\lambda$ is diagonal and $\theta$ consists of its diagonal elements, the relative standard deviations.
+Here, $\lambda$ is diagonal and $\theta$ consists of its diagonal elements, the relative standard deviations:
+```math
+\lambda = \begin{bmatrix}
+\theta_1 & 0 & 0 \\
+0 & \theta_2 & 0 \\
+0 & 0 & \theta_3
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+\theta_1^2 & 0 & 0 \\
+0 & \theta_2^2 & 0 \\
+0 & 0 & \theta_3^2
+\end{bmatrix}.
+```
 ```@example CovStruct
 fm_zc = fit(MixedModel, @formula(score ~ 1 + Machine + zerocorr(0 + Machine | Worker)), machines)
 DisplayAs.Text(ans) # hide
@@ -55,7 +83,20 @@ DisplayAs.Text(ans) # hide
 
 ## Scaled identity: `homdiag`
 
-[`homdiag`](@ref) additionally forces the variances to be equal, so that $\lambda = aI$ and $\theta = [a]$.
+[`homdiag`](@ref) additionally forces the variances to be equal, so that $\lambda = aI$ and $\theta = [a]$:
+```math
+\lambda = \begin{bmatrix}
+a & 0 & 0 \\
+0 & a & 0 \\
+0 & 0 & a
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+a^2 & 0 & 0 \\
+0 & a^2 & 0 \\
+0 & 0 & a^2
+\end{bmatrix}.
+```
 ```@example CovStruct
 fm_hd = fit(MixedModel, @formula(score ~ 1 + Machine + homdiag(0 + Machine | Worker)), machines)
 DisplayAs.Text(ans) # hide
@@ -79,6 +120,24 @@ The common variance (relative to $\sigma^2$) is $\left((S-1)a^2 + g^2\right)/S$ 
 \rho = \frac{g^2 - a^2}{(S-1)a^2 + g^2}.
 ```
 As $a$ and $g$ range over the non-negative numbers, $\rho$ covers the whole range $[-1/(S-1), 1]$ allowed for a compound-symmetric covariance matrix: $g = 0$ gives $\rho = -1/(S-1)$, $a = g$ gives $\rho = 0$ and $a = 0$ gives $\rho = 1$.
+With $v = \left((S-1)a^2 + g^2\right)/S$ the common variance, $\lambda$ is $\sqrt{v}$ times the lower Cholesky factor $L_\rho$ of the correlation matrix:
+```math
+\lambda = \sqrt{v}\,L_\rho, \quad
+L_\rho = \begin{bmatrix}
+1 & 0 & 0 \\
+\rho & \ell_2 & 0 \\
+\rho & c_2 & \ell_3
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+v & v\rho & v\rho \\
+v\rho & v & v\rho \\
+v\rho & v\rho & v
+\end{bmatrix},
+```
+where $\ell_2 = \sqrt{1 - \rho^2}$, $c_2 = \rho\sqrt{(1 - \rho)/(1 + \rho)}$ and $\ell_3 = \sqrt{(1 - \rho)(1 + 2\rho)/(1 + \rho)}$.
+Each column of $L_\rho$ is constant below the diagonal.
+At $\rho = -1/2 = -1/(S-1)$, $\ell_3 = 0$; at $\rho = 1$, only the first column is nonzero.
 ```@example CovStruct
 fm_hcs = fit(MixedModel, @formula(score ~ 1 + Machine + homcs(0 + Machine | Worker)), machines)
 DisplayAs.Text(ans) # hide
@@ -97,12 +156,108 @@ It is parameterized by $\theta = [d_1, \ldots, d_S, b]$, where the $d_i$ are the
 \lambda\lambda' = D R D, \qquad D = \operatorname{diag}(d_1, \ldots, d_S), \qquad R = \frac{I + cJ}{1 + c}.
 ```
 The correlation is $0$ at $b = 0$ and $-1/(S-1)$ at $b = -1/S$, and it approaches $1$ as $b$ goes to infinity.
+$\lambda$ is the Cholesky factor $L_\rho$ of the correlation matrix (see `homcs` above) with its rows scaled by the $|d_i|$:
+```math
+\lambda = \begin{bmatrix}
+|d_1| & 0 & 0 \\
+|d_2|\rho & |d_2|\ell_2 & 0 \\
+|d_3|\rho & |d_3|c_2 & |d_3|\ell_3
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+d_1^2 & \rho d_1 d_2 & \rho d_1 d_3 \\
+\rho d_1 d_2 & d_2^2 & \rho d_2 d_3 \\
+\rho d_1 d_3 & \rho d_2 d_3 & d_3^2
+\end{bmatrix}.
+```
 ```@example CovStruct
 fm_cs = fit(MixedModel, @formula(score ~ 1 + Machine + cs(0 + Machine | Worker)), machines)
 DisplayAs.Text(ans) # hide
 ```
 For `S = 2`, heterogeneous compound symmetry is the same as an unstructured covariance matrix, as there is only one correlation.
 `cs` requires `S ≥ 2`.
+
+## Reduced rank: `rr`
+
+[`rr`](@ref) restricts $\Sigma$ to rank at most `k`, which is given as the second argument, e.g. `rr(1 + x + y | g, 2)`.
+The `S` random effects then vary in a `k`-dimensional subspace: they are linear combinations of `k` latent random effects, as in a factor analysis without specific variances.
+$\lambda$ is restricted to its first `k` columns, an `S × k` lower-trapezoidal matrix, and $\theta$ consists of its elements, as for an unstructured term.
+Every positive-semidefinite matrix of rank at most `k` has a factor of this form, so the variances and correlations are otherwise unconstrained.
+For `S = 3` and `k = 2`:
+```math
+\lambda = \begin{bmatrix}
+\theta_1 & 0 & 0 \\
+\theta_2 & \theta_4 & 0 \\
+\theta_3 & \theta_5 & 0
+\end{bmatrix},
+\qquad
+\lambda\lambda' = \begin{bmatrix}
+\theta_1^2 & \theta_1\theta_2 & \theta_1\theta_3 \\
+\theta_1\theta_2 & \theta_2^2 + \theta_4^2 & \theta_2\theta_3 + \theta_4\theta_5 \\
+\theta_1\theta_3 & \theta_2\theta_3 + \theta_4\theta_5 & \theta_3^2 + \theta_5^2
+\end{bmatrix}.
+```
+Compared with the unstructured term, $\theta_6$ is fixed at zero, so $\lambda\lambda'$ is singular.
+For `k = 1`, all correlations are $\pm 1$; for `k ≥ S`, the term is unstructured.
+
+Unlike the other structures, `rr` does not require the random effects to be on comparable scales: a linear recoding of `lhs` does not change the rank of $\Sigma$, so the fitted model does not depend on the contrast coding or the order of the random effects.
+
+## Choosing the rank: an example
+
+The maximal model for the `kb07` data, with all 8 fixed effects of the $2 \times 2 \times 2$ design varying by subject and by item, is a classic example of an overparameterized model.
+Each random-effects term has `S = 8` and thus 36 covariance parameters:
+```@example CovStruct
+kb07 = MixedModelsDatasets.dataset(:kb07)
+contrasts = Dict(:spkr => EffectsCoding(), :prec => EffectsCoding(), :load => EffectsCoding())
+fm_max = fit(MixedModel,
+             @formula(rt_trunc ~ 1 + spkr * prec * load +
+                                 (1 + spkr * prec * load | subj) +
+                                 (1 + spkr * prec * load | item)),
+             kb07; contrasts)
+DisplayAs.Text(ans) # hide
+```
+The fit is singular:
+```@example CovStruct
+issingular(fm_max)
+```
+The cumulative proportion of the variance accounted for by the principal components of each estimated $\Sigma$ shows that it has rank 4 for subjects and 5 for items, so that half of the dimensions are not needed:
+```@example CovStruct
+MixedModels.rePCA(fm_max)
+```
+Instead of removing random effects to arrive at a simpler model, the rank of $\Sigma$ can be reduced directly.
+We fit the models with ranks 1 to 4 for both terms:
+```@example CovStruct
+using DataFrames
+fits = Dict(
+    (ks, ki) => fit(MixedModel,
+                    @eval(@formula(rt_trunc ~ 1 + spkr * prec * load +
+                                              rr(1 + spkr * prec * load | subj, $ks) +
+                                              rr(1 + spkr * prec * load | item, $ki))),
+                    kb07; contrasts, progress=false)
+    for ks in 1:4, ki in 1:4)
+ranks = DataFrame([(; subj, item, dof=dof(m), objective=objective(m), aic=aic(m), bic=bic(m))
+                   for ((subj, item), m) in fits])
+sort!(ranks, :aic)
+```
+(The `@eval` interpolates the ranks into the formula, as the arguments of `@formula` are not evaluated.)
+
+The model with rank 4 for both terms has the same objective as the maximal model, up to the tolerance of the optimization, with 20 fewer parameters:
+```@example CovStruct
+objective(fm_max), objective(fits[(4, 4)])
+```
+AIC prefers rank 2 for items with rank 2 or 3 for subjects, which fit equally well, and BIC prefers rank 1 for subjects and 2 for items.
+Models with the same rank for subjects are nested in the rank for items and vice versa, so the selected model can also be compared with the maximal model by a likelihood-ratio test:
+```@example CovStruct
+fm_rr = fits[(2, 2)]
+lrtest(fm_rr, fits[(4, 4)], fm_max)
+```
+The reduced-rank model keeps all 8 random effects for each subject and item, and so the full random-effects structure of the design, but with 39 instead of 81 parameters:
+```@example CovStruct
+fm_rr
+DisplayAs.Text(ans) # hide
+```
+
+Because $\lambda$ enters $\Sigma$ without absolute values or other kinks, gradient-based optimizers work well for `rr` models and are often faster than the default derivative-free optimizer, e.g. `fit(MixedModel, f, kb07; contrasts, optimizer=:LD_LBFGS)`.
 
 ## Comparing structures
 
@@ -116,10 +271,12 @@ lrtest(fm_hd, fm_zc, fm_un)
 ```
 Here `cs` fits nearly as well as the unstructured model, with two fewer parameters, and much better than `homcs`.
 
+For `rr`, the model with rank `k` is a special case of the model with rank `k + 1`, and the model with rank `S` is the unstructured model; see the example above.
+
 ## The coding of the random effects matters
 
 An unstructured covariance matrix gives the same model for any linear reparameterization of the random effects, e.g. for different contrast codings in `lhs`.
-This is not the case for the structured forms, which constrain the random effects as they are coded.
+This is not the case for the structured forms other than `rr`, which constrain the random effects as they are coded.
 For example, `cs(1 + Machine | Worker)` constrains the random intercept and the two random contrasts between machines to have a common correlation, which is a different model from `cs(0 + Machine | Worker)`:
 ```@example CovStruct
 fm_cs1 = fit(MixedModel, @formula(score ~ 1 + Machine + cs(1 + Machine | Worker)), machines)
@@ -131,6 +288,7 @@ The assumptions of common variances and correlations are most natural when the r
 
 For the structured forms, the parameter vector $\theta$, as reported by `m.θ`, in the `fitlog` of the `optsum`, in profiles and in the bootstrap, holds the parameters of the structure described above, not the elements of $\lambda$.
 The optimization is unconstrained, followed by a mapping of $\theta$ into a canonical region, given by `lowerbd(m)`, without changing $\Sigma$: all parameters are non-negative, except for $b$ in `cs`, which is at least $-1/S$.
+For `rr`, $\theta$ consists of the elements of $\lambda$, as for unstructured terms, and only the diagonal elements of $\lambda$ are non-negative.
 
 A fit is singular if $\theta$ is on the boundary of the canonical region, e.g. a zero variance or a common correlation of $-1/(S-1)$.
 For `cs`, a correlation of $1$ is attained only as $b$ goes to infinity, so [`issingular`](@ref) considers such a term singular when the smallest singular value of the Cholesky factor of its correlation matrix is less than `optsum.xtol_zero_abs`.
@@ -139,20 +297,21 @@ Models with structured covariances support profiling (`profile`), the parametric
 
 ## Limitations
 
-- A term with a structured covariance may not share its grouping factor with another random-effects term, as terms with the same grouping factor are otherwise combined into one term; such a model raises an error.
+- A term with a structured covariance other than `zerocorr` and `rr` may not share its grouping factor with another random-effects term, as terms with the same grouping factor are otherwise combined into one term; such a model raises an error.
+  `zerocorr` and `rr` terms are combined with the other terms as usual, keeping their structure as a diagonal block of the combined $\lambda$.
 - The wrappers cannot be nested, e.g. `zerocorr(cs(lhs | g))` raises an error.
-- For a scalar term (`S = 1`), `homdiag` makes no difference.
+- For a scalar term (`S = 1`), `homdiag` and `rr` make no difference.
 - For `cs` terms with `S ≥ 3`, the default derivative-free optimizer can stop short of the optimum, especially when the common correlation is large or a variance is estimated as zero.
   A gradient-based optimizer, e.g. `fit(MixedModel, f, data; optimizer=:LD_LBFGS)`, usually reaches a better optimum and is faster, but the objective of such models can have several local optima (differing in which variances are estimated as zero), and neither optimizer finds the best one in every case.
   Comparing the objectives of fits with both is cheap insurance.
 
 ## Implementation
 
-Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary and `zerocorr` terms, [`ScaledIdentity`](@ref) for `homdiag` and [`CompoundSymmetry`](@ref) for `homcs` and `cs`.
+Each random-effects term carries a [`CovarianceStructure`](@ref) that maps $\theta$ to $\lambda$: [`Unstructured`](@ref) for ordinary, `zerocorr` and `rr` terms, [`ScaledIdentity`](@ref) for `homdiag` and [`CompoundSymmetry`](@ref) for `homcs` and `cs`.
 
 ### From $\theta$ to $\lambda$
 
-For unstructured and `zerocorr` terms, the elements of $\theta$ are copied directly into the lower triangle or the diagonal of $\lambda$.
+For unstructured, `zerocorr` and `rr` terms, the elements of $\theta$ are copied directly into the lower triangle, the diagonal or the first `k` columns of the lower triangle of $\lambda$; the other elements of $\lambda$ are zero.
 For the other structures, the current $\theta$ is stored in the structure itself and the internal function `updateλ!` writes the corresponding $\lambda$:
 
 - for `homdiag`, $\lambda$ is a `Diagonal` matrix with all diagonal elements equal to $a$;
