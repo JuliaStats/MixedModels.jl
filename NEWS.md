@@ -1,3 +1,8 @@
+MixedModels v5.15.1 Release Notes
+================================
+- Profiling no longer aborts when ζ is not monotone in a fixed-effects coefficient, e.g. when the warm-started conditional fits jump between local optima of a multimodal objective.
+  As for the variance components, the splines for that coefficient are skipped with a warning and `confint` reports `NaN` limits for it.
+
 MixedModels v5.15.0 Release Notes
 ================================
 - A non-finite value of the GLMM objective during the optimization (e.g. `NaN` when a trial β makes the working weights vanish) is now treated like a failed evaluation, as `PosDefException` and `DomainError` already were, instead of being passed to the optimizer.
