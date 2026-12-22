@@ -9,6 +9,12 @@ MixedModels v5.16.0 Release Notes
 - `ZeroCorr` is now an alias for `StructuredReTerm{ZeroCorrStruct}`; the `zerocorr` surface syntax and the `MixedModels.ZeroCorr` type are unchanged.
 - `MixedModelBootstrap` gained a `covstructs` field (needed to reconstruct `λ` from `θ` for structured terms). A backwards-compatible positional constructor defaulting to `Unstructured` is provided for downstream code.
 
+MixedModels v5.15.2 Release Notes
+================================
+- The covariance parameters `θ` of a fitted `GeneralizedLinearMixedModel` are now the rectified ones, i.e. with non-negative diagonal elements of `λ`, as for a `LinearMixedModel`.
+  Previously, `λ` was rectified after the optimization but `m.θ` and `m.optsum.final` kept the values from the optimizer, which could have negative diagonal elements, and these were then restored in `λ`.
+  The fitted model, e.g. the deviance and the variance components, is unchanged.[#946]
+
 MixedModels v5.15.1 Release Notes
 ================================
 - Profiling no longer aborts when ζ is not monotone in a fixed-effects coefficient, e.g. when the warm-started conditional fits jump between local optima of a multimodal objective.
@@ -962,3 +968,4 @@ Package dependencies
 [#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
+[#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
