@@ -241,6 +241,17 @@ end
     # these two values are not well defined at the optimum
     @test isapprox(sum(x -> sum(abs2, x), gm3.u), 273.29646346940785, rtol=1e-3)
     @test sum(gm3.resp.devresid) ≈ 7156.550941446312 rtol = 1e-4
+
+    # the optimizer ends with a negative diagonal element of λ for item, which must be
+    # rectified in the reported θ and not only in λ
+    @testset "θ is rectified (fast = $fast)" for fast in (true, false)
+        f = @formula(r2 ~ 1 + anger + gender + btype + situ + (1 | subj) +
+                          (1 + gender | item))
+        gm = fit(MixedModel, f, dataset(:verbagg), Bernoulli(); fast, progress=false)
+        @test all(gm.θ .≥ lowerbd(gm))
+        @test gm.θ == gm.LMM.θ
+        @test gm.optsum.final[(end - length(gm.θ) + 1):end] == gm.θ
+    end
 end
 
 @testset "grouseticks" begin
