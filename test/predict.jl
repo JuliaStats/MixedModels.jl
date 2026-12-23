@@ -65,6 +65,48 @@ include("modelcache.jl")
         @test sum(ysim) ≈ sum(y) rtol = 0.1
     end
 
+    # see #957
+    @testset "simulating a response does not modify the model" begin
+        slp = dataset(:sleepstudy)
+        contra = dataset(:contra)
+        lmm = fit(
+            MixedModel, @formula(reaction ~ 1 + days + (1 + days | subj)), slp;
+            progress=false,
+        )
+        glmm(fast) = fit(
+            MixedModel, first(gfms[:contra]), contra, Bernoulli(); fast, progress=false
+        )
+        for (m, dat) in ((lmm, slp), (glmm(true), contra), (glmm(false), contra))
+            θ, β, ŷ, obj = copy(m.θ), copy(m.β), fitted(m), objective(m)
+            λ = deepcopy(m.λ)
+            y = copy(response(m))
+            newθ = 2 .* θ .+ 0.1
+            newβ = β .+ 0.1
+            ysim = simulate(StableRNG(1), m; β=newβ, θ=newθ)
+            # the values are used for the simulation
+            @test ysim != simulate(StableRNG(1), m)
+            @test ysim ==
+                simulate!(StableRNG(1), similar(ysim), m; β=newβ, θ=newθ)
+            simulate(StableRNG(1), m, dat; β=newβ, θ=newθ)
+            @test_throws DimensionMismatch simulate(StableRNG(1), m; θ=vcat(newθ, 1.0))
+            @test m.θ == θ
+            @test m.λ == λ
+            @test m.β == β
+            @test response(m) == y
+            @test fitted(m) == ŷ
+            @test objective(m) == obj
+
+            # but methods that modify the response also set θ
+            @test simulate!(StableRNG(1), deepcopy(m); θ=newθ).θ == newθ
+        end
+        # θ is restored even if simulating fails
+        m = glmm(true)
+        θ = copy(m.θ)
+        @test_throws ArgumentError simulate(StableRNG(1), m; θ=θ .+ 1, σ=1.0)
+        @test m.θ == θ
+        @test only(m.λ) == [only(θ);;]
+    end
+
     # see #956
     @testset "newdata with a different order of the random-effects terms" begin
         function crossed(nsubj, nitem)
