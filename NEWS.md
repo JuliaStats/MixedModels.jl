@@ -5,9 +5,9 @@ MixedModels v5.15.6 Release Notes
   This makes models with three or more random-effects terms and nested grouping factors much faster.
   For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
 - `profile` no longer reorders the levels of the grouping factors of a `LinearMixedModel` constructed with `sortlevels=false`.
-  Previously, `fitted` and `predict` returned wrong values for such a model after it was profiled.[#959]
+  Previously, `fitted` and `predict` returned wrong values for such a model after it was profiled.[#959] [#974]
 - `profile` now keeps separate random-effects terms for the same grouping factor separate for a `LinearMixedModel` constructed with `amalgamate=false`.
-  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#959]
+  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#959] [#974]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1029,6 +1029,7 @@ Package dependencies
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
