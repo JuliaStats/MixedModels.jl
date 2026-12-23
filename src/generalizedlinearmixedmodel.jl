@@ -927,9 +927,15 @@ function unfit!(model::GeneralizedLinearMixedModel)
     return _initial_pirls!(_unfit_optsum!(model))
 end
 
-# Mark `model` as unfitted and reset its initial parameter vector to the default, without
-# checking it with `_initial_pirls!`. `simulate!` uses this because `refit!` performs the
-# check (and updates the working response and weights) anyway.
+"""
+    _unfit_optsum!(model::GeneralizedLinearMixedModel)
+
+Mark `model` as unfitted and reset its initial parameter vector to the default, without
+checking it with [`_initial_pirls!`](@ref).
+
+`simulate!` uses this because `refit!` performs the check (and updates the working
+response and weights) anyway.
+"""
 function _unfit_optsum!(model::GeneralizedLinearMixedModel{T}) where {T}
     reevaluateAend!(model.LMM)
 
