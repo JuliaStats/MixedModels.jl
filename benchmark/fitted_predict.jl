@@ -114,7 +114,9 @@ function run_benchmarks(
     same_data = tbl
     new_level_data = isnothing(group) ? nothing : perturb_levels(tbl, group)
 
-    fitted!(fitted_buf, model)
+    # there is no in-place method for GLMMs
+    has_inplace = applicable(fitted!, fitted_buf, model)
+    has_inplace && fitted!(fitted_buf, model)
     fitted(model)
     predict(model, same_data)
     isnothing(new_level_data) || predict(model, new_level_data; new_re_levels=:population)
@@ -126,7 +128,11 @@ function run_benchmarks(
         link=isnothing(link) ? nothing : string(typeof(link)),
         group=isnothing(group) ? nothing : String(group),
         iterations=iterations,
-        fitted_inplace=bench(() -> fitted!(fitted_buf, model), iterations),
+        fitted_inplace=if has_inplace
+            bench(() -> fitted!(fitted_buf, model), iterations)
+        else
+            nothing
+        end,
         fitted=bench(() -> fitted(model), iterations),
         predict_same=bench(() -> predict(model, same_data), iterations),
         predict_population_new_level=if isnothing(group)

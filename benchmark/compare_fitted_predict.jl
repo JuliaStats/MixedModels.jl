@@ -42,7 +42,7 @@ end
 
 function metric_names(result)
     return filter(name -> getproperty(result, Symbol(name)) !== nothing,
-        ("fitted_inplace", "fitted", "predict_same", "predict_population_new_level"))
+        ["fitted_inplace", "fitted", "predict_same", "predict_population_new_level"])
 end
 
 function pct_change(old, new)
