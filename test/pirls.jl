@@ -1,5 +1,6 @@
 using DataFrames
 using Distributions
+using JSON
 using MixedModels
 using PooledArrays
 using SparseArrays: SparseMatrixCSC
@@ -518,6 +519,18 @@ end
     restoreoptsum!(gm_restored, seekstart(io))
     @test gm_original.optsum == gm_restored.optsum
     @test deviance(gm_original) ≈ deviance(gm_restored)
+
+    # `fast` is inferred for files saved before it was stored
+    for fast in (true, false)
+        refit!(gm_original; progress=false, fast)
+        io = IOBuffer()
+        saveoptsum(io, gm_original)
+        dict = JSON.parse(String(take!(io)))
+        delete!(dict, "fast")
+        gm_restored.optsum.fast = !fast
+        restoreoptsum!(gm_restored, IOBuffer(JSON.json(dict)))
+        @test gm_restored.optsum.fast == fast
+    end
 end
 
 @testset "Bad initial value" begin

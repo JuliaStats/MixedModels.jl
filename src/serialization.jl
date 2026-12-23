@@ -68,6 +68,8 @@ function restoreoptsum!(
         varyβ = true
     end
     restoreoptsum!(ops, dict)
+    # not saved before v5.16.0, but it can be inferred from the length of the parameter vector
+    ops.fast = get(dict, "fast", varyβ)
     for (par, obj_at_par) in (:initial => :finitial, :final => :fmin)
         if !isapprox(
             deviance(pirls!(setpar!(m, getfield(ops, par)), varyβ), dict["nAGQ"]),
@@ -100,6 +102,7 @@ function restoreoptsum!(ops::OptSummary{T}, dict::AbstractDict) where {T}
         :pirls_maxhalfstep, # added in v5.6.0
         :gradient,          # added in v5.13.0
         :gradient_sparse_density, # added in v5.13.0
+        :fast,              # added in v5.16.0
     )
     dict_keys = Set(Symbol.(keys(dict)))
     nmdiff = setdiff(
