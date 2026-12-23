@@ -11,9 +11,9 @@ MixedModels v5.15.6 Release Notes
 - `profile` no longer throws an `AssertionError` for models with more than one covariance parameter in which a variance component is estimated as zero.
   Previously, the optimization for the profile of that variance component started from an infinite residual standard deviation, which led to `NaN`s in the profile.[#975] [#976]
 - `simulate` and `simulate!` with `newdata` now apply `θ` to the correct random-effects terms when the terms are sorted differently for `newdata`, e.g. because the original data have more subjects than items and `newdata` has more items than subjects.
-  Previously, `θ` was assigned to the wrong grouping factors in this case, without an error if the terms had the same number of parameters.[#956]
+  Previously, `θ` was assigned to the wrong grouping factors in this case, without an error if the terms had the same number of parameters.[#973]
 - `simulate` and `simulate!` with `newdata` now support models with `zerocorr` terms and models constructed with `amalgamate=false`.
-  Previously, `zerocorr` was dropped, which led to a `DimensionMismatch`.[#956]
+  Previously, `zerocorr` was dropped, which led to a `DimensionMismatch`.[#973]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1032,10 +1032,10 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#956]: https://github.com/JuliaStats/MixedModels.jl/issues/956
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#973]: https://github.com/JuliaStats/MixedModels.jl/issues/973
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#975]: https://github.com/JuliaStats/MixedModels.jl/issues/975
 [#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
