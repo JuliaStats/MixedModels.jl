@@ -10,9 +10,9 @@ MixedModels v5.15.4 Release Notes
   `simulate!` for a `GeneralizedLinearMixedModel`, which leaves the model unfitted, no longer evaluates the deviance; the check is left to the subsequent `refit!`.[#950]
 - `confint` for a `GeneralizedLinearMixedModel` now uses the standard errors of the model, i.e. those in `coeftable`.
   Previously, it used the standard errors of the internal `LinearMixedModel`, so the intervals had the wrong width, e.g. 14% too wide for a model of the `cbpp` data.
-  It also no longer throws a `DimensionMismatch` for rank-deficient models.[#954]
+  It also no longer throws a `DimensionMismatch` for rank-deficient models.[#969]
 - The properties `stderror`, `vcov`, `pvalues`, `βs`, `betas`, `sigmas` and `sigmarhos` of a `GeneralizedLinearMixedModel` now agree with `stderror(m)`, `vcov(m)`, `coeftable(m)`, `coef(m)`, `m.σs` and `m.σρs`.
-  Previously, they returned the values for the internal `LinearMixedModel`.[#954]
+  Previously, they returned the values for the internal `LinearMixedModel`.[#969]
 
 MixedModels v5.15.3 Release Notes
 ================================
@@ -1001,4 +1001,4 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#954]: https://github.com/JuliaStats/MixedModels.jl/issues/954
+[#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
