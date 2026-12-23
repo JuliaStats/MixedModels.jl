@@ -406,15 +406,28 @@ function LinearAlgebra.mul!(
     return C
 end
 
+"""
+    _check_nzdims(C::SparseMatrixCSC, A::ReMat, B::ReMat)
+
+Throw a `DimensionMismatch` unless `C` has the size of `A'B` and `A` and `B` have the same
+number of observations.
+"""
 function _check_nzdims(C::SparseMatrixCSC, A::ReMat, B::ReMat)
     (size(C) == (size(A, 2), size(B, 2)) && length(B.refs) == length(A.refs)) ||
         throw(DimensionMismatch("C must have size (size(A, 2), size(B, 2))"))
     return nothing
 end
 
-# The position in `nonzeros(C)` of the first of the `S` rows for level `i` of `A` in column
-# `jj` of the `P` columns for level `j` of `B`. These `S` rows are contiguous, so this one
-# position locates all of them. An `ArgumentError` is thrown if `C` does not store them.
+"""
+    _nzpos(C::SparseMatrixCSC, i, j, jj, S, P)
+
+Return the position in `nonzeros(C)` of the first of the `S` rows for level `i` of `A` in
+column `jj` of the `P` columns for level `j` of `B`, where `C` has the sparsity pattern of
+`A'B` for random-effects terms `A` and `B` with `S` and `P` columns per level.
+
+These `S` rows are contiguous, so this one position locates all of them.
+An `ArgumentError` is thrown if `C` does not store them.
+"""
 @inline function _nzpos(
     C::SparseMatrixCSC, i::Integer, j::Integer, jj::Integer, S::Integer, P::Integer
 )
@@ -429,9 +442,16 @@ end
     return K
 end
 
-# Accumulate the contribution of observation `k` to column `jj` of its `S × P` block, whose
-# `S` nonzeros start at position `K`. Shared by `mul!` and `_mul_nzindex!` so that both
-# accumulate in the same order.
+"""
+    _muladd_nzcol!(nz, K, Az, Bz, k, jj, ::Val{S})
+
+Accumulate the contribution of observation `k` to column `jj` of its `S × P` block of
+`A'B`, whose `S` nonzeros start at position `K` of `nz`, where `Az` and `Bz` are the
+weighted model matrices (`wtz`) of `A` and `B`.
+
+This is shared by `mul!` and [`_mul_nzindex!`](@ref) so that both accumulate the products
+in the same order and so give identical results.
+"""
 Base.@propagate_inbounds function _muladd_nzcol!(
     nz::AbstractVector{T}, K::Integer, Az::Matrix{T}, Bz::Matrix{T}, k::Integer,
     jj::Integer, ::Val{S},
@@ -660,7 +680,14 @@ function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real=0.25) where {T
     )
 end
 
-# a copy of the sparsity pattern of `S` with all stored values set to one
+"""
+    _onesnz(S::SparseMatrixCSC)
+
+Return a copy of `S` with all stored values set to one.
+
+Products of such matrices have the structural sparsity pattern of the product of the
+originals, without structural zeros from cancellation.
+"""
 function _onesnz(S::SparseMatrixCSC{T}) where {T}
     return SparseMatrixCSC(size(S)..., copy(S.colptr), copy(rowvals(S)), ones(T, nnz(S)))
 end
