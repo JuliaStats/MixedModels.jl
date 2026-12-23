@@ -7,7 +7,9 @@ MixedModels v5.15.6 Release Notes
 - `profile` no longer reorders the levels of the grouping factors of a `LinearMixedModel` constructed with `sortlevels=false`.
   Previously, `fitted` and `predict` returned wrong values for such a model after it was profiled.[#974]
 - `profile` now keeps separate random-effects terms for the same grouping factor separate for a `LinearMixedModel` constructed with `amalgamate=false`.
-  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#974]
+  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#959] [#974]
+- `profile` no longer throws an `AssertionError` for models with more than one covariance parameter in which a variance component is estimated as zero.
+  Previously, the optimization for the profile of that variance component started from an infinite residual standard deviation, which led to `NaN`s in the profile.[#975]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1029,6 +1031,7 @@ Package dependencies
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
+[#975]: https://github.com/JuliaStats/MixedModels.jl/issues/975
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
