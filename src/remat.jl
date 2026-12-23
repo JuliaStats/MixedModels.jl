@@ -380,6 +380,8 @@ random-effects terms.
 `C` must have the sparsity pattern of `adjA * B`, i.e. a stored `S × P` block for each pair
 of levels that co-occur in an observation; an `ArgumentError` is thrown otherwise.
 
+# Extended help
+
 The position of each observation's contribution is found by a binary search in the
 corresponding columns of `C`. `updateA!` avoids the search by caching the positions; see
 [`_nzindex`](@ref) and [`_mul_nzindex!`](@ref), which accumulate the products in the same
