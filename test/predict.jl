@@ -429,6 +429,47 @@ end
         @test predict(m, slp1) ≈ fitted(m)
     end
 
+    # see #960
+    @testset "grouping factor in more than one term" begin
+        dat = transform(
+            slp,
+            :days => ByRow(abs2) => :days2,
+            :subj => (x -> repeat(string.('a':'f'); inner=30)) => :h,
+        )
+        newlevel = transform(dat, :subj => ByRow(x -> x == "S308" ? "NEW" : x) => :subj)
+        isnew = newlevel.subj .== "NEW"
+        @testset "$(f.rhs), amalgamate=$amalgamate" for f in (
+                @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+                # terms of different sizes are sorted when constructing the model
+                @formula(reaction ~ 1 + days + (1 | subj) + (0 + days + days2 | subj)),
+                @formula(reaction ~ 1 + days + (0 + days | subj) + (1 | h) + (1 | subj)),
+                @formula(reaction ~ 1 + days + (1 | subj & h) + (0 + days | subj & h)),
+            ),
+            amalgamate in (true, false)
+
+            m = LinearMixedModel(f, dat; amalgamate)
+            # the estimates do not matter here
+            m.optsum.maxfeval = 20
+            @suppress fit!(m; progress=false)
+            for new_re_levels in (:error, :population, :missing)
+                @test predict(m, dat; new_re_levels) ≈ fitted(m)
+            end
+            # a subset of the data, in a different order
+            rows = 150:-1:20
+            @test predict(m, dat[rows, :]; new_re_levels=:population) ≈ fitted(m)[rows]
+
+            @test_throws ArgumentError predict(m, newlevel; new_re_levels=:error)
+            ŷ = predict(m, newlevel; new_re_levels=:missing)
+            @test ismissing.(ŷ) == isnew
+            @test ŷ[.!isnew] ≈ fitted(m)[.!isnew]
+        end
+
+        f = @formula(use ~ 1 + age + (1 | dist) + (0 + age | dist))
+        contra = dataset(:contra)
+        gm = fit(MixedModel, f, contra, Bernoulli(); fast=true, progress=false)
+        @test predict(gm, contra) ≈ fitted(gm)
+    end
+
     @testset "GLMM" begin
         contra = dataset(:contra)
         contranew = transform(
