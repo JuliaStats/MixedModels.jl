@@ -212,6 +212,9 @@ Indicate whether model `m1` is nested in model `m2`, i.e. whether `m1` can be ob
 Both models must have been fitted on the same data.
 This check is conservative for `MixedModel`s and may reject nested models with different parameterizations as being non nested.
 `GeneralizedLinearMixedModel`s must also have been fitted with the same value of `nAGQ`, because their loglikelihoods are not comparable otherwise.
+
+For the random effects, both the columns of the model matrices and the correlations are considered.
+For example, a model with `(1 + x | g)` is not nested in a model with `zerocorr(1 + x | g)`.
 """
 function StatsModels.isnested(m1::MixedModel, m2::MixedModel; atol::Real=0.0)
     try
@@ -243,15 +246,20 @@ function StatsModels.isnested(m1::MixedModel, m2::MixedModel; atol::Real=0.0)
     end
     # check that every intercept/slope for a grouping var occurs in the
     # same grouping
-    # note that re.z is actually the transpose of what we want
-    re1 = Dict(fname(re) => re.z' for re in m1.reterms)
-    re2 = Dict(fname(re) => re.z' for re in m2.reterms)
+    # amalgamate so that there is only one term per grouping variable, which is
+    # already the case unless the model was constructed with amalgamate=false
+    # note that this will fail if a grouping variable was renamed
+    re1 = Dict(fname(re) => re for re in amalgamate(m1.reterms))
+    re2 = Dict(fname(re) => re for re in amalgamate(m2.reterms))
 
-    # note that this will fail if amalgamation was not performed,
-    # whether through explicit disabling or by a grouping variable renaming
     for key in keys(re1)
-        if !_isnested(re1[key], re2[key])
+        # note that re.z is actually the transpose of what we want
+        if !_isnested(re1[key].z', re2[key].z')
             @error "Random effects are not nested."
+            return false
+        end
+        if !_isnestedcov(re1[key], re2[key])
+            @error "Random-effects covariance structures are not nested."
             return false
         end
     end
@@ -434,4 +442,64 @@ function _isnested(x::AbstractMatrix, y::AbstractMatrix; rtol=1e-8, ranktol=1e-8
     end
 
     return all(nested)
+end
+
+# Bool matrix of the elements of the covariance matrix λλ' that are not fixed at zero
+function _covpattern(A::AbstractReMat)
+    ind = indmat(A)
+    return (ind * ind') .> 0
+end
+
+"""
+    _isnestedcov(A::AbstractReMat, B::AbstractReMat; rtol=1e-8)
+
+Test whether the covariance structure of `A` is nested within that of `B`.
+
+`A` and `B` must have the same grouping factor and the column span of the model matrix of `A`
+must be a subspace of that of `B`, see [`_isnested`](@ref).
+
+Let `C` be the matrix that expresses the columns of `A` in terms of those of `B`.
+Random effects with covariance matrix `Σ` for `A` are then equivalent to random effects with
+covariance matrix `C * Σ * C'` for `B`. The structures are nested if, for all `Σ` allowed by `A`,
+the elements of this matrix that are fixed at zero by `B` (e.g. due to `zerocorr`) are zero.
+
+!!! note
+    If the model matrix of `B` is rank deficient, e.g. because of `fulldummy`, then `C` is not unique.
+    Only one choice is tested, so nested structures may be rejected in this case.
+"""
+function _isnestedcov(A::AbstractReMat, B::AbstractReMat; rtol=1e-8)
+    patA = _covpattern(A)
+    patB = _covpattern(B)
+    all(patB) && return true
+
+    # use columns of unit length because the tolerance is relative to the elements of C
+    zA = _unitcols(A.z')
+    zB = _unitcols(B.z')
+    qrB = pivoted_qr(zB)
+    C = zeros(eltype(zB), size(zB, 2), size(zA, 2))
+    for (a, col) in enumerate(eachcol(zA))
+        # prefer the same column to a combination of others in the rank-deficient case
+        b = findfirst(x -> isapprox(x, col; rtol) || isapprox(-x, col; rtol), eachcol(zB))
+        if b === nothing
+            C[:, a] = qrB \ col
+        else
+            C[b, a] = dot(view(zB, :, b), col)
+        end
+    end
+
+    # the matrices allowed by A are spanned by those with a single pair of nonzeros
+    for b in axes(patA, 2), a in 1:b
+        patA[a, b] || continue
+        ca, cb = view(C, :, a), view(C, :, b)
+        tol = rtol * norm(ca) * norm(cb)
+        for j in axes(patB, 2), i in 1:(j - 1)
+            patB[i, j] && continue
+            abs(ca[i] * cb[j] + cb[i] * ca[j]) ≤ tol || return false
+        end
+    end
+    return true
+end
+
+function _unitcols(z::AbstractMatrix)
+    return mapslices(col -> iszero(col) ? col : normalize(col), z; dims=1)
 end
