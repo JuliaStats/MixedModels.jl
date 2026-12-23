@@ -14,6 +14,8 @@ MixedModels v5.16.0 Release Notes
   For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#971]
 - `predict` with `newdata` now supports models in which a grouping factor occurs in more than one random-effects term, e.g. `(1 | g) + (0 + x | g)`.
   Previously, it threw a `DimensionMismatch`, for models constructed with `amalgamate=false` only if the terms had different numbers of columns.[#980]
+- New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.
+  For a `LinearMixedModel`, the expected and observed information of the fixed effects are the same; for a `GeneralizedLinearMixedModel`, `expected=false` throws an `ArgumentError`.
 
 MixedModels v5.15.6 Release Notes
 ================================

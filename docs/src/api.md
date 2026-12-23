@@ -40,6 +40,7 @@ fit
 fit!
 fitted
 formula
+informationmatrix
 isfitted
 islinear
 leverage

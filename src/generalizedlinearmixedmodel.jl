@@ -933,6 +933,15 @@ function Base.show(
     return show(io, MIME("text/plain"), m, est)
 end
 
+function _check_information(::GeneralizedLinearMixedModel, expected::Bool)
+    expected || throw(
+        ArgumentError(
+            "the observed information is not available for generalized linear mixed models"
+        ),
+    )
+    return nothing
+end
+
 function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T}
     # initialize to appropriate NaN for rank-deficient case
     fill!(v, zero(T) / zero(T))
