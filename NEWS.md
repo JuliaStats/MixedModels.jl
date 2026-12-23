@@ -20,7 +20,7 @@ MixedModels v5.15.6 Release Notes
 - These methods now throw a `DimensionMismatch` if `θ` has the wrong length for a `GeneralizedLinearMixedModel`, as they already did for a `LinearMixedModel`.[#978]
 - `simulate` and `simulate!` with `newdata` now use the correct fixed effects when `newdata` is rank deficient, e.g. because a covariate is constant.
   Previously, the coefficients of columns that are redundant only in `newdata` were ignored.
-  If the original data were rank deficient as well, coefficients could also be applied to the wrong columns or an `ArgumentError` was thrown.[#972]
+  If the original data were rank deficient as well, coefficients could also be applied to the wrong columns or an `ArgumentError` was thrown.[#979]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1042,12 +1042,12 @@ Package dependencies
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
-[#972]: https://github.com/JuliaStats/MixedModels.jl/issues/972
 [#973]: https://github.com/JuliaStats/MixedModels.jl/issues/973
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#975]: https://github.com/JuliaStats/MixedModels.jl/issues/975
 [#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
 [#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
+[#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
