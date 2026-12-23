@@ -12,6 +12,8 @@ MixedModels v5.16.0 Release Notes
 - The `fast` option is stored in the new field `fast` of `OptSummary`, which is also saved by `saveoptsum`.
   `restoreoptsum!` infers it for files saved by earlier versions.
   For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#971]
+- `predict` with `newdata` now supports models in which a grouping factor occurs in more than one random-effects term, e.g. `(1 | g) + (0 + x | g)`.
+  Previously, it threw a `DimensionMismatch`, for models constructed with `amalgamate=false` only if the terms had different numbers of columns.[#960]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1055,6 +1057,7 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
+[#960]: https://github.com/JuliaStats/MixedModels.jl/issues/960
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
 [#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971
