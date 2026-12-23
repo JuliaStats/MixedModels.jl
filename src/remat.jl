@@ -318,8 +318,6 @@ function Base.:(*)(adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1}) where {T}
     end
 end
 
-Base.:(*)(adjA::Adjoint{T,<:ReMat{T}}, B::ReMat{T}) where {T} = adjA.parent.adjA * sparse(B)
-
 function Base.:(*)(adjA::Adjoint{T,<:FeMat{T}}, B::ReMat{T}) where {T}
     return mul!(Matrix{T}(undef, size(adjA.parent, 2), size(B, 2)), adjA, B)
 end
@@ -470,6 +468,51 @@ function _mul_nzindex!(
     return C
 end
 
+"""
+    mul!(C::SparseMatrixCSC, adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P})
+
+Overwrite the nonzeros of `C` with those of the weighted cross-product `adjA * B` of two
+random-effects terms, at least one of which is vector-valued.
+
+`C` must have the sparsity pattern of `adjA * B`, i.e. a stored `S × P` block for each pair of
+levels that co-occur in an observation; an `ArgumentError` is thrown otherwise.
+"""
+function LinearAlgebra.mul!(
+    C::SparseMatrixCSC{T}, adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P}
+) where {T,S,P}
+    A = parent(adjA)
+    m = length(A.refs)
+    (size(C) == (size(A, 2), size(B, 2)) && length(B.refs) == m) ||
+        throw(DimensionMismatch("C must have size (size(A, 2), size(B, 2))"))
+    Ar = A.refs
+    Br = B.refs
+    Az = A.wtz
+    Bz = B.wtz
+    rv = rowvals(C)
+    colptr = C.colptr
+    nz = fill!(nonzeros(C), zero(T))
+    # The S rows of C for level Ar[k] of A are contiguous within each column, so a single
+    # binary search per column of B's block suffices to locate all S of them.
+    @inbounds for k in 1:m
+        ioffset = (Ar[k] - 1) * S
+        joffset = (Br[k] - 1) * P
+        for jj in 1:P
+            col = joffset + jj
+            collast = Int(colptr[col + 1] - 1)
+            K = searchsortedfirst(
+                rv, ioffset + 1, Int(colptr[col]), collast, Base.Order.Forward
+            )
+            (K + S - 1 ≤ collast && rv[K] == ioffset + 1 && rv[K + S - 1] == ioffset + S) ||
+                throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+            bz = Bz[jj, k]
+            for ii in 1:S
+                nz[K + ii - 1] = muladd(Az[ii, k], bz, nz[K + ii - 1])
+            end
+        end
+    end
+    return C
+end
+
 function LinearAlgebra.mul!(
     C::UniformBlockDiagonal{T}, adjA::Adjoint{T,ReMat{T,S}}, B::ReMat{T,S}
 ) where {T,S}
@@ -611,7 +654,10 @@ function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real=0.25) where {T
     if A === B
         return mul!(UniformBlockDiagonal(Array{T}(undef, S, S, nlevs(A))), adjoint(A), A)
     end
-    cscmat = A.adjA * adjoint(B.adjA)
+    # The sparsity pattern of A'B depends only on the grouping factors, so take it from the
+    # product of the unweighted `adjA` with all nonzeros replaced by ones (which prevents
+    # cancellation from producing structural zeros) and then fill in the weighted values.
+    cscmat = mul!(_onesnz(A.adjA) * adjoint(_onesnz(B.adjA)), adjoint(A), B)
     if nnz(cscmat) > *(threshold, size(cscmat)...)
         return Matrix(cscmat)
     end
@@ -619,6 +665,11 @@ function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real=0.25) where {T
     return BlockedSparse{T,S,P}(
         cscmat, reshape(cscmat.nzval, S, :), cscmat.colptr[1:P:(cscmat.n + 1)]
     )
+end
+
+# a copy of the sparsity pattern of `S` with all stored values set to one
+function _onesnz(S::SparseMatrixCSC{T}) where {T}
+    return SparseMatrixCSC(size(S)..., copy(S.colptr), copy(rowvals(S)), ones(T, nnz(S)))
 end
 
 # scalar terms: a `Diagonal` or a `SparseMatrixCSC`, which `densify` then handles
