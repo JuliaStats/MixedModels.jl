@@ -100,16 +100,6 @@ end
 
 LinearAlgebra.rdiv!(A::BlockedSparse, B::Diagonal) = rdiv!(A.cscmat, B)
 
-function LinearAlgebra.mul!(
-    C::BlockedSparse{T,1,P},
-    A::SparseMatrixCSC{T,Ti},
-    adjB::Adjoint{T,BlockedSparse{T,P,1}},
-    α,
-    β,
-) where {T,P,Ti}
-    return mul!(C.cscmat, A, adjoint(adjB.parent.cscmat), α, β)
-end
-
 function LinearAlgebra.copy_oftype(
     A::BlockedSparse{<:Any,S,P},
     ::Type{T},

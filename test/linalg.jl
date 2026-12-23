@@ -3,9 +3,10 @@ using MixedModels
 using PooledArrays
 using Random
 using SparseArrays
+using StableRNGs
 using Test
 
-using MixedModels: rankUpdate!, BlockedSparse
+using MixedModels: _downdate!, block, rankUpdate!, BlockedSparse
 using MixedModelsDatasets: dataset
 using RectangularFullPacked: HermitianRFP, TriangularRFP
 
@@ -37,6 +38,74 @@ using RectangularFullPacked: HermitianRFP, TriangularRFP
         @test Array(a * f) == Array(a) * f
         @test Array(f * b) == f * Array(b)
     end
+end
+
+@testset "_downdate!" begin
+    rng = StableRNG(42)
+    A = sprand(rng, 30, 40, 0.1)
+    B = sprand(rng, 20, 40, 0.1)
+    # structural zeros in addition to the pattern of A * B'
+    C = abs.(A) * abs.(B)' + sprand(rng, 30, 20, 0.1)
+    ref = Matrix(C) - Matrix(A) * Matrix(B)'
+    res = copy(C)
+    @test _downdate!(res, A, B) === res
+    @test res ≈ ref
+    @test rowvals(res) == rowvals(C)       # storage is unchanged
+    @test _downdate!(copy(C), Matrix(A), B) ≈ ref
+    @test _downdate!(Matrix(C), A, B) ≈ ref
+    # the generic kernel is not used, so there are no allocations
+    @test iszero(@allocated _downdate!(res, A, B))
+
+    # redundant grouping factors give Diagonal blocks
+    D = Diagonal(rand(rng, 40))
+    @test _downdate!(copy(A), A, D) ≈ A - A * D
+    E = sparse(repeat(1:5; inner=4), 1:20, rand(rng, 20))
+    F = sparse(repeat(1:5; inner=4), 1:20, rand(rng, 20))
+    G = Diagonal(ones(5))
+    @test _downdate!(copy(G), E, F) ≈ G - E * F'
+    @test _downdate!(copy(G), Matrix(E), Matrix(F)) ≈ G - E * F'
+
+    @test_throws ArgumentError _downdate!(spzeros(30, 20), A, B)
+    @test_throws ArgumentError _downdate!(Diagonal(ones(20)), B, B)
+    @test_throws DimensionMismatch _downdate!(copy(C), B, A)
+    @test_throws DimensionMismatch _downdate!(copy(C), Matrix(B), A)
+end
+
+@testset "sparse fill-in blocks" begin      # issues #952 and #953
+    rng = StableRNG(1)
+    n = 720
+    data = (; y=randn(rng, n), x=randn(rng, n),
+        a=string.("a", repeat(1:180; inner=4)),   # a nested in b nested in c
+        b=string.("b", repeat(1:60; inner=12)),
+        c=string.("c", repeat(1:12; inner=60)))
+    for form in (
+        @formula(y ~ 1 + (1 | a) + (1 | b) + (1 | c)),
+        @formula(y ~ 1 + (1 + x | a) + (1 | b) + (1 | c)),
+        @formula(y ~ 1 + (1 | a) + (1 + x | b) + (1 | c)),
+        @formula(y ~ 1 + (1 | a) + (1 | b) + (1 + x | c)),
+        @formula(y ~ 1 + (1 + x | a) + (1 + x | b) + (1 | c)),
+        @formula(y ~ 1 + (1 + x | a) + (1 | b) + (1 + x | c)),
+        @formula(y ~ 1 + (1 | a) + (1 + x | b) + (1 + x | c)),
+        @formula(y ~ 1 + (1 + x | a) + (1 + x | b) + (1 + x | c)),
+        @formula(y ~ 1 + zerocorr(1 + x | a) + zerocorr(1 + x | b) + zerocorr(1 + x | c)),
+    )
+        m = LinearMixedModel(form, data)
+        dense = LinearMixedModel(form, data; densethreshold=0.0)
+        @test m.L[block(3, 2)] isa Union{SparseMatrixCSC,BlockedSparse}
+        @test dense.L[block(3, 2)] isa Matrix
+        θ = 0.7 .* m.optsum.initial .+ 0.1
+        updateL!(setθ!(m, θ))
+        updateL!(setθ!(dense, θ))
+        @test objective(m) ≈ objective(dense)
+        @test all(Matrix(l) ≈ Matrix(d) for (l, d) in zip(m.L, dense.L))
+    end
+
+    # a repeated grouping factor without amalgamation gives a Diagonal block
+    form = @formula(y ~ 1 + (1 | a) + (1 | b) + (0 + x | b))
+    m = LinearMixedModel(form, data; amalgamate=false)
+    dense = LinearMixedModel(form, data; amalgamate=false, densethreshold=0.0)
+    @test m.L[block(3, 2)] isa Diagonal
+    @test objective(updateL!(m)) ≈ objective(updateL!(dense))
 end
 
 @testset "reweight!" begin
