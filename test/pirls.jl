@@ -444,6 +444,14 @@ end
     )
     @test response(gm) == ynew
     @test isfinite(objective(gm))
+    # `simulate!` leaves the check to `refit!`
+    @test_logs simulate!(rng, gm)
+    @test gm.optsum.feval == -1
+    @test all(isone, gm.optsum.initial)
+    @test_logs (:warn, r"Evaluation at default initial parameter vector failed") refit!(
+        gm; progress=false
+    )
+    @test isfinite(objective(gm))
 
     # With a covariate on an even larger scale, the factorization fails even with the unit
     # weights of the LMM used to set up the GLMM, which must not stop the fallback.

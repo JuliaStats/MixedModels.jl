@@ -923,10 +923,16 @@ function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) wher
     return v
 end
 
-function unfit!(model::GeneralizedLinearMixedModel{T}) where {T}
+function unfit!(model::GeneralizedLinearMixedModel)
+    return _initial_pirls!(_unfit_optsum!(model))
+end
+
+# Mark `model` as unfitted and reset its initial parameter vector to the default, without
+# checking it with `_initial_pirls!`. `simulate!` uses this because `refit!` performs the
+# check (and updates the working response and weights) anyway.
+function _unfit_optsum!(model::GeneralizedLinearMixedModel{T}) where {T}
     reevaluateAend!(model.LMM)
 
-    reterms = model.LMM.reterms
     optsum = model.LMM.optsum
     optsum.initial = map(x -> T(x[2] == x[3]), model.LMM.parmap)
     optsum.final = copy(optsum.initial)
@@ -934,7 +940,7 @@ function unfit!(model::GeneralizedLinearMixedModel{T}) where {T}
     optsum.initial_step = T[]
     optsum.feval = -1
 
-    return _initial_pirls!(model)
+    return model
 end
 
 """
