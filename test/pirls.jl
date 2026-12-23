@@ -432,6 +432,18 @@ end
         @test first(gm.optsum.fitlog).θ[(end - 1):end] == glmm.optsum.initial
         @test isfinite(objective(gm))
     end
+    # `refit!` applies the same fallback, also for a new response
+    gm = fit!(deepcopy(glmm); progress=false)
+    @test_logs (:warn, r"Evaluation at default initial parameter vector failed") refit!(
+        gm; progress=false
+    )
+    @test isfinite(objective(gm))
+    ynew = rand(rng, Poisson(1e5), nrow(df))
+    @test_logs (:warn, r"Evaluation at default initial parameter vector failed") refit!(
+        gm, ynew; progress=false
+    )
+    @test response(gm) == ynew
+    @test isfinite(objective(gm))
 
     # With a covariate on an even larger scale, the factorization fails even with the unit
     # weights of the LMM used to set up the GLMM, which must not stop the fallback.

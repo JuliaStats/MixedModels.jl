@@ -456,7 +456,6 @@ function GeneralizedLinearMixedModel(
         f, tbl; weights, lmm_kwargs...
     )
     y = copy(LMM.y)
-    constresponse = all(==(first(y)), y)
     # the sqrtwts field must be the correct length and type but we don't know those
     # until after the model is constructed if wt is empty.  Because a LinearMixedModel
     # type is immutable, another one must be created.
@@ -515,19 +514,39 @@ function GeneralizedLinearMixedModel(
         similar(vv),
     )
 
-    # if the response is constant, there's no point (and this may even fail)
-    constresponse || try
-        deviance!(res, 1)
+    return _initial_pirls!(res)
+end
+
+"""
+    _initial_pirls!(m::GeneralizedLinearMixedModel)
+
+Run PIRLS for the random effects of `m` at the initial parameter vector `m.optsum.initial`,
+with `β` held fixed, as the first evaluation of the objective in [`fit!`](@ref) does. This
+also installs the working response and weights in `m.LMM`.
+
+If this fails with a `PosDefException`, warn and set the nonzero elements of
+`m.optsum.initial` (and `m.optsum.final`) to `1e-8`, i.e. start from very small variances.
+A full PIRLS run rather than a single evaluation of the deviance at `u = 0` is needed to
+detect failures in later PIRLS iterations.
+For a constant response, nothing is evaluated: there is no point and this may even fail.
+"""
+function _initial_pirls!(m::GeneralizedLinearMixedModel)
+    y = m.resp.y
+    all(==(first(y)), y) && return m
+    optsum = m.optsum
+    setθ!(m, optsum.initial)
+    try
+        pirls!(m, false)        # starts from u = 0
     catch ex
         ex isa PosDefException || rethrow()
         @warn "Evaluation at default initial parameter vector failed, " *
             "initializing to very small variances. This may result in long " *
             "model fitting times. You will probably also need to use " *
             "`init_from_lmm=[:β, :θ]` in order to fit the model."
-        res.optsum.initial[res.optsum.initial .!= 0] .= 1e-8
+        optsum.initial[optsum.initial .!= 0] .= 1e-8
+        copyto!(optsum.final, optsum.initial)
     end
-
-    return res
+    return m
 end
 
 function Base.getproperty(m::GeneralizedLinearMixedModel, s::Symbol)
@@ -914,9 +933,8 @@ function unfit!(model::GeneralizedLinearMixedModel{T}) where {T}
     optsum.xtol_abs = fill!(copy(optsum.initial), 1.0e-10)
     optsum.initial_step = T[]
     optsum.feval = -1
-    deviance!(model, 1)
 
-    return model
+    return _initial_pirls!(model)
 end
 
 """
