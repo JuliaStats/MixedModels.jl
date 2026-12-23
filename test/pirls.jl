@@ -426,6 +426,12 @@ end
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Poisson()))
     @test all(==(1e-8), glmm.optsum.initial)
+    # the fit starts from the small initial variances, also when optimizing β and θ jointly
+    for fast in (true, false)
+        gm = fit!(deepcopy(glmm); fast, progress=false)
+        @test first(gm.optsum.fitlog).θ[(end - 1):end] == glmm.optsum.initial
+        @test isfinite(objective(gm))
+    end
 
     # With a covariate on an even larger scale, the factorization fails even with the unit
     # weights of the LMM used to set up the GLMM, which must not stop the fallback.
@@ -435,6 +441,29 @@ end
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Bernoulli()))
     @test all(==(1e-8), glmm.optsum.initial)
+    @test isfinite(objective(fit!(glmm; progress=false)))
+end
+
+@testset "GLMM initial values" begin
+    cbpp = dataset(:cbpp)
+    gm0 = GeneralizedLinearMixedModel(
+        first(gfms[:cbpp]), cbpp, Binomial(); weights=float(cbpp.hsz)
+    )
+    nθ = length(gm0.θ)
+    # the θ of the LMM that `init_from_lmm` fits
+    lm = fit!(deepcopy(gm0.LMM); progress=false)
+    for fast in (true, false)
+        gm = fit!(deepcopy(gm0); fast, progress=false, init_from_lmm=[:θ])
+        @test first(gm.optsum.fitlog).θ[(end - nθ + 1):end] ≈ lm.θ
+        @test gm.optsum.initial[(end - nθ + 1):end] ≈ lm.θ
+        # a user-supplied initial value for θ is used
+        gm = deepcopy(gm0)
+        gm.optsum.initial = fill(0.5, nθ)
+        fit!(gm; fast, progress=false)
+        @test first(gm.optsum.fitlog).θ[(end - nθ + 1):end] == fill(0.5, nθ)
+    end
+    gm = fit!(deepcopy(gm0); fast=false, progress=false, init_from_lmm=[:β])
+    @test first(gm.optsum.fitlog).θ[1:length(lm.β)] ≈ lm.β
 end
 
 @testset "GLMM storage keywords" begin

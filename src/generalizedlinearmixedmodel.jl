@@ -273,7 +273,7 @@ and it may not be shown at all for models that are optimized quickly.
 If `verbose` is `true`, then both the intermediate results of both the nonlinear optimization and PIRLS are also displayed on standard output.
 
 By default, the starting values for model fitting are taken from a (non mixed,
-i.e. marginal ) GLM fit. Experience with larger datasets (many thousands of
+i.e. marginal ) GLM fit for β and from `m.optsum.initial` for θ. Experience with larger datasets (many thousands of
 observations and/or hundreds of levels of the grouping variables) has suggested
 that fitting a (Gaussian) linear mixed model on the untransformed data may
 provide better starting values and thus overall faster fits even though an
@@ -301,8 +301,6 @@ function StatsAPI.fit!(
     backend::Symbol=m.optsum.backend,
     optimizer::Symbol=m.optsum.optimizer,
 ) where {T}
-    β = copy(m.β)
-    θ = copy(m.θ)
     lm = m.LMM
     optsum = lm.optsum
 
@@ -318,6 +316,15 @@ function StatsAPI.fit!(
         throw(ArgumentError("The response is constant and thus model fitting has failed"))
     end
 
+    β = copy(m.β)
+    # start from `optsum.initial`, which may differ from the current `m.θ`, e.g. after the
+    # constructor fell back to small initial variances or when it was set by the user;
+    # it must be read before the LMM fit below, whose `unfit!` resets it
+    θ = copy(optsum.initial)
+    length(θ) == length(m.θ) || throw(
+        DimensionMismatch("length(m.optsum.initial) must equal the number of θ parameters")
+    )
+
     if !isempty(init_from_lmm)
         fit!(lm; progress)
         :θ in init_from_lmm && copyto!(θ, lm.θ)
@@ -325,10 +332,14 @@ function StatsAPI.fit!(
         unfit!(lm)
     end
 
-    if !fast
-        optsum.initial = vcat(β, lm.optsum.final)
-        optsum.final = copy(optsum.initial)
+    if fast
+        # PIRLS optimizes β too, starting from `m.β`
+        copyto!(m.β, β)
+        optsum.initial = θ
+    else
+        optsum.initial = vcat(β, θ)
     end
+    optsum.final = copy(optsum.initial)
 
     optsum.backend = backend
     optsum.optimizer = optimizer

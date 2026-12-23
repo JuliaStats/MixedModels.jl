@@ -1,3 +1,10 @@
+MixedModels v5.15.4 Release Notes
+================================
+- `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
+  Previously, it started from `m.optsum.final` instead, so that neither the fallback to very small initial variances after a failed evaluation at the default initial parameter vector[#796] nor setting `m.optsum.initial` before fitting had any effect unless `fast=true`.
+- `init_from_lmm=[:θ]` again initializes θ from the linear mixed model; this was lost in v4.35.1 when `unfit!` started resetting `optsum.final`.[#828]
+  With `fast=true`, θ was never initialized from the linear mixed model and β is now initialized from it as well.
+
 MixedModels v5.15.3 Release Notes
 ================================
 - Precompile the generalized linear mixed model display to reduce first-display latency. [#948]
