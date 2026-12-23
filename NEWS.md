@@ -16,8 +16,8 @@ MixedModels v5.15.6 Release Notes
   Previously, `zerocorr` was dropped, which led to a `DimensionMismatch`.[#973]
 - `simulate(m; θ)` and `simulate!(y, m; θ)` no longer change the covariance parameters of `m`.
   Previously, `m.θ` was overwritten without updating the rest of the model, so that e.g. `fitted(m)` was wrong afterwards.
-  For a `GeneralizedLinearMixedModel` fit with `fast=false`, `β` was overwritten as well.[#957]
-- These methods now throw a `DimensionMismatch` if `θ` has the wrong length for a `GeneralizedLinearMixedModel`, as they already did for a `LinearMixedModel`.[#957]
+  For a `GeneralizedLinearMixedModel` fit with `fast=false`, `β` was overwritten as well.[#978]
+- These methods now throw a `DimensionMismatch` if `θ` has the wrong length for a `GeneralizedLinearMixedModel`, as they already did for a `LinearMixedModel`.[#978]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1036,7 +1036,6 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#957]: https://github.com/JuliaStats/MixedModels.jl/issues/957
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
@@ -1044,6 +1043,7 @@ Package dependencies
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#975]: https://github.com/JuliaStats/MixedModels.jl/issues/975
 [#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
+[#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
