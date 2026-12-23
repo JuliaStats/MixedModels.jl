@@ -9,7 +9,7 @@ using Tables
 using Test
 
 using GLM: Link
-using LinearAlgebra: LowerTriangular
+using LinearAlgebra: LowerTriangular, rank
 using MixedModelsDatasets: dataset
 using RectangularFullPacked: TriangularRFP
 
@@ -230,6 +230,56 @@ end
             MixedModel, f0, cbpp, Binomial(); weights=wts, nAGQ=7, progress=false
         )
         @test only(gm0agq.θ) ≈ 2.255003 rtol = 1.0e-4
+    end
+end
+
+@testset "fixed-effects properties and confint (fast = $fast)" for fast in (true, false)
+    # these must come from the GLMM and not from the internal LMM, see #954
+    cbpp = dataset(:cbpp)
+    gm = fit(
+        MixedModel,
+        first(gfms[:cbpp]),
+        cbpp,
+        Binomial();
+        weights=float(cbpp.hsz),
+        fast,
+        progress=false,
+    )
+    contra = dataset(:contra)
+    rankdef = (;
+        contra.use, contra.age, age2=2 .* contra.age, contra.urban, contra.dist
+    )
+    gmrd = @suppress fit(
+        MixedModel,
+        @formula(use ~ 1 + age + age2 + urban + (1 | dist)),
+        rankdef,
+        Bernoulli();
+        fast,
+        progress=false,
+    )
+    @test rank(gmrd) == 3
+
+    @testset "$label" for (label, m) in (("full rank", gm), ("rank deficient", gmrd))
+        # the standard errors of the LMM differ, so the comparisons below are informative
+        @test !isapprox(stderror(m), stderror(m.LMM); rtol=0.01, nans=true)
+
+        @test isequal(m.stderror, stderror(m))
+        @test isequal(m.vcov, vcov(m))
+        @test isequal(m.corr, vcov(m; corr=true))
+        @test isequal(m.pvalues, coeftable(m).cols[4])
+        @test isequal(collect(m.βs), coef(m))
+        @test collect(keys(m.βs)) == Symbol.(coefnames(m))
+        @test isequal(m.betas, m.βs)
+        @test isequal(m.sigmas, m.σs)
+        @test isequal(m.sigmarhos, m.σρs)
+        @test [:βs, :betas, :sigmas, :sigmarhos, :stderror, :pvalues] ⊆ propertynames(m)
+
+        level = 0.9
+        z = quantile(Normal(), (1 + level) / 2)
+        ci = confint(m; level)
+        @test collect(ci.coef) == coefnames(m)
+        @test collect(ci.lower) ≈ coef(m) .- z .* stderror(m) nans = true
+        @test collect(ci.upper) ≈ coef(m) .+ z .* stderror(m) nans = true
     end
 end
 
