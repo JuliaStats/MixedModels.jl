@@ -1,3 +1,10 @@
+MixedModels v5.15.6 Release Notes
+================================
+- Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
+- `updateL!` no longer uses a generic elementwise matrix product for sparsely stored blocks of `L` that are updated from the blocks of an earlier term.
+  This makes models with three or more random-effects terms and nested grouping factors much faster.
+  For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
+
 MixedModels v5.15.5 Release Notes
 ================================
 - `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
@@ -27,10 +34,6 @@ MixedModels v5.15.4 Release Notes
   It also no longer throws a `DimensionMismatch` for rank-deficient models.[#969]
 - The properties `stderror`, `vcov`, `pvalues`, `βs`, `betas`, `sigmas` and `sigmarhos` of a `GeneralizedLinearMixedModel` now agree with `stderror(m)`, `vcov(m)`, `coeftable(m)`, `coef(m)`, `m.σs` and `m.σρs`.
   Previously, they returned the values for the internal `LinearMixedModel`.[#969]
-- Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
-- `updateL!` no longer uses a generic elementwise matrix product for sparsely stored blocks of `L` that are updated from the blocks of an earlier term.
-  This makes models with three or more random-effects terms and nested grouping factors much faster.
-  For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
 
 MixedModels v5.15.3 Release Notes
 ================================
@@ -1019,9 +1022,8 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#952]: https://github.com/JuliaStats/MixedModels.jl/issues/952
-[#953]: https://github.com/JuliaStats/MixedModels.jl/issues/953
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
