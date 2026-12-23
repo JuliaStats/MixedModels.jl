@@ -11,6 +11,10 @@ MixedModels v5.15.3 Release Notes
   Partially crossed designs in which the levels co-occur rarely enough for the blocks to be stored sparsely are affected as described above.
   Models with a single random-effects term, with only scalar random-effects terms, and unweighted `LinearMixedModel`s are not affected.[#947]
   This bug was introduced in v2.0.0 with the rewrite of the random-effects terms for StatsModels 0.6 ("Terms 2.0"); MixedModels v1.x applied the weights to these blocks.[#181]
+- The positions of the observations in the nonzeros of sparse blocks of `A`, which `updateA!` uses to avoid searching for them, are now also cached for blocks pairing vector-valued random-effects terms, as they already were for pairs of scalar terms since v5.14.4.[#939]
+  The internal field `Anzidx` of `LinearMixedModel` now holds `P` positions per observation (4 bytes each) for such a block, where `P` is the number of columns of the second term's block.
+  `updateA!` remains free of allocations proportional to the number of observations.
+  Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s: for a `Bernoulli` model with 50,000 observations and `(1 + x | g) + (1 | h)` with 2000 and 100 levels, `updateA!` takes 0.9 ms instead of 2.7 ms without the cache and the fit 9.9 s instead of 12.4 s.[#947]
 
 MixedModels v5.15.2 Release Notes
 ================================

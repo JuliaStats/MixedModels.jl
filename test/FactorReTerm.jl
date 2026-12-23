@@ -209,6 +209,38 @@ end
     @test_throws ArgumentError mul!(Cmissing, A', B)
     @test_throws DimensionMismatch mul!(C[:, 2:end], A', B)
 
+    # cached positions of the observations in the nonzeros give the same results
+    allocs(f, args...) = @allocated f(args...)
+    for (A, B) in ((A, B), (B, A))
+        P = size(B.wtz, 1)
+        C = MixedModels._crossprod(A, B, 1.0).cscmat
+        nzidx = MixedModels._nzindex(C, A, B)
+        @test nzidx isa Vector{Int32}
+        @test length(nzidx) == P * n
+        Cref = mul!(copy(C), A', B)
+        fill!(nonzeros(C), NaN)
+        @test MixedModels._mul_nzindex!(C, A', B, nzidx) === C
+        @test nonzeros(C) == nonzeros(Cref)   # same summation order, so exact
+        @test iszero(allocs(MixedModels._mul_nzindex!, C, A', B, nzidx))
+        @test iszero(allocs(mul!, C, A', B))
+        @test_throws ArgumentError MixedModels._nzindex(Cmissing, A, B)
+        @test_throws DimensionMismatch MixedModels._mul_nzindex!(C, A', B, nzidx[2:end])
+        Cmissing = permutedims(Cmissing)    # for the other order in the next iteration
+    end
+
+    # updateA! uses the cached positions for sparse blocks of vector-valued terms
+    for f in forms
+        m = LMM(f, tbl; weights=wts, densethreshold=1.0)   # keep all blocks sparse
+        sparseblocks = findall(blk -> blk isa SparseMatrixCSC, m.A)
+        @test !isempty(sparseblocks)
+        @test all(!isempty, m.Anzidx[sparseblocks])
+        A0 = deepcopy(m.A)
+        foreach(blk -> fill!(nonzeros(blk), NaN), m.A[sparseblocks])
+        MixedModels.updateA!(m)
+        @test all(nonzeros.(m.A[sparseblocks]) .== nonzeros.(A0[sparseblocks]))
+        @test allocs(MixedModels.updateA!, m) < 1000
+    end
+
     # weighted GLMM: wrong products in A gave a PosDefException
     tblb = merge(tbl, (; yb=tbl.y .> 0))
     gm = fit(

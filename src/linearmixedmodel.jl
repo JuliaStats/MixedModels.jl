@@ -15,7 +15,7 @@ Linear mixed-effects model representation
 * `A`: a `Vector{AbstractMatrix}` containing the row-major packed lower triangle of `hcat(Z,X,y)'hcat(Z,X,y)`
 * `L`: the blocked lower Cholesky factor of `Λ'AΛ+I` in the same Vector representation as `A`
 * `optsum`: an [`OptSummary`](@ref) object
-* `Anzidx`: a `Vector{Vector{Int32}}` with one element per block of `A`. For a sparse block between two scalar random-effects terms, it holds the position in the nonzeros of the block for each observation (see `MixedModels._nzindex`), which [`updateA!`](@ref) uses to update the block without allocating. It is empty for all other blocks. This field is internal and may change without being considered a breaking change.
+* `Anzidx`: a `Vector{Vector{Int32}}` with one element per block of `A`. For a sparse block between two random-effects terms, it holds the position in the nonzeros of the block for each observation and each column of the second term's block for that observation's level (see `MixedModels._nzindex`), which [`updateA!`](@ref) uses to update the block without allocating. It is empty for all other blocks. This field is internal and may change without being considered a breaking change.
 
 ## Properties
 
@@ -90,7 +90,7 @@ end
     _Anzidx(reterms, A)
 
 Return the `Anzidx` field of a `LinearMixedModel` with random-effects terms `reterms`
-and cross-product blocks `A`: for each sparse block between two scalar terms, the
+and cross-product blocks `A`: for each sparse block between two random-effects terms, the
 positions computed by [`_nzindex`](@ref), and an empty vector for all other blocks.
 """
 function _Anzidx(reterms::AbstractVector{<:AbstractReMat{T}}, A::AbstractVector) where {T}
@@ -100,8 +100,8 @@ function _Anzidx(reterms::AbstractVector{<:AbstractReMat{T}}, A::AbstractVector)
         for j in 1:i
             blk = A[ind]
             trmj = reterms[j]
-            if j < i && blk isa SparseMatrixCSC && trmi isa ReMat{T,1} &&
-                trmj isa ReMat{T,1} && nnz(blk) ≤ typemax(Int32)
+            if j < i && blk isa SparseMatrixCSC && trmi isa ReMat{T} && trmj isa ReMat{T} &&
+                nnz(blk) ≤ typemax(Int32)
                 Anzidx[ind] = _nzindex(blk, trmi, trmj)
             end
             ind += 1
