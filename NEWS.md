@@ -1,6 +1,6 @@
 MixedModels v5.15.3 Release Notes
 ================================
-- Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.
+- Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
   Previously, these blocks were formed from the unweighted model matrices at model construction, and `updateA!` applied the weights only to blocks stored densely.
   Consequently, weighted `LinearMixedModel`s with such terms were fit to the wrong objective.
   For `GeneralizedLinearMixedModel`s with such terms, the working weights were ignored in these blocks when they were stored sparsely; when they were stored densely (e.g. for fully crossed grouping factors), the blocks were corrected at the first reweighting, but a model with prior weights could fail at construction with a `PosDefException`.
@@ -974,3 +974,4 @@ Package dependencies
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
+[#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
