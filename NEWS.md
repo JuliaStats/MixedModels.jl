@@ -6,12 +6,12 @@ MixedModels v5.16.0 Release Notes
   Note that `condVar(m.LMM)` is not a substitute: it scales the result by the residual variance of the local linear approximation, which is not a parameter of the GLMM.[#977]
 - `refit!` for a `GeneralizedLinearMixedModel` now uses the `fast` option of the previous fit also after `simulate!` or `unfit!`.
   Previously, `fast=true` was used in this case, even for models fit with `fast=false`, the default.
-  In particular, `parametricbootstrap` always fit the replicates with `fast=true` and hence with a different estimator than the original model.[#955]
+  In particular, `parametricbootstrap` always fit the replicates with `fast=true` and hence with a different estimator than the original model.[#971]
 - **The parametric bootstrap of models fit with `fast=false` therefore takes much longer than before.**
-  Use `parametricbootstrap(...; optsum_overrides=(; fast=true))` to fit the replicates with `fast=true`, as before.[#955]
+  Use `parametricbootstrap(...; optsum_overrides=(; fast=true))` to fit the replicates with `fast=true`, as before.[#971]
 - The `fast` option is stored in the new field `fast` of `OptSummary`, which is also saved by `saveoptsum`.
   `restoreoptsum!` infers it for files saved by earlier versions.
-  For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#955]
+  For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#971]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1054,10 +1054,10 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#955]: https://github.com/JuliaStats/MixedModels.jl/issues/955
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971
 [#973]: https://github.com/JuliaStats/MixedModels.jl/issues/973
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#975]: https://github.com/JuliaStats/MixedModels.jl/issues/975
