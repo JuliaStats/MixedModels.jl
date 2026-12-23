@@ -416,11 +416,22 @@ end
         "subject" => 1:10,
         "session" => 1:6,
         "serialpos" => 1:12)
-    df[!, :recalled] = rand(rng, [0, 1], nrow(df))
+    # Large counts give large working weights, which together with a covariate on a large
+    # scale make the diagonal blocks of Λ'Z'WZΛ + I at the default θ so large that the
+    # Schur complement for the nested slopes is lost to cancellation.
+    df[!, :x] = 1e5 .* df.serialpos
+    df[!, :count] = rand(rng, Poisson(1e5), nrow(df))
 
-    form = @formula(
-        recalled ~ serialpos + zerocorr(serialpos | subject) + (1 | subject & session)
-    )
+    form = @formula(count ~ 1 + (0 + x | subject) + (0 + x | subject & session))
+    glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
+        GeneralizedLinearMixedModel(form, df, Poisson()))
+    @test all(==(1e-8), glmm.optsum.initial)
+
+    # With a covariate on an even larger scale, the factorization fails even with the unit
+    # weights of the LMM used to set up the GLMM, which must not stop the fallback.
+    df[!, :x] = 1e8 .* df.serialpos
+    df[!, :recalled] = rand(rng, [0, 1], nrow(df))
+    form = @formula(recalled ~ 1 + (0 + x | subject) + (0 + x | subject & session))
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Bernoulli()))
     @test all(==(1e-8), glmm.optsum.initial)
