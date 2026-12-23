@@ -130,5 +130,8 @@ function profileθj!(
     return val
 end
 
-# a cubic spline needs at least four distinct, increasing values to interpolate
-_splineable(x::AbstractVector) = length(x) > 3 && issorted(x; lt=≤)
+# a cubic spline needs at least four distinct, finite, increasing values to interpolate
+# (comparisons with NaN are false, so issorted does not detect it)
+function _splineable(x::AbstractVector)
+    return length(x) > 3 && all(isfinite, x) && issorted(x; lt=≤)
+end
