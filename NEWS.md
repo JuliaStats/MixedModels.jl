@@ -15,6 +15,8 @@ MixedModels v5.15.3 Release Notes
   The internal field `Anzidx` of `LinearMixedModel` now holds `P` positions per observation (4 bytes each) for such a block, where `P` is the number of columns of the second term's block.
   `updateA!` remains free of allocations proportional to the number of observations.
   Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s: for a `Bernoulli` model with 50,000 observations and `(1 + x | g) + (1 | h)` with 2000 and 100 levels, `updateA!` takes 0.9 ms instead of 2.7 ms without the cache and the fit 9.9 s instead of 12.4 s.[#947]
+- A `PosDefException` at the default initial parameter vector of a `GeneralizedLinearMixedModel` now always leads to the fallback to very small initial variances.
+  Previously, the constructor factorized the cross-product matrix once more, with the prior weights instead of the working weights, before the evaluation that triggers the fallback, so that a failure there was thrown instead.[#796]
 
 MixedModels v5.15.2 Release Notes
 ================================
@@ -909,6 +911,7 @@ Package dependencies
 [#791]: https://github.com/JuliaStats/MixedModels.jl/issues/791
 [#792]: https://github.com/JuliaStats/MixedModels.jl/issues/792
 [#795]: https://github.com/JuliaStats/MixedModels.jl/issues/795
+[#796]: https://github.com/JuliaStats/MixedModels.jl/issues/796
 [#799]: https://github.com/JuliaStats/MixedModels.jl/issues/799
 [#801]: https://github.com/JuliaStats/MixedModels.jl/issues/801
 [#802]: https://github.com/JuliaStats/MixedModels.jl/issues/802
