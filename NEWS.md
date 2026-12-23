@@ -1,3 +1,10 @@
+MixedModels v5.16.0 Release Notes
+================================
+- `condVar` and `condVartables` now support `GeneralizedLinearMixedModel`.
+  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, as for `ranef(model, condVar = TRUE)` in lme4.
+  Previously, both functions threw a `MethodError`.
+  Note that `condVar(m.LMM)` is not a substitute: it scales the result by the residual variance of the local linear approximation, which is not a parameter of the GLMM.[#868]
+
 MixedModels v5.15.6 Release Notes
 ================================
 - Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
@@ -996,6 +1003,7 @@ Package dependencies
 [#864]: https://github.com/JuliaStats/MixedModels.jl/issues/864
 [#865]: https://github.com/JuliaStats/MixedModels.jl/issues/865
 [#867]: https://github.com/JuliaStats/MixedModels.jl/issues/867
+[#868]: https://github.com/JuliaStats/MixedModels.jl/issues/868
 [#871]: https://github.com/JuliaStats/MixedModels.jl/issues/871
 [#873]: https://github.com/JuliaStats/MixedModels.jl/issues/873
 [#875]: https://github.com/JuliaStats/MixedModels.jl/issues/875
