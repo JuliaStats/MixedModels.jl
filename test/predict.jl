@@ -4,11 +4,13 @@ using MixedModels
 using Random
 using Suppressor
 using StableRNGs
+using Statistics
 using Tables
 using Test
 
 using GLM
 using GLM: Link, linkfun, linkinv
+using MixedModels: fname
 using MixedModelsDatasets: dataset
 
 include("modelcache.jl")
@@ -61,6 +63,84 @@ include("modelcache.jl")
         @test ysim == simulate!(StableRNG(42), deepcopy(m)).resp.y
         @test ysim == simulate!(StableRNG(42), similar(y), m)
         @test sum(ysim) ≈ sum(y) rtol = 0.1
+    end
+
+    # see #956
+    @testset "newdata with a different order of the random-effects terms" begin
+        function crossed(nsubj, nitem)
+            return DataFrame(;
+                # not constant and valid for both Normal and Bernoulli
+                y=repeat([0.0, 1.0], (nsubj * nitem) ÷ 2),
+                x=repeat([-1.0, 1.0, 1.0, -1.0], (nsubj * nitem) ÷ 4),
+                subj=repeat(string.("s", 1:nsubj); inner=nitem),
+                item=repeat(string.("i", 1:nitem); outer=nsubj),
+            )
+        end
+        function sdmeans(y, g)
+            return std([mean(view(y, g .== lev)) for lev in unique(g)])
+        end
+        old = crossed(60, 20)
+        new = crossed(20, 60)
+
+        # large variability between subjects, none between items
+        f = @formula(y ~ 1 + (1 | subj) + (1 | item))
+        lmm = LinearMixedModel(f, old)
+        glmm = GeneralizedLinearMixedModel(f, old, Bernoulli())
+        @test fnames(lmm) == (:subj, :item)
+        @test fnames(LinearMixedModel(f, new)) == (:item, :subj)
+        θ = [10.0, 0.0]
+        y = simulate(StableRNG(3), lmm, new; β=[0.0], σ=1.0, θ)
+        @test sdmeans(y, new.subj) > 5
+        @test sdmeans(y, new.item) < 1
+        y = simulate(StableRNG(3), glmm, new; β=[0.0], θ)
+        @test sdmeans(y, new.subj) > 0.3
+        @test sdmeans(y, new.item) < 0.2
+        # θ defaults to the value in the model
+        MixedModels.setθ!(lmm, θ)
+        @test simulate(StableRNG(3), lmm, new; β=[0.0], σ=1.0) ==
+            simulate(StableRNG(3), lmm, new; β=[0.0], σ=1.0, θ)
+        for m in (lmm, glmm), badθ in ([1.0], ones(3))
+            @test_throws DimensionMismatch simulate(StableRNG(3), m, new; θ=badθ)
+        end
+
+        # blocks of different sizes, with and without amalgamation
+        @testset "$(f.rhs), amalgamate=$amalgamate" for f in (
+                @formula(y ~ 1 + x + (1 + x | subj) + (1 | item)),
+                @formula(y ~ 1 + x + zerocorr(1 + x | subj) + (1 | item)),
+                @formula(y ~ 1 + x + (1 | subj) + (0 + x | subj) + (1 | item)),
+            ),
+            amalgamate in (true, false)
+
+            m = LinearMixedModel(f, old; amalgamate)
+            mnew = LinearMixedModel(f, crossed(20, 80); amalgamate)
+            @test fnames(m) != fnames(mnew)
+            θ = collect(1.0:length(m.θ))
+            MixedModels.setθ!(m, θ)
+            MixedModels.setθ!(mnew, MixedModels._permuteθ(θ, m, mnew))
+            blocks(m) = Dict((fname(rt), rt.cnames) => rt.λ for rt in m.reterms)
+            @test blocks(mnew) == blocks(m)
+        end
+    end
+
+    @testset "newdata with zerocorr" begin
+        slp = DataFrame(dataset(:sleepstudy))
+        f = @formula(reaction ~ 1 + days + zerocorr(1 + days | subj))
+        m = fit(MixedModel, f, slp; progress=false)
+        @test simulate(StableRNG(42), m, slp) ≈ simulate(StableRNG(42), m)
+        @test length(simulate(StableRNG(42), m, first(slp, 90))) == 90
+
+        # split terms are fit as a single term unless amalgamate=false
+        f = @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj))
+        for amalgamate in (true, false)
+            m = fit(MixedModel, f, slp; amalgamate, progress=false)
+            @test simulate(StableRNG(42), m, slp) ≈ simulate(StableRNG(42), m)
+        end
+
+        contra = DataFrame(dataset(:contra))
+        f = @formula(use ~ 1 + age + zerocorr(1 + age | dist))
+        gm = GeneralizedLinearMixedModel(f, contra, Bernoulli())
+        θ = [0.5, 0.05]
+        @test simulate(StableRNG(42), gm, contra; θ) == simulate(StableRNG(42), gm; θ)
     end
 end
 

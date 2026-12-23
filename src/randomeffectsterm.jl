@@ -287,3 +287,18 @@ function _syncgrouping(t::RandomEffectsTerm, newtrms::Dict)
     return RandomEffectsTerm(t.lhs, get(newtrms, rhs.sym, rhs))
 end
 _syncgrouping(t::ZeroCorr, newtrms::Dict) = ZeroCorr(_syncgrouping(t.term, newtrms))
+
+# term-wise methods for `_abstractify_grouping(::FormulaTerm)` in utilities.jl; a subtype of
+# `AbstractReTerm` that wraps another term needs its own method to keep the wrapper
+function _abstractify_grouping(trm::AbstractReTerm)
+    if trm.rhs isa InteractionTerm
+        rhs = mapreduce(&, trm.rhs.terms) do tt
+            return StatsModels.term(tt.sym)
+        end
+    else
+        rhs = StatsModels.term(trm.rhs.sym)
+    end
+    return trm.lhs | rhs
+end
+
+_abstractify_grouping(trm::ZeroCorr) = zerocorr(_abstractify_grouping(trm.term))
