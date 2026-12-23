@@ -429,7 +429,7 @@ end
     # the fit starts from the small initial variances, also when optimizing β and θ jointly
     for fast in (true, false)
         gm = fit!(deepcopy(glmm); fast, progress=false)
-        @test first(gm.optsum.fitlog).θ[(end - 1):end] == glmm.optsum.initial
+        @test last(first(gm.optsum.fitlog).θ, 2) == glmm.optsum.initial
         @test isfinite(objective(gm))
     end
     # `refit!` applies the same fallback, also for a new response
@@ -474,16 +474,16 @@ end
     lm = fit!(deepcopy(gm0.LMM); progress=false)
     for fast in (true, false)
         gm = fit!(deepcopy(gm0); fast, progress=false, init_from_lmm=[:θ])
-        @test first(gm.optsum.fitlog).θ[(end - nθ + 1):end] ≈ lm.θ
-        @test gm.optsum.initial[(end - nθ + 1):end] ≈ lm.θ
+        @test last(first(gm.optsum.fitlog).θ, nθ) ≈ lm.θ
+        @test last(gm.optsum.initial, nθ) ≈ lm.θ
         # a user-supplied initial value for θ is used
         gm = deepcopy(gm0)
         gm.optsum.initial = fill(0.5, nθ)
         fit!(gm; fast, progress=false)
-        @test first(gm.optsum.fitlog).θ[(end - nθ + 1):end] == fill(0.5, nθ)
+        @test last(first(gm.optsum.fitlog).θ, nθ) == fill(0.5, nθ)
     end
     gm = fit!(deepcopy(gm0); fast=false, progress=false, init_from_lmm=[:β])
-    @test first(gm.optsum.fitlog).θ[1:length(lm.β)] ≈ lm.β
+    @test first(first(gm.optsum.fitlog).θ, length(lm.β)) ≈ lm.β
 end
 
 @testset "GLMM storage keywords" begin
