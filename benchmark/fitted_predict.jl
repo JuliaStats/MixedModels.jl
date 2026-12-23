@@ -1,4 +1,4 @@
-using JSON3
+using JSON
 using Markdown
 using MixedModels
 using Tables
@@ -186,7 +186,7 @@ function main(args)
     if format == "text"
         render_text(result)
     elseif format == "json"
-        JSON3.write(stdout, result)
+        JSON.json(stdout, result)
         println()
     elseif format == "markdown"
         render_markdown(result)

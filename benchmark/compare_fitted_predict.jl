@@ -1,4 +1,4 @@
-using JSON3
+using JSON
 using Markdown
 
 function parse_args(args)
@@ -37,7 +37,7 @@ function run_script(dir::String, script_args::Vector{String})
     cmd = Cmd([Base.julia_cmd().exec..., "--project=$dir", script, script_args...])
     io = IOBuffer()
     run(pipeline(cmd; stdout=io))
-    return JSON3.read(String(take!(io)))
+    return JSON.parse(String(take!(io)))
 end
 
 function metric_names(result)
@@ -124,7 +124,7 @@ function main(args)
     if format == "text"
         render_text(rows, lhs_label, rhs_label)
     elseif format == "json"
-        JSON3.write(stdout, (; lhs=lhs_result, rhs=rhs_result, comparison=rows))
+        JSON.json(stdout, (; lhs=lhs_result, rhs=rhs_result, comparison=rows))
         println()
     elseif format == "markdown"
         render_markdown(rows, lhs_label, rhs_label)

@@ -50,6 +50,7 @@ julia --project=. benchmark/fitted_predict.jl \
 
 - Runs `fitted_predict.jl` against two different project directories and reports the delta.
 - Useful for comparing a feature branch, worktree, or detached checkout against a baseline.
+- Both directories need a version of MixedModels.jl that depends on JSON.jl (v5.8.3 or later).
 - Supports `text`, `json`, and `markdown` output.
 
 Example:
