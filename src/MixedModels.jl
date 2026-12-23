@@ -36,7 +36,8 @@ using StaticArrays: StaticArrays, SMatrix, SVector
 using Statistics: Statistics, mean, quantile, std
 using StatsAPI: StatsAPI, aic, aicc, bic, coef, coefnames, coeftable, confint
 using StatsAPI: cooksdistance, deviance
-using StatsAPI: dof, dof_residual, fit, fit!, fitted, isfitted, islinear, leverage
+using StatsAPI: dof, dof_residual, fit, fit!, fitted, informationmatrix, isfitted
+using StatsAPI: islinear, leverage
 using StatsAPI:
     loglikelihood, meanresponse, modelmatrix, nobs, pvalue, predict, r2, residuals
 using StatsAPI: response, responsename, stderror, vcov, weights
@@ -113,6 +114,7 @@ export @formula,
     fnames,
     GHnorm,
     glmm,
+    informationmatrix,
     isfitted,
     islinear,
     issingular,
