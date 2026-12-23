@@ -1,13 +1,3 @@
-MixedModels v5.15.4 Release Notes
-================================
-- `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
-  Previously, it started from `m.optsum.final` instead, so that neither the fallback to very small initial variances after a failed evaluation at the default initial parameter vector[#796] nor setting `m.optsum.initial` before fitting had any effect unless `fast=true`.
-- `init_from_lmm=[:θ]` again initializes θ from the linear mixed model; this was lost in v4.35.1 when `unfit!` started resetting `optsum.final`.[#828]
-  With `fast=true`, θ was never initialized from the linear mixed model and β is now initialized from it as well.
-- The check of the initial parameter vector of a `GeneralizedLinearMixedModel`, which falls back to very small initial variances if it fails, now runs PIRLS at the initial θ, as the first evaluation of the objective in `fit!` does, instead of evaluating the deviance once at zero random effects.
-  This detects failures in later PIRLS iterations, which previously passed the check and then failed at the start of `fit!`.
-  The check is now also performed by `refit!` (via `unfit!`, which previously evaluated the deviance at the previous estimates instead of the initial θ), so that refitting such a model, e.g. to a new response, no longer fails.
-
 MixedModels v5.15.3 Release Notes
 ================================
 - Precompile the generalized linear mixed model display to reduce first-display latency. [#948]
@@ -28,6 +18,14 @@ MixedModels v5.15.3 Release Notes
   Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s: for a `Bernoulli` model with 50,000 observations and `(1 + x | g) + (1 | h)` with 2000 and 100 levels, `updateA!` takes 0.9 ms instead of 2.7 ms without the cache and the fit 9.9 s instead of 12.4 s.[#947]
 - A `PosDefException` at the default initial parameter vector of a `GeneralizedLinearMixedModel` now always leads to the fallback to very small initial variances.
   Previously, the constructor factorized the cross-product matrix once more, with the prior weights instead of the working weights, before the evaluation that triggers the fallback, so that a failure there was thrown instead.[#796]
+- `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
+  Previously, it started from `m.optsum.final` instead, so that neither the fallback to very small initial variances after a failed evaluation at the default initial parameter vector[#796] nor setting `m.optsum.initial` before fitting had any effect unless `fast=true`.[#950]
+- `init_from_lmm=[:θ]` again initializes θ from the linear mixed model; this was lost in v4.35.1 when `unfit!` started resetting `optsum.final`.[#828]
+  With `fast=true`, θ was never initialized from the linear mixed model and β is now initialized from it as well.[#950]
+- The check of the initial parameter vector of a `GeneralizedLinearMixedModel`, which falls back to very small initial variances if it fails, now runs PIRLS at the initial θ, as the first evaluation of the objective in `fit!` does, instead of evaluating the deviance once at zero random effects.
+  This detects failures in later PIRLS iterations, which previously passed the check and then failed at the start of `fit!`.
+  The check is now also performed by `refit!` (via `unfit!`, which previously evaluated the deviance at the previous estimates instead of the initial θ), so that refitting such a model, e.g. to a new response, no longer fails.
+  `simulate!` for a `GeneralizedLinearMixedModel`, which leaves the model unfitted, no longer evaluates the deviance; the check is left to the subsequent `refit!`.[#950]
 
 MixedModels v5.15.2 Release Notes
 ================================
@@ -994,3 +992,4 @@ Package dependencies
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
+[#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
