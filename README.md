@@ -40,12 +40,12 @@ A _mixed-effects_ model contains both fixed-effects and random-effects terms.
 With fixed-effects it is the coefficients themselves or combinations of coefficients that are of interest.
 For random effects it is the variability of the effects over the population that is of interest.
 
-In this package random effects are modeled as independent samples from a multivariate Gaussian distribution of the form 𝓑 ~ 𝓝(0, 𝚺).
-For the response vector, 𝐲, only the mean of conditional distribution, 𝓨|𝓑 = 𝐛 depends on 𝐛 and it does so through a _linear predictor expression_, 𝛈 = 𝐗𝛃 + 𝐙𝐛, where 𝛃 is the fixed-effects coefficient vector and 𝐗 and 𝐙 are model matrices of the appropriate sizes,
+In this package random effects are modeled as independent samples from a multivariate Gaussian distribution of the form $\mathcal{B} \sim \mathcal{N}(0, \boldsymbol{\Sigma})$.
+For the response vector, $\mathbf{y}$, only the mean of conditional distribution, $\mathcal{Y} \mid \mathcal{B} = \mathbf{b}$ depends on $\mathbf{b}$ and it does so through a _linear predictor expression_, $\boldsymbol{\eta} = \mathbf{X} \boldsymbol{\beta} + \mathbf{Z} \mathbf{b}$, where $\boldsymbol{\beta}$ is the fixed-effects coefficient vector and $\mathbf{X}$ and $\mathbf{Z}$ are model matrices of the appropriate sizes,
 
-In a `LinearMixedModel` the conditional mean, 𝛍 = 𝔼[𝓨|𝓑 = 𝐛], is the linear predictor, 𝛈, and the conditional distribution is multivariate Gaussian, (𝓨|𝓑 = 𝐛) ~ 𝓝(𝛍, σ²𝐈).
+In a `LinearMixedModel` the conditional mean, $\boldsymbol{\mu} = \mathbb{E}[\mathcal{Y} \mid \mathcal{B} = \mathbf{b}]$, is the linear predictor, $\boldsymbol{\eta}$, and the conditional distribution is multivariate Gaussian, $(\mathcal{Y} \mid \mathcal{B} = \mathbf{b}) \sim \mathcal{N}(\boldsymbol{\mu}, \sigma^2 \mathbf{I})$.
 
-In a `GeneralizedLinearMixedModel`, the conditional mean, 𝔼[𝓨|𝓑 = 𝐛], is related to the linear predictor via a _link function_.
+In a `GeneralizedLinearMixedModel`, the conditional mean, $\mathbb{E}[\mathcal{Y} \mid \mathcal{B} = \mathbf{b}]$, is related to the linear predictor via a _link function_.
 Typical distribution forms are _Bernoulli_ for binary data or _Poisson_ for count data.
 
 ## Currently Tested Platforms
