@@ -278,3 +278,51 @@ end
     @test_throws DimensionMismatch objective_gradient!(similar(θ), m; fast=false)
     @test_throws DimensionMismatch objective_gradient!(similar(θ), m, x; fast=true)
 end
+
+@testset "gradient-based optimizers" begin
+    f, tbl = last(designs[2])
+    @testset "$optimizer, $link, fast=$fast" for optimizer in
+                                                 (:LD_LBFGS, :LD_MMA, :LD_SLSQP),
+        link in (GLM.LogitLink(), GLM.ProbitLink()), fast in (true, false)
+
+        ref = fit!(designmodel(f, tbl, link); fast, progress=false)
+        m = fit!(designmodel(f, tbl, link); fast, optimizer, progress=false)
+        @test m.optsum.optimizer == optimizer
+        # ftol_abs applies to the objective per observation; LD_MMA stops early
+        lbfgs = optimizer == :LD_LBFGS
+        @test deviance(m) ≤ deviance(ref) + (lbfgs ? 1e-4 : 1e-2)
+        @test m.β ≈ ref.β rtol = 1e-2
+        # the reported optimum is the usual objective at the estimates
+        @test m.optsum.fmin ≈ deviance(m)
+        @test m.optsum.fmin ≈ minimum(m.optsum.fitlog.objective) rtol = 1e-6
+        @test length(m.optsum.fitlog) == m.optsum.feval
+        x = fast ? m.θ : vcat(m.β, m.θ)
+        @test x == m.optsum.final
+        g = similar(x)
+        objective_gradient!(g, m; fast)
+        lbfgs && @test norm(g, Inf) < 0.05
+    end
+
+    @testset "refit and restore" begin
+        m = fit!(designmodel(f, tbl); optimizer=:LD_LBFGS, progress=false)
+        dev = deviance(m)
+        io = IOBuffer()
+        saveoptsum(io, m)
+        seekstart(io)
+        m2 = restoreoptsum!(designmodel(f, tbl), io)
+        @test deviance(m2) ≈ dev
+        @test m2.optsum.optimizer == :LD_LBFGS
+        refit!(m; progress=false)
+        @test m.optsum.optimizer == :LD_LBFGS
+        @test deviance(m) ≈ dev
+    end
+
+    @testset "unsupported options" begin
+        f1, tbl1 = last(first(designs))
+        m = designmodel(f1, tbl1)
+        @test_throws ArgumentError fit!(m; optimizer=:LD_LBFGS, nAGQ=9, progress=false)
+        m = designmodel(f1, tbl1)
+        m.optsum.gradient = :forwarddiff
+        @test_throws ArgumentError fit!(m; optimizer=:LD_LBFGS, progress=false)
+    end
+end
