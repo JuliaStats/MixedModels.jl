@@ -144,6 +144,12 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     # them the fixed effects are expressed relative to the size of the columns of X.
     sc = isnothing(gradws) || fast ? nothing : _paramscale(m)
 
+    # The value of the objective where its evaluation fails.  The gradient is set to zero at
+    # such points, so with the initial value of the objective, the gradient-based optimizers
+    # could accept one and stop there.  A larger value makes the line search reject it.
+    finitial = optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
+    failval = isnothing(gradws) ? finitial : finitial + max(abs(finitial), scale)
+
     function obj(z, g)
         x = isnothing(sc) ? z : sc .* z
         isnothing(gradws) && !isempty(g) &&
@@ -166,14 +172,14 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
             ex isa Union{PosDefException,DomainError} || rethrow()
             x == optsum.initial && rethrow()
             status = _eval_status(ex)
-            optsum.finitial
+            failval
         end
         # A non-finite value (e.g. NaN when a trial β makes the working weights vanish)
         # poisons the quadratic model of BOBYQA and NEWUOA, so treat it like a failed
         # evaluation.
         if !(isfinite(val) && all(isfinite, g))
             status = :nonfinite
-            val = optsum.finitial
+            val = failval
         end
         # a zero gradient is the least harmful signal for the line search
         status == :ok || fill!(g, false)
@@ -185,7 +191,6 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
 
     opt = Opt(optsum)
     NLopt.min_objective!(opt, obj)
-    optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
     copyto!(optsum.final, optsum.initial)
     if !isnothing(sc)
         optsum.final ./= sc

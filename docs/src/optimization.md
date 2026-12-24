@@ -199,7 +199,7 @@ DisplayAs.Text(ans) # hide
 
 More detailed information about the intermediate steps of the nonlinear optimizer can be obtained the `fitlog` field.
 The `status` column is `:ok` when the objective was evaluated at `θ`.
-When the evaluation failed, e.g. because the optimizer tried a value of `θ` for which the Cholesky factorization fails, the optimizer is given the initial objective value instead and `status` records the reason, e.g. `:posdef` for a `PosDefException`.
+When the evaluation failed, e.g. because the optimizer tried a value of `θ` for which the Cholesky factorization fails, the optimizer is given the initial objective value instead (or a larger value, for a generalized linear mixed model fitted with a gradient-based optimizer) and `status` records the reason, e.g. `:posdef` for a `PosDefException`.
 
 ```@example Optimization
 first(fm2.optsum.fitlog, 5)

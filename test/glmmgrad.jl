@@ -6,6 +6,7 @@ using LinearAlgebra
 using MixedModels
 using SparseArrays
 using StableRNGs
+using Statistics
 using Test
 
 using MixedModels:
@@ -352,4 +353,24 @@ end
         objective_gradient!(g, m)
         @test norm(g .* MixedModels._paramscale(m), Inf) < 0.05
     end
+end
+
+@testset "failed evaluations" begin
+    # From these starting values, the first step of LBFGS leads to a point where the
+    # objective cannot be evaluated.  The optimizer must not stop there.
+    (; ticks, year, height, index, brood, location) = dataset(:grouseticks)
+    ch = (height .- mean(height)) ./ std(height)
+    m = GeneralizedLinearMixedModel(
+        @formula(ticks ~ 1 + year + ch + (1 | index) + (1 | brood) + (1 | location)),
+        (; ticks, year, ch, index, brood, location), Poisson(),
+    )
+    copyto!(m.β, [0.36807, 2.30158, 0.12416, -0.50974])
+    copyto!(m.optsum.initial, [0.43248, 0.34641, 0.30958])
+    copyto!(m.optsum.final, m.optsum.initial)
+    fit!(m; optimizer=:LD_LBFGS, progress=false)
+    @test any(r -> r.status == :posdef, m.optsum.fitlog)
+    # failed evaluations are worse than the initial value
+    @test all(r -> r.status == :ok || r.objective > m.optsum.finitial, m.optsum.fitlog)
+    @test m.optsum.returnvalue == :FTOL_REACHED
+    @test deviance(m) ≈ 849.54398 atol = 1e-3
 end
