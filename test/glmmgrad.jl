@@ -9,8 +9,8 @@ using StableRNGs
 using Test
 
 using MixedModels:
-    GradientWorkspace, ModeWorkspace, _accumgradient!, _linkderivs!, _releverage!,
-    _solveLLt!, _solveobs!, dataset, nlevs, pirls!
+    GradientWorkspace, ModeWorkspace, _accumgradient!, _linkderivs!, _refinemodes!,
+    _releverage!, _solveLLt!, _solveobs!, dataset, nlevs, pirls!
 
 include("modelcache.jl")
 
@@ -172,4 +172,27 @@ end
     _, posdef = _solveobs!(w, m)
     @test !posdef
     @test dot(w.x, v) > 0
+end
+
+@testset "refined conditional modes: $label, $link, fast=$fast" for (label, (f, tbl)) in
+                                                                    designs,
+    link in (GLM.LogitLink(), GLM.ProbitLink()),
+    fast in (true, false)
+
+    m = designmodel(f, tbl, link)
+    pirls!(MixedModels.setθ!(m, testθ(m.LMM)), fast)
+    dev = deviance(m, 1)
+    w = ModeWorkspace(m; fast)
+    _refinemodes!(w, m)
+    # the log-determinant depends on the modes, so the objective can increase
+    @test deviance(m, 1) ≈ dev rtol = 1e-4
+    # the stationarity condition Λ'Z's = u and, for fast=true, X's = 0
+    _linkderivs!(w.score, w.dlogw, w.wobs, m.resp)
+    q = denseZΛXt(m, fast) * w.score
+    q[1:sum(length, m.u)] .-= reduce(vcat, vec.(m.u))
+    @test norm(q, Inf) < 1e-6
+    # L is up to date
+    L = copy(last(m.LMM.L))
+    MixedModels.reweight!(m.LMM, m.resp.wrkwt)
+    @test last(m.LMM.L) ≈ L
 end

@@ -398,3 +398,71 @@ function _solveobs!(
     end
     return xHx, true
 end
+
+function _penalizeddeviance(m::GeneralizedLinearMixedModel{T}) where {T}
+    return T(sum(m.resp.devresid) + sum(u -> sum(abs2, u), m.u))
+end
+
+"""
+    _refinemodes!(w::ModeWorkspace, m::GeneralizedLinearMixedModel; maxiter=20)
+
+Update the conditional modes (jointly with the fixed effects if `w.fast`) by Newton steps
+on the penalized deviance, starting from their current values.
+
+[`pirls!`](@ref) stops when the change in the objective is small.  The objective is not
+stationary in the conditional modes because of the log-determinant, so for the gradient the
+modes themselves have to be accurate.  For non-canonical links, for which PIRLS
+converges linearly, they are not at the default tolerances.
+"""
+function _refinemodes!(
+    w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}; maxiter::Integer=20
+) where {T}
+    (; u, u₀, β, β₀) = m
+    moved = false
+    pdev = _penalizeddeviance(m)
+    for _ in 1:maxiter
+        _linkderivs!(w.score, w.dlogw, w.wobs, m.resp)
+        _mulZΛXt!(w.rhs, w, m, w.score)
+        for (ub, blk) in zip(u, w.blocks)
+            view(w.rhs, blk) .-= vec(ub)
+        end
+        # the squared size of the step in the metric of the problem, which is also the
+        # predicted decrease of the penalized deviance.  The objective depends on the modes
+        # to first order, so its error is of the order of the square root of the threshold.
+        decrement, posdef = _solveobs!(w, m)
+        posdef && decrement ≤ eps(T)^(5//4) && break
+        copyto!.(u₀, u)
+        copyto!(β₀, β)
+        step = one(T)
+        accepted = false
+        for _ in 1:20
+            for (ub, u₀b, blk) in zip(u, u₀, w.blocks)
+                vec(ub) .= vec(u₀b) .+ step .* view(w.x, blk)
+            end
+            if w.fast
+                β .= β₀ .+ step .* view(w.x, last(w.blocks))
+            end
+            updateη!(m)
+            newpdev = _penalizeddeviance(m)
+            if newpdev ≤ pdev + 8 * eps(T) * abs(pdev)
+                pdev = newpdev
+                accepted = true
+                break
+            end
+            step /= 2
+        end
+        if !accepted
+            copyto!.(u, u₀)
+            copyto!(β, β₀)
+            updateη!(m)
+            break
+        end
+        moved = true
+        # Newton's method converges quadratically, so the error after this step is of the
+        # order of the squared size of the step, with a constant that can be larger than one
+        posdef && isone(step) && decrement ≤ eps(T)^(3//4) && break
+    end
+    # install the working weights and update L
+    moved && deviance!(m)
+    return m
+end
