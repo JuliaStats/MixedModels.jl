@@ -974,6 +974,54 @@ end
             @test m.optsum.pirls_ftol_abs ≈ 1.0e-6
             @test m.optsum.pirls_maxhalfstep == 5
         end
+
+        # see #962
+        @testset "all settings are restored" begin
+            newmodel() = LinearMixedModel(
+                @formula(reaction ~ 1 + days + (1 + days | subj)), dataset(:sleepstudy)
+            )
+            m = fit!(newmodel(); progress=false)
+            settings = (;
+                xtol_zero_abs=0.002,
+                ftol_zero_abs=2.0e-5,
+                maxfeval=1000,
+                pirls_maxiter=20,
+                pirls_ftol_rel=1.0e-6,
+                pirls_ftol_abs=1.0e-6,
+                pirls_maxhalfstep=5,
+                optimizer=:LN_COBYLA,
+                backend=:notloaded,
+                gradient=:forwarddiff,
+                gradient_sparse_density=0.05,
+                ftol_rel=1.0e-11,
+                ftol_abs=1.0e-7,
+                xtol_rel=1.0e-9,
+                xtol_abs=[1.0e-9, 2.0e-9, 3.0e-9],
+                initial_step=[0.5, 0.6, 0.7],
+                maxtime=5.0,
+                rhobeg=0.5,
+                rhoend=1.0e-7,
+                nAGQ=3,
+                fast=true,
+            )
+            for (k, v) in pairs(settings)
+                @test getfield(newmodel().optsum, k) != v
+                setproperty!(m.optsum, k, v)
+            end
+            io = IOBuffer()
+            saveoptsum(io, m)
+            restored = newmodel()
+            @test_logs(
+                (:warn, r"backend :notloaded is not available"),
+                restoreoptsum!(restored, seekstart(io)))
+            # all fields, so that this fails if a new field is not restored
+            for k in fieldnames(typeof(m.optsum))
+                @test getfield(restored.optsum, k) == getfield(m.optsum, k)
+                # results of the fit and settings that change the objective
+                k in (:initial, :finitial, :final, :fmin, :feval, :returnvalue, :fitlog,
+                    :REML, :sigma) || @test haskey(settings, k)
+            end
+        end
     end
 
     @testset "profile" begin
