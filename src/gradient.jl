@@ -1567,6 +1567,36 @@ function _xypair!(w::GradientWorkspace{T}, m::LinearMixedModel{T}, b::Int,
     return _facecontract!(w.G[b], Akb, S, m.reterms[b])
 end
 
+# Overwrite the accumulators `w.G` so that `2 * w.G[b][i, j]` is the derivative with respect
+# to λ_b[i, j] of 2 Σⱼ wⱼ log Lⱼⱼ, where the weights wⱼ are 1 on the random-effects rows, `wx`
+# on the fixed-effects rows and `wy` on the last row.  With `wx = wy = 0` this is the
+# derivative of `logdet(m)` for ML, i.e. of log|Λ'Z'WZΛ + I|.
+function _accumgradient!(
+    w::GradientWorkspace{T}, m::LinearMixedModel{T}, wx::T, wy::T
+) where {T}
+    (; reterms) = m
+    kre = length(reterms)
+    _invL!(w, m)
+    for G in w.G
+        fill!(G, zero(T))
+    end
+    for b in 1:kre
+        _diagpair!(w, m, b, wx, wy)
+        for r in (b + 1):kre
+            path = w.path[r, b]
+            if path === :selected
+                _selectedpair!(w, m, r, b, wx, wy)
+            elseif path === :scalar || path === :scalar3
+                _scalarpair!(w, m, r, b, wx, wy, path === :scalar3)
+            else
+                _densepair!(w, m, r, b, wx, wy)
+            end
+        end
+        _xypair!(w, m, b, wx, wy)
+    end
+    return w
+end
+
 """
     objective_gradient!(g::AbstractVector{T}, m::LinearMixedModel{T})
     objective_gradient!(g::AbstractVector{T}, m::LinearMixedModel{T}, θ::AbstractVector{T})
@@ -1605,31 +1635,11 @@ end
 
 function objective_gradient!(w::GradientWorkspace{T}, g::AbstractVector{T},
     m::LinearMixedModel{T}) where {T}
-    (; parmap, reterms, optsum) = m
+    (; parmap, optsum) = m
     if length(g) ≠ length(parmap)
         throw(DimensionMismatch("length(g) = $(length(g)) should be $(length(parmap))"))
     end
-    kre = length(reterms)
-    wx = optsum.REML ? one(T) : zero(T)
-    wy = _yweight(m)
-    _invL!(w, m)
-    for G in w.G
-        fill!(G, zero(T))
-    end
-    for b in 1:kre
-        _diagpair!(w, m, b, wx, wy)
-        for r in (b + 1):kre
-            path = w.path[r, b]
-            if path === :selected
-                _selectedpair!(w, m, r, b, wx, wy)
-            elseif path === :scalar || path === :scalar3
-                _scalarpair!(w, m, r, b, wx, wy, path === :scalar3)
-            else
-                _densepair!(w, m, r, b, wx, wy)
-            end
-        end
-        _xypair!(w, m, b, wx, wy)
-    end
+    _accumgradient!(w, m, optsum.REML ? one(T) : zero(T), _yweight(m))
     for (p, (b, i, j)) in enumerate(parmap)
         g[p] = 2 * w.G[b][i, j]
     end
