@@ -223,3 +223,52 @@ function _linkderivs!(
     end
     return nothing
 end
+
+#####
+##### solves with the blocked Cholesky factor
+#####
+
+_lowertri(L::Union{Diagonal,TriangularRFP,LowerTriangular}) = L
+_lowertri(L::AbstractMatrix) = LowerTriangular(L)
+
+"""
+    _solveLLt!(v::Vector, m::LinearMixedModel, blocks)
+
+Overwrite `v` with the solution `x` of `L L' x = v`, where `L` is the current Cholesky factor.
+
+`blocks` is a vector of the index ranges of the random-effects terms in `v`, optionally
+followed by that of the fixed effects.  Without the latter, only the random-effects blocks
+of `L` are used, i.e. the matrix of the system is `Λ'Z'WZΛ + I`.
+"""
+function _solveLLt!(
+    v::Vector{T}, m::LinearMixedModel{T}, blocks::Vector{UnitRange{Int}}
+) where {T}
+    nb = length(blocks)
+    for i in 1:nb
+        vi = view(v, blocks[i])
+        for j in 1:(i - 1)
+            mul!(vi, _Lblock(m, i, j, length(vi)), view(v, blocks[j]), -one(T), one(T))
+        end
+        ldiv!(_Ldiag(m, i, length(vi)), vi)
+    end
+    for i in nb:-1:1
+        vi = view(v, blocks[i])
+        ldiv!(_Ldiag(m, i, length(vi))', vi)
+        for j in 1:(i - 1)
+            mul!(view(v, blocks[j]), _Lblock(m, i, j, length(vi))', vi, -one(T), one(T))
+        end
+    end
+    return v
+end
+
+# the blocks of L without the row for the response, which is the last row of the last block
+# row; `n` is the number of rows to keep
+function _Lblock(m::LinearMixedModel, i::Int, j::Int, n::Int)
+    Lij = m.L[block(i, j)]
+    return i ≤ length(m.reterms) ? _densemat(Lij) : view(Lij, 1:n, :)
+end
+
+function _Ldiag(m::LinearMixedModel, i::Int, n::Int)
+    Lii = m.L[kp1choose2(i)]
+    return i ≤ length(m.reterms) ? _lowertri(Lii) : LowerTriangular(view(Lii, 1:n, 1:n))
+end

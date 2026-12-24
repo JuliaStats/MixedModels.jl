@@ -9,7 +9,8 @@ using StableRNGs
 using Test
 
 using MixedModels:
-    GradientWorkspace, _accumgradient!, _linkderivs!, _releverage!, dataset, nlevs
+    GradientWorkspace, _accumgradient!, _linkderivs!, _releverage!, _solveLLt!, dataset,
+    nlevs
 
 include("modelcache.jl")
 
@@ -37,13 +38,19 @@ const designs = [
         (@formula(y ~ 1 + x + (1 + x | g) + (1 + x | h)), crossedtbl()),
 ]
 
+function designmodel(f, tbl, link=GLM.LogitLink(); kwargs...)
+    haskey(tbl, :hsz) ||
+        return GeneralizedLinearMixedModel(f, tbl, Bernoulli(), link; kwargs...)
+    return GeneralizedLinearMixedModel(
+        f, tbl, Binomial(), link; weights=float.(tbl.hsz), kwargs...
+    )
+end
+
 # a deterministic parameter value away from the default with non-zero off-diagonal elements
 testθ(m) = [i == j ? 0.8 : 0.2 for (_, i, j) in m.parmap]
 
 @testset "random-effects leverage: $label" for (label, (f, tbl)) in designs
-    d = label == "scalar" ? Binomial() : Bernoulli()
-    weights = label == "scalar" ? float.(tbl.hsz) : []
-    m = GeneralizedLinearMixedModel(f, tbl, d; weights).LMM
+    m = designmodel(f, tbl).LMM
     updateL!(MixedModels.setθ!(m, testθ(m)))
     w = GradientWorkspace(m; store_scalar=true)
     _accumgradient!(w, m, 0.0, 0.0)
@@ -115,4 +122,22 @@ end
     struct UnknownLink <: GLM.Link end
     @test_throws ArgumentError MixedModels._dlogmueta(UnknownLink(), 0.1, 0.1, 0.9)
     @test_throws ArgumentError MixedModels._dlogvar(Beta(), 0.1, 0.9)
+end
+
+@testset "solves with L: $label, RFPthreshold=$RFPthreshold" for (label, (f, tbl)) in
+                                                                 designs,
+    RFPthreshold in (1, 1000)
+
+    m = designmodel(f, tbl; RFPthreshold).LMM
+    updateL!(MixedModels.setθ!(m, testθ(m)))
+    Λ = [kron(I(nlevs(rt)), rt.λ) for rt in m.reterms]
+    ZΛ = Diagonal(m.sqrtwts) * reduce(hcat, Matrix.(m.reterms) .* Λ)
+    X = m.Xymat.wtxy[:, 1:(end - 1)]
+    stops = cumsum([size.(Λ, 1); size(X, 2)])
+    blocks = [(i == 1 ? 1 : stops[i - 1] + 1):stops[i] for i in eachindex(stops)]
+    q = stops[end - 1]
+    M = Symmetric([ZΛ'ZΛ+I ZΛ'X; X'ZΛ X'X])
+    v = sinpi.(range(0, 3; length=last(stops)))
+    @test _solveLLt!(copy(v), m, blocks) ≈ M \ v
+    @test _solveLLt!(v[1:q], m, blocks[1:(end - 1)]) ≈ M[1:q, 1:q] \ v[1:q]
 end
