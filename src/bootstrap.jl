@@ -432,6 +432,7 @@ of `iter`, `type`, `group`, `name` and `value`.
 """
 function allpars(bsamp::MixedModelFitCollection{T}) where {T}
     (; fits, λ, fcnames) = bsamp
+    λcp = copy.(λ)
     npars = 2 + length(first(fits).β) + sum(map(k -> (k * (k + 1)) >> 1, size.(bsamp.λ, 2)))
     nresrow = length(fits) * npars
     cols = (
@@ -471,6 +472,7 @@ function allpars(bsamp::MixedModelFitCollection{T}) where {T}
         end
         r.σ === missing || push!.(cols, (i, "σ", "residual", missing, r.σ))
     end
+    _restoreλ!(λ, λcp)
     return (
         iter=cols[1],
         type=PooledArray(cols[2]),
@@ -593,6 +595,15 @@ function Base.propertynames(bsamp::MixedModelFitCollection)
         :fcnames,
         :tbl,
     ]
+end
+
+# Functions that install the θ of each replicate in `bsamp.λ` must restore the original
+# contents afterwards, because `λ` is compared by `==` and `isapprox`.
+function _restoreλ!(λ, λcp)
+    for k in eachindex(λ, λcp)
+        copyto!(λ[k], λcp[k])
+    end
+    return λ
 end
 
 """
@@ -740,6 +751,7 @@ function tidyσs(bsamp::MixedModelFitCollection{T}) where {T}
     fits = bsamp.fits
     fcnames = bsamp.fcnames
     λ = bsamp.λ
+    λcp = copy.(λ)
     colnms = (:iter, :group, :column, :σ)
     result = sizehint!(
         NamedTuple{colnms,Tuple{Int,Symbol,Symbol,T}}[], length(fits) * sum(length, fcnames)
@@ -753,6 +765,7 @@ function tidyσs(bsamp::MixedModelFitCollection{T}) where {T}
             end
         end
     end
+    _restoreλ!(λ, λcp)
     return result
 end
 
@@ -844,8 +857,6 @@ function pbstrtbl(bsamp::MixedModelFitCollection{T}) where {T}
         append!(v, θ)
     end
     m = permutedims(reshape(v, (m, n)), (2, 1)) # equivalent to collect(transpose(...))
-    for k in eachindex(λ, λcp)   # restore original contents of λ
-        copyto!(λ[k], λcp[k])
-    end
+    _restoreλ!(λ, λcp)
     return Table(Tables.table(m; header=syms))
 end

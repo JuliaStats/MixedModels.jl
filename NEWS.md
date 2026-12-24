@@ -33,6 +33,8 @@ MixedModels v5.16.0 Release Notes
 - `isapprox` for a `MixedModelFitCollection` now returns `false` for collections with different numbers of replicates or fixed-effects coefficients.
   Previously, only the replicates and coefficients present in both collections were compared, so that e.g. a collection was approximately equal to a collection of its first replicates.
   Likewise, `isapprox` now returns `false` instead of throwing a `DimensionMismatch` for collections from models with different random-effects structures.[#942]
+- The properties `σs` and `allpars` of a `MixedModelFitCollection` no longer modify its `λ`.
+  Previously, a collection was no longer equal to a copy of itself, or to the restored replicates, after one of these properties was used.[#942]
 
 MixedModels v5.15.6 Release Notes
 ================================
