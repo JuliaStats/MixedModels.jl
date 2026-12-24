@@ -2,8 +2,12 @@ module MixedModelsFiniteDiffExt
 
 using MixedModels:
     GeneralizedLinearMixedModel, LinearMixedModel, objective!, updateL!, setθ!
-using MixedModels: ModeWorkspace, _paramscale, _refined_objective!
+using MixedModels:
+    GLMMGradientWorkspace, ModeWorkspace, objective_gradient!, _paramscale,
+    _refined_objective!
 using FiniteDiff: FiniteDiff, finite_difference_gradient, finite_difference_hessian
+using FiniteDiff: finite_difference_jacobian
+using LinearAlgebra: Symmetric
 
 const FINITEDIFF = """
 !!! warning "FiniteDiff.jl support is experimental."
@@ -100,6 +104,51 @@ function FiniteDiff.finite_difference_gradient(
     model::GeneralizedLinearMixedModel; fast::Bool=false, kwargs...
 )
     return finite_difference_gradient(model, _parameters(model, fast); fast, kwargs...)
+end
+
+"""
+    FiniteDiff.finite_difference_hessian(model::GeneralizedLinearMixedModel, x;
+                                         fast=false, nAGQ=model.optsum.nAGQ, kwargs...)
+
+Evaluate the Hessian of the objective function at `x`, which defaults to the current
+parameter values.
+
+The parameters are `[β; θ]` for `fast=false` and `θ` for `fast=true`.
+For `nAGQ=1`, the Hessian is computed from central first differences of the analytic
+gradient, see [`objective_gradient!`](@ref MixedModels.objective_gradient!).
+Otherwise, it is computed from second differences of the objective, which is less accurate.
+Step sizes apply to the fixed effects relative to the size of the columns of the model matrix.
+`model` is not modified.
+
+$(FINITEDIFF)
+"""
+function FiniteDiff.finite_difference_hessian(
+    model::GeneralizedLinearMixedModel{T}, x::Vector{T};
+    fast::Bool=false, nAGQ::Integer=model.optsum.nAGQ, kwargs...,
+) where {T}
+    sc = _scale(model, x, fast)
+    m = deepcopy(model)
+    H = if isone(nAGQ)
+        w = GLMMGradientWorkspace(m; fast)
+        function grad(z)
+            g = similar(z)
+            objective_gradient!(w, g, m, sc .* z)
+            return g .*= sc
+        end
+        J = finite_difference_jacobian(grad, x ./ sc, Val(:central); kwargs...)
+        (J .+ J') ./ 2
+    else
+        modes = ModeWorkspace(m; fast)
+        f(z) = _refined_objective!(modes, m, sc .* z, nAGQ)
+        finite_difference_hessian(f, x ./ sc; kwargs...)
+    end
+    return Symmetric(H ./ (sc .* sc'))
+end
+
+function FiniteDiff.finite_difference_hessian(
+    model::GeneralizedLinearMixedModel; fast::Bool=false, kwargs...
+)
+    return finite_difference_hessian(model, _parameters(model, fast); fast, kwargs...)
 end
 
 end # module
