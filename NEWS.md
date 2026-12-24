@@ -1,7 +1,3 @@
-Unreleased
-================================
-- Temporary entry to test the NEWS workflow; remove before merging.[#989]
-
 MixedModels v5.15.3 Release Notes
 ================================
 - Precompile the generalized linear mixed model display to reduce first-display latency. [#948]
@@ -988,4 +984,3 @@ Package dependencies
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
-[#989]: https://github.com/JuliaStats/MixedModels.jl/issues/989
