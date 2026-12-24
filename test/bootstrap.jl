@@ -180,6 +180,21 @@ end
         @test !isapprox(scalar, short)
     end
 
+    @testset "properties do not modify λ" begin
+        for m in models(:sleepstudy)[1:2]   # correlated or scalar, and zerocorr
+            bs = quickboot(m)
+            ref = deepcopy(bs)
+            for s in (:σs, :allpars, :tbl)
+                getproperty(bs, s)
+                @test bs.λ == ref.λ
+                @test bs == ref
+                @test bs ≈ ref
+            end
+            confint(bs)
+            @test bs == ref
+        end
+    end
+
     @testset "save and restore replicates" begin
         io = IOBuffer()
         m0 = first(models(:sleepstudy))
