@@ -1,0 +1,335 @@
+# Comparison of the optimizers available for a `GeneralizedLinearMixedModel`: the
+# derivative-free `LN_NEWUOA` and `LN_BOBYQA` against `LD_LBFGS` with the analytic gradient
+# of the Laplace approximation (`objective_gradient!`).  This is the counterpart of
+# `optimizer_benchmark.jl` for GLMMs.
+#
+# Every model is fit with both `fast=false`, where the optimizer works on [β; θ], and
+# `fast=true`, where it works on θ alone.  The suite covers canonical and non-canonical
+# links, because for the latter the gradient needs an iterative solve and more accurate
+# conditional modes than PIRLS provides.
+#
+# Usage (driver mode; spawns one subprocess per configuration):
+#
+#     julia +1.10 --startup-file=no --project=gradients gradients/glmm_optimizer_benchmark.jl [options]
+#
+# Options are of the form `--key=value`:
+#
+#     --models=contra,verbagg      models to run (default: all)
+#     --optimizers=LN_NEWUOA,...   optimizers to fit with
+#     --fast=false,true            parameterizations to run
+#     --reps=3                     timed refits per configuration (the fastest is reported)
+#     --seconds=2                  time budget for each kernel of the per-evaluation table
+#     --maxtime=-1                 `OptSummary.maxtime` in seconds for each fit
+#     --blasthreads=1              number of BLAS threads
+#     --evals=false                skip the per-evaluation table
+#     --fits=false                 skip the fit table
+#     --timings=false              leave the times out of the tables.  The other columns do
+#                                  not depend on the load of the machine, the times do, so
+#                                  run with timings on an otherwise idle machine only.
+#     --list=true                  list the models and exit
+
+using MixedModels
+using MixedModels: FormulaTerm, GLMMGradientWorkspace, _refined_objective!
+using MixedModels.MixedModelsNLoptExt: _paramscale
+using MixedModelsDatasets: dataset
+using GLM: CloglogLink, Link, LogitLink, LogLink, ProbitLink, SqrtLink
+using LinearAlgebra: BLAS
+using Logging: NullLogger, with_logger
+using Printf: @sprintf
+using Random: Xoshiro
+
+#####
+##### the model suite
+#####
+
+struct BenchModel
+    name::String
+    formula::FormulaTerm
+    data::Function
+    dist::Any
+    link::Link
+    note::String
+end
+
+# partially crossed Bernoulli data, larger than the example data sets
+function simulated(; n=50_000, ng=2_000, nh=100)
+    rng = Xoshiro(20261223)
+    g = rand(rng, 1:ng, n)
+    h = rand(rng, 1:nh, n)
+    x = randn(rng, n)
+    b0, b1, bh = randn(rng, ng), 0.5 .* randn(rng, ng), 0.7 .* randn(rng, nh)
+    η = -0.5 .+ b0[g] .+ (0.4 .+ b1[g]) .* x .+ bh[h]
+    y = Float64.(rand(rng, n) .< inv.(1 .+ exp.(-η)))
+    return (; y, x, g=string.(g), h=string.(h))
+end
+
+const F_CONTRA = @formula(
+    use ~ 1 + age + abs2(age) + urban + livch + (1 | urban & dist)
+)
+const F_VERBAGG = @formula(
+    r2 ~ 1 + anger + gender + btype + situ + (1 | subj) + (1 | item)
+)
+const F_TICKS = @formula(
+    ticks ~ 1 + year + height + (1 | index) + (1 | brood) + (1 | location)
+)
+
+const MODELS = [
+    BenchModel("cbpp", @formula((incid / hsz) ~ 1 + period + (1 | herd)),
+        () -> dataset(:cbpp), Binomial(), LogitLink(), "one scalar term, n = 56"),
+    BenchModel("contra", F_CONTRA, () -> dataset(:contra), Bernoulli(), LogitLink(),
+        "one scalar term, age² is not centered"),
+    BenchModel("contra_probit", F_CONTRA, () -> dataset(:contra), Bernoulli(),
+        ProbitLink(), "as contra, non-canonical link"),
+    BenchModel("contra_cloglog", F_CONTRA, () -> dataset(:contra), Bernoulli(),
+        CloglogLink(), "as contra, non-canonical link"),
+    BenchModel("contra_slope", @formula(use ~ 1 + urban + (1 + urban | dist)),
+        () -> dataset(:contra), Bernoulli(), LogitLink(), "one vector-valued term"),
+    BenchModel("grouseticks", F_TICKS, () -> dataset(:grouseticks), Poisson(), LogLink(),
+        "three scalar terms, one of them at the level of the observations"),
+    BenchModel("verbagg", F_VERBAGG, () -> dataset(:verbagg), Bernoulli(), LogitLink(),
+        "two fully crossed scalar terms"),
+    BenchModel("verbagg_probit", F_VERBAGG, () -> dataset(:verbagg), Bernoulli(),
+        ProbitLink(), "as verbagg, non-canonical link"),
+    BenchModel("verbagg_slope",
+        @formula(r2 ~ 1 + anger + gender + btype + situ + (1 + btype | subj) + (1 | item)),
+        () -> dataset(:verbagg), Bernoulli(), LogitLink(),
+        "crossed vector-valued and scalar terms"),
+    BenchModel("simulated", @formula(y ~ 1 + x + (1 + x | g) + (1 | h)), simulated,
+        Bernoulli(), LogitLink(), "partially crossed, n = 50000"),
+]
+
+function getbenchmodel(name)
+    i = findfirst(bm -> bm.name == name, MODELS)
+    isnothing(i) && throw(ArgumentError("unknown model $name"))
+    return MODELS[i]
+end
+
+function buildmodel(bm::BenchModel)
+    tbl = bm.data()
+    kwargs = bm.dist isa Binomial ? (; weights=float.(tbl.hsz)) : (;)
+    return GeneralizedLinearMixedModel(bm.formula, tbl, bm.dist, bm.link; kwargs...)
+end
+
+parameters(m, fast) = fast ? copy(m.θ) : vcat(m.β, m.θ)
+scales(m, fast) = fast ? ones(length(m.θ)) : _paramscale(m)
+
+#####
+##### workers
+#####
+
+function report(tag; kwargs...)
+    println(join([tag; ["$k=$v" for (k, v) in pairs(kwargs)]], '\t'))
+    return nothing
+end
+
+# fastest of repeated calls within the time budget
+function besttime(f, seconds)
+    f()
+    best, elapsed, n = Inf, 0.0, 0
+    while (elapsed < seconds && n < 10_000) || n < 3
+        t = @elapsed f()
+        best = min(best, t)
+        elapsed += t
+        n += 1
+    end
+    return best
+end
+
+# central differences of the objective at refined conditional modes, on the scaled parameters
+function finitediff(w, m, x, sc; h=1e-3)
+    f(z) = _refined_objective!(w.modes, m, sc .* z)
+    z = x ./ sc
+    return map(eachindex(z)) do i
+        at(k) = f(z .+ k * h .* (eachindex(z) .== i))
+        return (8 * (at(1) - at(-1)) - (at(2) - at(-2))) / (12 * h)
+    end
+end
+
+function worker_eval(name, fast, seconds)
+    m = buildmodel(getbenchmodel(name))
+    fit!(m; fast, optimizer=:LD_LBFGS, progress=false)
+    # away from the optimum, where the gradient is not small
+    sc = scales(m, fast)
+    nβ = fast ? 0 : length(m.β)
+    x = parameters(m, fast)
+    x[1:nβ] .*= 1.02
+    x[(nβ + 1):end] .= 0.8 .* x[(nβ + 1):end] .+ 0.05
+    w = GLMMGradientWorkspace(m; fast)
+    g = similar(x)
+    objective_gradient!(w, g, m, x)
+    fd = finitediff(w, m, x, sc)
+    relerr = maximum(abs, sc .* g .- fd) / maximum(abs, fd)
+    obj = MixedModels.objective!(m; fast)
+    tobj = besttime(() -> obj(x), seconds)
+    tgrad = besttime(() -> objective_gradient!(w, g, m, x), seconds)
+    objective_gradient!(w, g, m, x)
+    alloc = @allocated objective_gradient!(w, g, m, x)
+    report("EVAL"; model=name, fast, n=nobs(m), npar=length(x), tobj, tgrad, relerr, alloc,
+        workspace=Base.summarysize(w))
+    return nothing
+end
+
+function worker_fit(name, fast, optimizer, reps, maxtime)
+    m = buildmodel(getbenchmodel(name))
+    m.optsum.maxtime = maxtime
+    # compile
+    m.optsum.maxfeval = 5
+    with_logger(NullLogger()) do
+        return fit!(m; fast, optimizer, progress=false)
+    end
+    m.optsum.maxfeval = -1
+    time = minimum(1:reps) do _
+        MixedModels.unfit!(m)
+        GC.gc()
+        return @elapsed fit!(m; fast, optimizer, progress=false)
+    end
+    (; feval, returnvalue, final) = m.optsum
+    # The same accurate evaluation for all optimizers, so that differences in the objective
+    # are not differences in the convergence of PIRLS
+    x = copy(final)
+    w = GLMMGradientWorkspace(m; fast)
+    g = similar(x)
+    dev = objective_gradient!(w, g, m, x)
+    maxg = maximum(abs, g .* scales(m, fast))
+    report("FIT"; model=name, fast, optimizer=m.optsum.optimizer, npar=length(x), feval, time,
+        dev, maxg, ret=returnvalue)
+    return nothing
+end
+
+#####
+##### driver
+#####
+
+const DEFAULTS = Dict("models" => join((bm.name for bm in MODELS), ","),
+    "optimizers" => "LN_NEWUOA,LN_BOBYQA,LD_LBFGS", "fast" => "false,true",
+    "reps" => "3", "seconds" => "2", "maxtime" => "-1", "blasthreads" => "1",
+    "evals" => "true", "fits" => "true", "timings" => "true", "list" => "false")
+
+function parseoptions(args)
+    opts = copy(DEFAULTS)
+    for arg in args
+        r = match(r"^--(\w+)=(.*)$", arg)
+        (isnothing(r) || !haskey(opts, r[1])) &&
+            throw(ArgumentError("cannot parse the option $arg"))
+        opts[r[1]] = r[2]
+    end
+    return opts
+end
+
+function runworker(tag, args...)
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(@__DIR__) $(@__FILE__) $args`
+    @info join(args, " ")
+    out = try
+        read(pipeline(cmd; stderr=stderr), String)
+    catch ex
+        @warn "configuration failed" args ex
+        return nothing
+    end
+    for line in split(out, '\n')
+        startswith(line, tag * '\t') || continue
+        return Dict(split(kv, '='; limit=2) for kv in split(line, '\t')[2:end])
+    end
+    return nothing
+end
+
+function mdtable(header, align, rows)
+    println("| ", join(header, " | "), " |")
+    println("|", join((a == :l ? "---" : "--:" for a in align), "|"), "|")
+    foreach(r -> println("| ", join(r, " | "), " |"), rows)
+    println()
+    return nothing
+end
+
+num(d, k) = parse(Float64, d[k])
+
+function evaltable(rows, timings)
+    println("## The cost and accuracy of one evaluation\n")
+    println("The objective includes PIRLS; the gradient includes the objective.\n")
+    header = ["model", "fast", "n", "parameters", "rel. error of ∇", "∇ alloc (KiB)",
+        "workspace (MiB)"]
+    timings && append!(header, ["objective (ms)", "∇ (ms)", "∇/objective"])
+    body = map(rows) do d
+        r = [d["model"], d["fast"], d["n"], d["npar"], @sprintf("%.1e", num(d, "relerr")),
+            @sprintf("%.1f", num(d, "alloc") / 2^10),
+            @sprintf("%.2f", num(d, "workspace") / 2^20)]
+        timings && append!(r, [@sprintf("%.3f", 1000 * num(d, "tobj")),
+            @sprintf("%.3f", 1000 * num(d, "tgrad")),
+            @sprintf("%.1f", num(d, "tgrad") / num(d, "tobj"))])
+        return r
+    end
+    return mdtable(header, [:l; :l; fill(:r, length(header) - 2)], body)
+end
+
+function fittable(rows, timings)
+    println("## Complete fits\n")
+    println("Δ is the difference in the objective from the best one reached for that model")
+    println("and parameterization. max|∇| is for the scaled parameters.\n")
+    header = ["model", "fast", "parameters", "optimizer", "evaluations"]
+    timings && append!(header, ["time (s)", "speed-up"])
+    append!(header, ["Δ", "max\\|∇\\|", "return value"])
+    body = Vector{String}[]
+    for d in rows
+        same = filter(e -> e["model"] == d["model"] && e["fast"] == d["fast"], rows)
+        best = minimum(e -> num(e, "dev"), same)
+        free = [num(e, "time") for e in same if !startswith(e["optimizer"], "LD")]
+        r = [d["model"], d["fast"], d["npar"], d["optimizer"], d["feval"]]
+        if timings
+            t = num(d, "time")
+            speedup = startswith(d["optimizer"], "LD") && !isempty(free) ?
+                      @sprintf("%.1f×", minimum(free) / t) : ""
+            append!(r, [@sprintf("%.3f", t), speedup])
+        end
+        append!(r, [@sprintf("%.1e", num(d, "dev") - best), @sprintf("%.1e", num(d, "maxg")),
+            d["ret"]])
+        push!(body, r)
+    end
+    return mdtable(header, [:l; :l; :r; :l; fill(:r, length(header) - 5); :l], body)
+end
+
+function driver(args)
+    opts = parseoptions(args)
+    if parse(Bool, opts["list"])
+        mdtable(["model", "description"], [:l, :l], [[bm.name, bm.note] for bm in MODELS])
+        return nothing
+    end
+    names = getproperty.(getbenchmodel.(split(opts["models"], ',')), :name)
+    fasts = split(opts["fast"], ',')
+    timings = parse(Bool, opts["timings"])
+    commit = readchomp(`git -C $(@__DIR__) rev-parse --short HEAD`)
+    println("# Optimizer benchmark for `GeneralizedLinearMixedModel`\n")
+    println("* julia ", VERSION, " on ", Sys.CPU_NAME, ", ", opts["blasthreads"],
+        " BLAS thread(s)")
+    println("* MixedModels at commit ", commit)
+    if timings
+        println("* load average at the start: ", join(round.(Sys.loadavg(); digits=2), ", "))
+    end
+    println()
+    if parse(Bool, opts["evals"])
+        rows = [
+            runworker("EVAL", "eval", opts["blasthreads"], n, f, opts["seconds"])
+            for n in names for f in fasts
+        ]
+        evaltable(filter(!isnothing, rows), timings)
+    end
+    if parse(Bool, opts["fits"])
+        rows = [
+            runworker("FIT", "fit", opts["blasthreads"], n, f, o, opts["reps"],
+                opts["maxtime"])
+            for n in names for f in fasts for o in split(opts["optimizers"], ',')
+        ]
+        fittable(filter(!isnothing, rows), timings)
+    end
+    return nothing
+end
+
+if !isempty(ARGS) && first(ARGS) in ("eval", "fit")
+    BLAS.set_num_threads(parse(Int, ARGS[2]))
+    name, fast = ARGS[3], parse(Bool, ARGS[4])
+    if first(ARGS) == "eval"
+        worker_eval(name, fast, parse(Float64, ARGS[5]))
+    else
+        worker_fit(name, fast, Symbol(ARGS[5]), parse(Int, ARGS[6]), parse(Float64, ARGS[7]))
+    end
+else
+    driver(ARGS)
+end
