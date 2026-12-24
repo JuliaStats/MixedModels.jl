@@ -509,6 +509,7 @@ For the canonical link it is Newton's method and converges quadratically, so the
 For other links it converges linearly and they are not.
 `_refinemodes!` therefore takes Newton steps, computed by `_solveobs!`, from the result of PIRLS.
 Most of these steps update only $\boldsymbol\eta$ and the derivatives above and reuse $\mathbf{L}$ as the preconditioner; $\mathbf{L}$ is updated once at the end.
+[`conditional-modes.md`](conditional-modes.md) compares the two methods in more detail.
 
 As a consequence, the objective seen by the gradient-based optimizers differs slightly from the usual one.
 After the optimization, `fit!` evaluates the usual objective at the estimates and reports that as `fmin`, so that fits by different optimizers can be compared.

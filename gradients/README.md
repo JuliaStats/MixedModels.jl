@@ -20,6 +20,7 @@ All Julia code runs in the environment defined here (`Project.toml`), which uses
 | File | Contents |
 |---|---|
 | `gradient-writeup.md` | The derivation of the analytic gradient as implemented: the objective as a function of $\log \ell_{jj}$, the trace form, the shared matrix $\mathbf{S}$, block-sparse contractions, efficient computation of $\mathbf{K}$ and $\mathbf{S}$, use in optimization, when the gradient pays off, validation, and the extension to generalized linear mixed models. Start here. |
+| `conditional-modes.md` | Additional notes on the gradient for generalized linear mixed models: PIRLS and Newton's method for the conditional modes, their rates of convergence, and why the gradient needs the refinement. |
 | `GradientEvaluation.qmd` | Earlier derivation of the gradient via the derivative of the Cholesky factor, with worked examples (Dyestuff onward) checked against finite differences and ForwardDiff. |
 | `Gradient_based_optimization.qmd` | Earlier feasibility study: does `LD_LBFGS` with a ForwardDiff or prototype gradient need sufficiently fewer evaluations than `LN_NEWUOA`? |
 | `optimizer_convergence.qmd` | Convergence of every optimizer as a function of the number of parameters $n_\theta$ and the number of observations $n$: per-model traces of the scaled objective against iteration, power-law fits of iterations to tolerance, estimated cost, and sortable summary tables. It reads the results of `optimizer_convergence.jl`. |
