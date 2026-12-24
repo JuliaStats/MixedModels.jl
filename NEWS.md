@@ -1,6 +1,6 @@
 Unreleased
 ================================
-- Temporary entry to test the NEWS workflow; remove before merging.[#PR]
+- Temporary entry to test the NEWS workflow; remove before merging.[#989]
 
 MixedModels v5.15.3 Release Notes
 ================================
@@ -986,3 +986,4 @@ Package dependencies
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
+[#989]: https://github.com/JuliaStats/MixedModels.jl/issues/989
