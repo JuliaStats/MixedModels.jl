@@ -525,6 +525,7 @@ As for a `LinearMixedModel`, the objective and the gradient are also divided by 
 
 - Adaptive Gauss-Hermite quadrature (`nAGQ > 1`) has a different objective; its gradient is not implemented.
 - `gradient=:forwarddiff` is not available for GLMMs.
+  The FiniteDiff extension provides a finite-difference gradient, which also supports `nAGQ > 1`, and the Hessian, computed for `nAGQ=1` from first differences of the analytic gradient.
 - The default optimizer remains the derivative-free `:LN_NEWUOA`.
 
 ### Validation

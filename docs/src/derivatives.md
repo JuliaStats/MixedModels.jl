@@ -56,6 +56,7 @@ The gradient is not available for adaptive Gauss-Hermite quadrature (`nAGQ > 1`)
 
 Experimental support for computing the gradient and the Hessian of the objective function via ForwardDiff.jl and FiniteDiff.jl is provided as package extensions.
 These are much slower than [`objective_gradient!`](@ref) but also provide the Hessian.
+Generalized linear mixed models are supported by the FiniteDiff.jl extension only.
 
 ### via ForwardDiff.jl
 
@@ -113,3 +114,24 @@ FiniteDiff.finite_difference_gradient(fm2)
 ```@example Derivatives
 FiniteDiff.finite_difference_hessian(fm2)
 ```
+
+#### Generalized linear mixed models
+
+```@docs
+FiniteDiff.finite_difference_gradient(::GeneralizedLinearMixedModel{T}, ::Vector{T}) where {T}
+FiniteDiff.finite_difference_hessian(::GeneralizedLinearMixedModel{T}, ::Vector{T}) where {T}
+```
+
+For the model `gm` from above, the Hessian with respect to $[\beta; \theta]$ is
+```@example Derivatives
+H = FiniteDiff.finite_difference_hessian(gm)
+```
+
+For models without a dispersion parameter, the objective is negative twice the (approximate) log-likelihood, up to a constant, so twice the inverse of the Hessian at the optimum is an estimate of the covariance matrix of the parameter estimates.
+In contrast to [`stderror`](@ref), the resulting standard errors of the fixed effects take the uncertainty in $\theta$ into account:
+```@example Derivatives
+using LinearAlgebra
+se = sqrt.(diag(2 * inv(H)))
+[se[1:length(gm.β)] stderror(gm)]
+```
+This requires that the optimum is in the interior of the parameter space, i.e. that the model is not singular.
