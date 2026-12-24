@@ -30,7 +30,7 @@ They are kept as a record of the derivation.
 
 ## Scripts
 
-Each benchmark script runs every configuration in a fresh subprocess, so that compilation and peak RSS are charged to the right configuration, and times a `refit!` after a warm-up fit.
+Each benchmark script runs every configuration in a fresh subprocess, so that compilation and peak RSS are charged to the right configuration, and times a `refit!` after a warm-up fit (`glmm_optimizer_benchmark.jl`: fits of newly constructed models, because refitting a GLMM starts from the previous estimates of the fixed effects).
 
 | File | Contents |
 |---|---|

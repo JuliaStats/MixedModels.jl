@@ -17,7 +17,7 @@
 #     --models=contra,verbagg      models to run (default: all)
 #     --optimizers=LN_NEWUOA,...   optimizers to fit with
 #     --fast=false,true            parameterizations to run
-#     --reps=3                     timed refits per configuration (the fastest is reported)
+#     --reps=3                     timed fits per configuration (the fastest is reported)
 #     --seconds=2                  time budget for each kernel of the per-evaluation table
 #     --maxtime=-1                 `OptSummary.maxtime` in seconds for each fit
 #     --blasthreads=1              number of BLAS threads
@@ -180,13 +180,16 @@ function worker_fit(name, fast, optimizer, reps, maxtime)
             ex isa PosDefException || rethrow()
         end
     end
-    m = buildmodel(getbenchmodel(name))
-    m.optsum.maxtime = maxtime
-    time = minimum(1:reps) do _
-        MixedModels.unfit!(m)
+    # A new model for each repetition: `unfit!` does not reset β, so a refit would start
+    # from the previous estimates.
+    models = [buildmodel(getbenchmodel(name)) for _ in 1:reps]
+    time = minimum(models) do m
+        m.optsum.maxtime = maxtime
         GC.gc()
         return @elapsed fit!(m; fast, optimizer, progress=false)
     end
+    allequal(m.optsum.feval for m in models) || @warn "evaluations differ between fits" name
+    m = last(models)
     (; feval, returnvalue, final) = m.optsum
     # The same accurate evaluation for all optimizers, so that differences in the objective
     # are not differences in the convergence of PIRLS
