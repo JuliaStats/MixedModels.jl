@@ -2,7 +2,7 @@ module MixedModelsNLoptExt # not actually an extension at the moment
 
 using ..MixedModels
 using ..MixedModels:
-    objective!, _objective!, rectify!, ssqdenom,
+    fullrankx, objective!, _objective!, rectify!, ssqdenom,
     GradientWorkspace, GLMMGradientWorkspace, objective_gradient!, _refined_objective!,
     _eval_status
 # are part of the package's dependencies and will not be part
@@ -140,7 +140,12 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     # LinearMixedModel; fitlog etc. remain on the deviance scale
     scale = isnothing(gradws) ? 1.0 : Float64(length(m.y))
 
-    function obj(x, g)
+    # Gradient-based optimizers are sensitive to the scaling of the parameters, so for
+    # them the fixed effects are expressed relative to the size of the columns of X.
+    sc = isnothing(gradws) || fast ? nothing : _paramscale(m)
+
+    function obj(z, g)
+        x = isnothing(sc) ? z : sc .* z
         isnothing(gradws) && !isempty(g) &&
             throw(ArgumentError("g should be empty for this objective"))
         status = :ok
@@ -152,6 +157,7 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
             else
                 val′ = objective_gradient!(gradws, g, m, x)
                 g ./= scale
+                isnothing(sc) || (g .*= sc)
                 val′
             end
         catch ex
@@ -180,7 +186,13 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     opt = Opt(optsum)
     NLopt.min_objective!(opt, obj)
     optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
-    fmin, xmin, ret = NLopt.optimize(opt, copyto!(optsum.final, optsum.initial))
+    copyto!(optsum.final, optsum.initial)
+    if !isnothing(sc)
+        optsum.final ./= sc
+        NLopt.initial_step!(opt, optsum.initial_step ./ sc)
+    end
+    fmin, xmin, ret = NLopt.optimize(opt, optsum.final)
+    isnothing(sc) || (xmin .*= sc)
     fmin *= scale
     ProgressMeter.finish!(prog)
     fmin = _best_evaluated!(xmin, fmin, optsum.fitlog)
@@ -195,6 +207,18 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     end
 
     return xmin, fmin
+end
+
+"""
+    _paramscale(m::GeneralizedLinearMixedModel)
+
+Return the scale of each element of `[β; θ]`: the inverse of the root mean square of the
+column of the model matrix for `β` and one for `θ`.
+"""
+function _paramscale(m::GeneralizedLinearMixedModel{T}) where {T}
+    X = fullrankx(m)
+    rms = [sqrt(sum(abs2, c) / length(c)) for c in eachcol(X)]
+    return [ifelse.(iszero.(rms), one(T), inv.(rms)); ones(T, length(m.θ))]
 end
 
 """

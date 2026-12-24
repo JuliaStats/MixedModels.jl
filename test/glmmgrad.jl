@@ -326,3 +326,30 @@ end
         @test_throws ArgumentError fit!(m; optimizer=:LD_LBFGS, progress=false)
     end
 end
+
+@testset "scaling of the fixed effects" begin
+    # neither age² nor height is centered, so the columns of X differ greatly in size
+    m = GeneralizedLinearMixedModel(
+        first(gfms[:contra]), dataset(:contra), Bernoulli(), GLM.ProbitLink()
+    )
+    sc = MixedModels.MixedModelsNLoptExt._paramscale(m)
+    @test first(sc) == 1        # intercept
+    @test last(sc) == 1         # θ
+    X = MixedModels.fullrankx(m) .* sc[1:(end - 1)]'
+    @test all(≈(nobs(m)), sum(abs2, X; dims=1))
+
+    f = @formula(ticks ~ 1 + year + height + (1 | index) + (1 | brood) + (1 | location))
+    ticks = GeneralizedLinearMixedModel(f, dataset(:grouseticks), Poisson())
+    for m in (m, ticks)
+        initial = vcat(m.β, m.θ)
+        fit!(m; optimizer=:LD_LBFGS, progress=false)
+        @test m.optsum.returnvalue in (:SUCCESS, :FTOL_REACHED)
+        # parameters are recorded on the original scale
+        @test first(m.optsum.fitlog.θ) ≈ initial
+        @test last(m.optsum.final) == last(m.θ)
+        @test m.optsum.final[1:length(m.β)] == m.β
+        g = similar(m.optsum.final)
+        objective_gradient!(g, m)
+        @test norm(g .* MixedModels.MixedModelsNLoptExt._paramscale(m), Inf) < 0.05
+    end
+end
