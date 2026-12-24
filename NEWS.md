@@ -1,3 +1,8 @@
+MixedModels v5.15.5 Release Notes
+================================
+- `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
+  Previously, it always used the Laplace approximation, and so did `aic`, `aicc`, `bic` and the likelihood-ratio test.[#997]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1002,3 +1007,4 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
