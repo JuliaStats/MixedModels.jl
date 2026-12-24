@@ -1,6 +1,8 @@
 module MixedModelsFiniteDiffExt
 
-using MixedModels: LinearMixedModel, objective!, updateL!, setθ!
+using MixedModels:
+    GeneralizedLinearMixedModel, LinearMixedModel, objective!, updateL!, setθ!
+using MixedModels: ModeWorkspace, _paramscale, _refined_objective!
 using FiniteDiff: FiniteDiff, finite_difference_gradient, finite_difference_hessian
 
 const FINITEDIFF = """
@@ -53,6 +55,51 @@ function FiniteDiff.finite_difference_hessian(
     end
 
     return hess
+end
+
+function _parameters(model::GeneralizedLinearMixedModel, fast::Bool)
+    return fast ? copy(model.θ) : vcat(model.β, model.θ)
+end
+
+# The scale of the parameters: β depends on the units of the covariates, so a step size
+# that is suitable for θ need not be for β.
+function _scale(model::GeneralizedLinearMixedModel, x::Vector, fast::Bool)
+    n = length(model.θ) + (fast ? 0 : length(model.β))
+    length(x) == n || throw(DimensionMismatch("length(x) = $(length(x)) should be $n"))
+    return fast ? fill!(similar(x), true) : _paramscale(model)
+end
+
+"""
+    FiniteDiff.finite_difference_gradient(model::GeneralizedLinearMixedModel, x, args...;
+                                          fast=false, nAGQ=model.optsum.nAGQ, kwargs...)
+
+Evaluate the gradient of the objective function at `x`, which defaults to the current
+parameter values.
+
+The parameters are `[β; θ]` for `fast=false` and `θ` for `fast=true`, as in
+[`objective_gradient!`](@ref MixedModels.objective_gradient!), which is faster and more
+accurate but is limited to `nAGQ=1`.
+Step sizes apply to the fixed effects relative to the size of the columns of the model matrix.
+`model` is not modified.
+
+$(FINITEDIFF)
+"""
+function FiniteDiff.finite_difference_gradient(
+    model::GeneralizedLinearMixedModel{T}, x::Vector{T}, args...;
+    fast::Bool=false, nAGQ::Integer=model.optsum.nAGQ, kwargs...,
+) where {T}
+    sc = _scale(model, x, fast)
+    m = deepcopy(model)
+    w = ModeWorkspace(m; fast)
+    # PIRLS alone is not accurate enough for the small steps of finite differences
+    f(z) = _refined_objective!(w, m, sc .* z, nAGQ)
+    return finite_difference_gradient(f, x ./ sc, args...; kwargs...) ./ sc
+end
+
+function FiniteDiff.finite_difference_gradient(
+    model::GeneralizedLinearMixedModel; fast::Bool=false, kwargs...
+)
+    return finite_difference_gradient(model, _parameters(model, fast); fast, kwargs...)
 end
 
 end # module

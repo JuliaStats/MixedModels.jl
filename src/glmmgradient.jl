@@ -543,10 +543,10 @@ end
 
 # the objective at x, evaluated at the refined conditional modes
 function _refined_objective!(
-    w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}, x::AbstractVector{T}
+    w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}, x::AbstractVector{T}, nAGQ=1
 ) where {T}
     w.fast ? setθ!(m, x) : setβθ!(m, x)
-    return deviance(_refinemodes!(w, pirls!(m, w.fast)), 1)
+    return deviance(_refinemodes!(w, pirls!(m, w.fast)), nAGQ)
 end
 
 function _check_gradient_length(
