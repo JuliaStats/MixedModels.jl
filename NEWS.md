@@ -1,7 +1,3 @@
-Unreleased
-================================
-- Temporary entry to test the NEWS workflow; remove before merging.[#989]
-
 MixedModels v5.15.3 Release Notes
 ================================
 - Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
@@ -986,4 +982,3 @@ Package dependencies
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
-[#989]: https://github.com/JuliaStats/MixedModels.jl/issues/989
