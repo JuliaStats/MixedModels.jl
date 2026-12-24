@@ -112,7 +112,7 @@ BenchmarkTools.DEFAULT_PARAMETERS.seconds = 1
 using BenchmarkTools, DataFrames, MixedModels, MixedModelsDatasets
 ```
 ```@example Optimization
-dyestuff = MixedModelsDatasets.dataset(:dyestuff)
+dyestuff = dataset(:dyestuff)
 fm1 = fit(MixedModel, @formula(yield ~ 1 + (1|batch)), dyestuff)
 DisplayAs.Text(ans) # hide
 ```
@@ -141,7 +141,7 @@ Furthermore, there is only one block in $\Lambda_\theta$.
 
 For a vector-valued random-effects term, as in
 ```@example Optimization
-sleepstudy = MixedModelsDatasets.dataset(:sleepstudy)
+sleepstudy = dataset(:sleepstudy)
 fm2 = fit(MixedModel, @formula(reaction ~ 1+days+(1+days|subj)), sleepstudy)
 DisplayAs.Text(ans) # hide
 ```
@@ -176,7 +176,7 @@ MixedModels.getθ(t31)
 Random-effects terms with distinct grouping factors generate distinct elements of the `reterms` field of the `LinearMixedModel` object.
 Multiple `ReMat` objects are sorted by decreasing numbers of random effects.
 ```@example Optimization
-penicillin = MixedModelsDatasets.dataset(:penicillin)
+penicillin = dataset(:penicillin)
 fm4 = fit(MixedModel,
     @formula(diameter ~ 1 + (1|sample) + (1|plate)),
     penicillin)
@@ -254,7 +254,7 @@ MixedModels.opt_params(:nlopt)
     If you want to guarantee a particular backend and optimizer, then you should
     explicitly load the associated backend's package (e.g. NLopt or PRIMA) and manually set the `optimizer` and `backend` fields.
 
-Suppose, for example, that the user wishes to try a [Nelder-Mead](https://en.wikipedia.org/wiki/Nelder%E2%80%93Mead_method) optimization method instead of the default [`BOBYQA`](https://en.wikipedia.org/wiki/BOBYQA) (Bounded Optimization BY Quadratic Approximation) method.
+Suppose, for example, that the user wishes to try a [Nelder-Mead](https://en.wikipedia.org/wiki/Nelder%E2%80%93Mead_method) optimization method instead of the default [`NEWUOA`](https://nlopt.readthedocs.io/en/latest/NLopt_Algorithms/) method, which `fm2` used.
 ```@example Optimization
 fm2nm = LinearMixedModel(@formula(reaction ~ 1+days+(1+days|subj)), sleepstudy);
 fm2nm.optsum.optimizer = :LN_NELDERMEAD;
@@ -263,22 +263,66 @@ fm2nm.optsum
 DisplayAs.Text(ans) # hide
 ```
 
-The parameter estimates are quite similar to those using `:LN_BOBYQA` but at the expense of 140 functions evaluations for `:LN_NELDERMEAD` versus 57 for `:LN_BOBYQA`.
-When plotting the progress of the individual fits, it becomes obvious that `:LN_BOBYQA` has fully converged by the time `:LN_NELDERMEAD` begins to approach the optimum.
+The parameter estimates are quite similar to those using `:LN_NEWUOA` but at the expense of more function evaluations:
+```@example Optimization
+(; NelderMead=fm2nm.optsum.feval, NEWUOA=fm2.optsum.feval)
+```
+Plotting the progress of the individual fits shows how the two algorithms approach the optimum.
 
 ```@example Optimization
 using AlgebraOfGraphics, CairoMakie
 CairoMakie.activate!(type="svg")
 nm = fm2nm.optsum.fitlog
-bob = fm2.optsum.fitlog
+newuoa = fm2.optsum.fitlog
 convdf = DataFrame(algorithm=[repeat(["NelderMead"], length(nm));
-                           repeat(["BOBYQA"], length(bob))],
-                   objective=[nm.objective; bob.objective],
-                   step=[1:length(nm); 1:length(bob)])
+                           repeat(["NEWUOA"], length(newuoa))],
+                   objective=[nm.objective; newuoa.objective],
+                   step=[1:length(nm); 1:length(newuoa)])
 draw(data(convdf) * mapping(:step, :objective; color=:algorithm) * visual(Lines))
 ```
 
 Run time can be constrained with  `maxfeval` and `maxtime`.
+
+### Gradient-based optimizers
+
+The NLopt backend also provides gradient-based optimizers, whose names begin with `LD_` (e.g. `:LD_LBFGS`, `:LD_MMA` and `:LD_SLSQP`), as opposed to the derivative-free `LN_` optimizers.
+For linear mixed models, the gradient of the objective with respect to $\theta$ is evaluated analytically from the blocked Cholesky factor by [`objective_gradient!`](@ref), see [Gradient and Hessian computation](@ref).
+The optimizer can be passed directly to `fit` (or `fit!`):
+```@example Optimization
+fm2lbfgs = fit(MixedModel, @formula(reaction ~ 1+days+(1+days|subj)), sleepstudy;
+               optimizer=:LD_LBFGS)
+fm2lbfgs.optsum
+DisplayAs.Text(ans) # hide
+```
+
+The estimates agree with those from the derivative-free fit `fm2`:
+```@example Optimization
+objective(fm2lbfgs) - objective(fm2)
+```
+
+Each evaluation of the gradient costs more than an evaluation of the objective alone, but far fewer evaluations are typically needed.
+Gradient-based optimizers therefore tend to pay off for models with many covariance parameters, while the default derivative-free optimizer is usually faster for models with only a few covariance parameters, such as `fm2`.
+
+The source of the gradient is controlled by the `gradient` field of the [`OptSummary`](@ref), which can also be passed as a keyword argument to `fit` and `fit!`.
+The default, `gradient=:analytic`, uses [`objective_gradient!`](@ref).
+The alternative, `gradient=:forwarddiff`, uses forward-mode automatic differentiation and requires that ForwardDiff.jl be loaded.
+It is much slower than the analytic gradient and is primarily intended for checking it.
+```@example Optimization
+using ForwardDiff
+fm2fd = fit(MixedModel, @formula(reaction ~ 1+days+(1+days|subj)), sleepstudy;
+            optimizer=:LD_LBFGS, gradient=:forwarddiff)
+objective(fm2fd) - objective(fm2lbfgs)
+```
+Derivative-free optimizers ignore the `gradient` field.
+
+For gradient-based optimizers, the objective seen by the optimizer is divided by the number of observations (more precisely, by the denominator used in estimating $\sigma^2$, i.e. $n$ for maximum likelihood and $n$ minus the rank of $\bf X$ for REML).
+On this per-observation scale the identity matrix is a reasonable initial approximation to the inverse Hessian, which keeps the first line-search steps of e.g. `:LD_LBFGS` from overshooting badly for large data sets.
+As a consequence, the absolute tolerance `ftol_abs` applies to the objective *per observation* for these optimizers, whereas for derivative-free optimizers it applies to the objective itself.
+The values stored in `fitlog`, the progress display and the final objective remain on the usual deviance scale.
+
+Profiling (see [`profile`](@ref)) does not evaluate gradients, so profiling a model that was fit with a gradient-based optimizer falls back to a derivative-free optimizer (`:LN_BOBYQA`) for the constrained optimizations.
+
+Gradient-based optimizers are not supported for generalized linear mixed models: an analytic gradient is currently only available for linear mixed models.
 
 ### Convergence to singular covariance matrices
 
@@ -325,7 +369,7 @@ Poisson
 A `GeneralizedLinearMixedModel` object is generated from a formula, data frame and distribution family.
 
 ```@example Optimization
-verbagg = MixedModelsDatasets.dataset(:verbagg)
+verbagg = dataset(:verbagg)
 const vaform = @formula(r2 ~ 1 + anger + gender + btype + situ + (1|subj) + (1|item));
 mdl = GeneralizedLinearMixedModel(vaform, verbagg, Bernoulli());
 typeof(mdl)

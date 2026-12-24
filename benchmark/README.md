@@ -21,6 +21,7 @@ This directory contains a few different benchmarking entrypoints with different 
 - Takes the dataset and model formula as command-line arguments so it is not tied to one hard-coded example.
 - Can optionally benchmark `predict(...; new_re_levels=:population)` by perturbing one grouping variable.
 - Supports both LMMs and GLMMs via optional `--family` and `--link` arguments.
+  The `fitted!` benchmark is skipped for GLMMs, which have no `fitted!` method.
 - Supports `text`, `json`, and `markdown` output.
 
 Example:
@@ -50,6 +51,7 @@ julia --project=. benchmark/fitted_predict.jl \
 
 - Runs `fitted_predict.jl` against two different project directories and reports the delta.
 - Useful for comparing a feature branch, worktree, or detached checkout against a baseline.
+- Both directories need a version of MixedModels.jl that depends on JSON.jl (v5.8.3 or later).
 - Supports `text`, `json`, and `markdown` output.
 
 Example:

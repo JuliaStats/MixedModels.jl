@@ -1359,6 +1359,22 @@ end
         @test first(m.reterms).wtz == wtz
     end
 
+    @testset "fixed-effects profile with non-monotone ζ" begin
+        # e.g. when the conditional fits jump between local optima of a multimodal objective
+        βv = collect(-3.0:1.0:3.0)
+        fwd, rev = Dict{Symbol,Any}(), Dict{Symbol,Any}()
+        ζv = [-3.0, -2.0, -1.0, 0.0, 1.0, 0.5, 3.0]
+        @test_logs (:warn, r"ζ is not strictly increasing") MixedModels._βsplines!(
+            fwd, rev, :β2, βv, ζv
+        )
+        @test isempty(fwd)
+        @test isempty(rev)
+        # a monotone profile gets both splines
+        MixedModels._βsplines!(fwd, rev, :β2, βv, βv)
+        @test fwd[:β2](0.5) ≈ 0.5
+        @test rev[:β2](-0.5) ≈ -0.5
+    end
+
     @testset "leverage and cooksdistance" begin
         # reference values from lme4:
         # d$w <- 0.5 + ((seq_len(nrow(d)) * 7) %% 11) / 10

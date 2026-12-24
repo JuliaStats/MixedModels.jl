@@ -1,4 +1,4 @@
-MixedModels v5.16.0 Release Notes
+Unreleased
 ================================
 - GLMMs for families with a dispersion parameter (`Gamma`, `InverseGaussian`, and `Normal` with a non-identity link) are now fitted correctly.[#914] How ϕ is estimated depends on `fast`:
   - `fast=true` plugs in the Pearson moment estimator `ϕ̂ = pwrss(m) / nobs(m)`, which is the estimator lme4's `sigma()` uses.
@@ -28,6 +28,49 @@ MixedModels v5.16.0 Release Notes
   The weights for simulating from new data can be specified with the keyword argument `weights`.
 - Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.[#914]
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.[#914]
+
+MixedModels v5.15.4 Release Notes
+================================
+- `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
+  Previously, it started from `m.optsum.final` instead, so that neither the fallback to very small initial variances after a failed evaluation at the default initial parameter vector[#796] nor setting `m.optsum.initial` before fitting had any effect unless `fast=true`.[#950]
+- `init_from_lmm=[:θ]` again initializes θ from the linear mixed model; this was lost in v4.35.1 when `unfit!` started resetting `optsum.final`.[#828]
+  With `fast=true`, θ was never initialized from the linear mixed model and β is now initialized from it as well.[#950]
+- The check of the initial parameter vector of a `GeneralizedLinearMixedModel`, which falls back to very small initial variances if it fails, now runs PIRLS at the initial θ, as the first evaluation of the objective in `fit!` does, instead of evaluating the deviance once at zero random effects.
+  This detects failures in later PIRLS iterations, which previously passed the check and then failed at the start of `fit!`.
+  The check is now also performed by `refit!` (via `unfit!`, which previously evaluated the deviance at the previous estimates instead of the initial θ), so that refitting such a model, e.g. to a new response, no longer fails.
+  `simulate!` for a `GeneralizedLinearMixedModel`, which leaves the model unfitted, no longer evaluates the deviance; the check is left to the subsequent `refit!`.[#950]
+
+MixedModels v5.15.3 Release Notes
+================================
+- Precompile the generalized linear mixed model display to reduce first-display latency. [#948]
+- Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
+  Previously, these blocks were formed from the unweighted model matrices at model construction, and `updateA!` applied the weights only to blocks stored densely.
+  Consequently, weighted `LinearMixedModel`s with such terms were fit to the wrong objective.
+  For `GeneralizedLinearMixedModel`s with such terms, the working weights were ignored in these blocks when they were stored sparsely; when they were stored densely (e.g. for fully crossed grouping factors), the blocks were corrected at the first reweighting, but a model with prior weights could fail at construction with a `PosDefException`.
+  Sparse storage of these blocks, and hence the effect on `GeneralizedLinearMixedModel`s, has become more common since the default `densethreshold` was raised from 0.1 to 0.25 in v5.12.0.[#926]
+  For fully crossed designs, e.g. `(1 + x | subj) + (1 | item)` where every subject sees every item, these blocks have no zeros and are stored densely, unless `densethreshold = 1`.
+  Fits of `Bernoulli` and `Binomial` GLMMs without prior weights for such designs are therefore unaffected.
+  A `Binomial` GLMM with the numbers of trials as prior weights could fail at construction with a `PosDefException`; if it was constructed, its fit was also unaffected.
+  Partially crossed designs in which the levels co-occur rarely enough for the blocks to be stored sparsely are affected as described above.
+  Models with a single random-effects term, with only scalar random-effects terms, and unweighted `LinearMixedModel`s are not affected.[#947]
+  This bug was introduced in v2.0.0 with the rewrite of the random-effects terms for StatsModels 0.6 ("Terms 2.0"); MixedModels v1.x applied the weights to these blocks.[#181]
+- The positions of the observations in the nonzeros of sparse blocks of `A`, which `updateA!` uses to avoid searching for them, are now also cached for blocks pairing vector-valued random-effects terms, as they already were for pairs of scalar terms since v5.14.4.[#939]
+  The internal field `Anzidx` of `LinearMixedModel` now holds `P` positions per observation (4 bytes each) for such a block, where `P` is the number of columns of the second term's block.
+  `updateA!` remains free of allocations proportional to the number of observations.
+  Because `updateA!` is evaluated at every PIRLS iteration, this mostly benefits `GeneralizedLinearMixedModel`s: for a `Bernoulli` model with 50,000 observations and `(1 + x | g) + (1 | h)` with 2000 and 100 levels, `updateA!` takes 0.9 ms instead of 2.7 ms without the cache and the fit 9.9 s instead of 12.4 s.[#947]
+- A `PosDefException` at the default initial parameter vector of a `GeneralizedLinearMixedModel` now always leads to the fallback to very small initial variances.
+  Previously, the constructor factorized the cross-product matrix once more, with the prior weights instead of the working weights, before the evaluation that triggers the fallback, so that a failure there was thrown instead.[#796]
+
+MixedModels v5.15.2 Release Notes
+================================
+- The covariance parameters `θ` of a fitted `GeneralizedLinearMixedModel` are now the rectified ones, i.e. with non-negative diagonal elements of `λ`, as for a `LinearMixedModel`.
+  Previously, `λ` was rectified after the optimization but `m.θ` and `m.optsum.final` kept the values from the optimizer, which could have negative diagonal elements, and these were then restored in `λ`.
+  The fitted model, e.g. the deviance and the variance components, is unchanged.[#946]
+
+MixedModels v5.15.1 Release Notes
+================================
+- Profiling no longer aborts when ζ is not monotone in a fixed-effects coefficient, e.g. when the warm-started conditional fits jump between local optima of a multimodal objective.
+  Same as with the variance components, the splines for that coefficient are simply skipped with a warning and `confint` reports `NaN` limits for it.[#945]
 
 MixedModels v5.15.0 Release Notes
 ================================
@@ -799,6 +842,7 @@ Package dependencies
 * Dependencies on `Arrow` [#382], `DataAPI` [#384], and `PooledArrays` have been added.
 
 <!--- generated by NEWS-update.jl: -->
+[#181]: https://github.com/JuliaStats/MixedModels.jl/issues/181
 [#309]: https://github.com/JuliaStats/MixedModels.jl/issues/309
 [#339]: https://github.com/JuliaStats/MixedModels.jl/issues/339
 [#380]: https://github.com/JuliaStats/MixedModels.jl/issues/380
@@ -910,6 +954,7 @@ Package dependencies
 [#791]: https://github.com/JuliaStats/MixedModels.jl/issues/791
 [#792]: https://github.com/JuliaStats/MixedModels.jl/issues/792
 [#795]: https://github.com/JuliaStats/MixedModels.jl/issues/795
+[#796]: https://github.com/JuliaStats/MixedModels.jl/issues/796
 [#799]: https://github.com/JuliaStats/MixedModels.jl/issues/799
 [#801]: https://github.com/JuliaStats/MixedModels.jl/issues/801
 [#802]: https://github.com/JuliaStats/MixedModels.jl/issues/802
@@ -977,3 +1022,9 @@ Package dependencies
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
 [#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940
+[#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
+[#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
+[#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
+[#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
+[#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
+[#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950

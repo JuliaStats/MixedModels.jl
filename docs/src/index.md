@@ -18,7 +18,7 @@ Here is a short example of how to fit a linear mixed-effects modeling using the 
 
 ```@example Index
 using DataFrames, MixedModels, MixedModelsDatasets  # load packages
-dyestuff = MixedModelsDatasets.dataset(:dyestuff);   # load dataset
+dyestuff = dataset(:dyestuff);   # load dataset
 
 lmod = lmm(@formula(yield ~ 1 + (1|batch)), dyestuff)   # fit the model!
 DisplayAs.Text(ans) # hide
@@ -29,7 +29,7 @@ A quick example of generalized linear model using the `verbagg` dataset:
 
 ```@example Index
 using DataFrames, MixedModels               # load packages
-verbagg = MixedModelsDatasets.dataset(:verbagg);    # load dataset
+verbagg = dataset(:verbagg);    # load dataset
 
 frm = @formula(r2 ~ 1 + anger + gender + btype + situ + mode + (1|subj) + (1|item));
 bernmod = glmm(frm, verbagg, Bernoulli())   # fit the model!

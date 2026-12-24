@@ -56,12 +56,13 @@ function simulate!(
 
     _simulate!(rng, y, η, m, β, σ, θ, m.resp)
 
-    # `unfit!` discards everything that says how the model was fit, but a non-`nothing`
+    # `_unfit_optsum!` discards everything that says how the model was fit, but a non-`nothing`
     # ϕ tells `refit!` that ϕ is to be estimated jointly with β and θ (`fast=false`).
     # Otherwise, `refit!(simulate!(m))` and hence `parametricbootstrap` would use a
     # different estimator of ϕ than the original fit did.
     ϕ = m.ϕ[]
-    unfit!(m)
+    # the check of the initial values in `unfit!` is left to `refit!`
+    _unfit_optsum!(m)
     m.ϕ[] = ϕ
     return m
 end

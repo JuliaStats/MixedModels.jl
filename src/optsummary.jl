@@ -49,7 +49,10 @@ Similarly, the list of applicable optimization parameters can be inspected with 
 
 ## Backend-specific fields
 * `ftol_rel`: as in NLopt, not used in PRIMA
-* `ftol_abs`: as in NLopt, not used in PRIMA
+* `ftol_abs`: as in NLopt, not used in PRIMA.
+   For gradient-based NLopt optimizers (`:LD_*`), the objective seen by the optimizer is
+   divided by the number of observations (see `ssqdenom`), so `ftol_abs` applies to the
+   objective per observation.
 * `xtol_rel`: as in NLopt, not used in PRIMA
 * `xtol_abs`: as in NLopt, not used in PRIMA
 * `initial_step`: as in NLopt, not used in PRIMA
