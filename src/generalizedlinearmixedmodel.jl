@@ -326,6 +326,12 @@ function StatsAPI.fit!(
     )
 
     if !isempty(init_from_lmm)
+        # fit the LMM to the working response and weights at u = 0, not to those at the
+        # conditional modes at the initial θ, which `_initial_pirls!` leaves behind
+        foreach(u -> fill!(u, zero(T)), m.u)
+        updateη!(m)
+        GLM.wrkresp!(lm.y, m.resp)
+        reweight!(lm, m.resp.wrkwt)
         fit!(lm; progress)
         :θ in init_from_lmm && copyto!(θ, lm.θ)
         :β in init_from_lmm && copyto!(β, lm.β)

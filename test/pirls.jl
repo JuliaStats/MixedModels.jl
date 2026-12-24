@@ -4,6 +4,7 @@ using MixedModels
 using PooledArrays
 using SparseArrays: SparseMatrixCSC
 using StableRNGs
+using Suppressor
 using Tables
 using Test
 
@@ -470,8 +471,12 @@ end
         first(gfms[:cbpp]), cbpp, Binomial(); weights=float(cbpp.hsz)
     )
     nθ = length(gm0.θ)
-    # the θ of the LMM that `init_from_lmm` fits
-    lm = fit!(deepcopy(gm0.LMM); progress=false)
+    # the LMM that `init_from_lmm` fits uses the working response and weights at u = 0,
+    # not those at the conditional modes, which the constructor leaves behind
+    gmu0 = deepcopy(gm0)
+    foreach(u -> fill!(u, 0), gmu0.u)
+    MixedModels.deviance!(gmu0)
+    lm = fit!(gmu0.LMM; progress=false)
     for fast in (true, false)
         gm = fit!(deepcopy(gm0); fast, progress=false, init_from_lmm=[:θ])
         @test last(first(gm.optsum.fitlog).θ, nθ) ≈ lm.θ
@@ -484,6 +489,32 @@ end
     end
     gm = fit!(deepcopy(gm0); fast=false, progress=false, init_from_lmm=[:β])
     @test first(first(gm.optsum.fitlog).θ, length(lm.β)) ≈ lm.β
+
+    # data from a 2020-04-22 message by Ben Goldstein to R-SIG-Mixed-Models, cf. #750:
+    # the β of an LMM fit at the conditional modes is too small to start from
+    goldstein = (;
+        group=repeat(string.('A':'J'); outer=10),
+        y=[
+            83, 3, 8, 78, 901, 21, 4, 1, 1, 39,
+            82, 3, 2, 82, 874, 18, 5, 1, 3, 50,
+            87, 7, 3, 67, 914, 18, 0, 1, 1, 38,
+            86, 13, 5, 65, 913, 13, 2, 0, 0, 48,
+            90, 5, 5, 71, 886, 19, 3, 0, 2, 32,
+            96, 1, 1, 87, 860, 21, 3, 0, 1, 54,
+            83, 2, 4, 70, 874, 19, 5, 0, 4, 36,
+            100, 11, 3, 71, 950, 21, 6, 0, 1, 40,
+            89, 5, 5, 73, 859, 29, 3, 0, 2, 38,
+            78, 13, 6, 100, 852, 24, 5, 0, 1, 39,
+        ],
+    )
+    for init_from_lmm in ([:β], [:β, :θ])
+        gm = GeneralizedLinearMixedModel(@formula(y ~ 1 + (1 | group)), goldstein, Poisson())
+        βglm = only(gm.β)
+        @suppress fit!(gm; progress=false, init_from_lmm)
+        @test first(gm.optsum.initial) ≈ βglm rtol = 1e-4
+        # there are several local optima, so only check that the fit has improved
+        @test deviance(gm) < 190
+    end
 end
 
 @testset "GLMM storage keywords" begin
