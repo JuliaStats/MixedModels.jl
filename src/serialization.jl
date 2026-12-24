@@ -20,6 +20,11 @@ is restored as follows:
   the objective was actually computed or replaced by `finitial` after a failed
   evaluation (see [`OptSummary`](@ref)). Every entry from such a file is restored with
   `status` `:unknown`.
+
+# Files saved with another optimization backend
+
+The `backend` is restored, too, so the package that provides it, e.g. PRIMA.jl, must be
+loaded before the restored model can be refit.  There is a warning if it is not available.
 """
 function restoreoptsum!(m::MixedModel, filename; kwargs...)
     return open(filename, "r") do io
@@ -119,25 +124,33 @@ function restoreoptsum!(ops::OptSummary{T}, dict::AbstractDict) where {T}
         warn_old_version = false
     end
 
-    for fld in (:feval, :finitial, :fmin, :ftol_rel, :ftol_abs, :maxfeval, :nAGQ, :REML)
+    for fld in
+        (:feval, :finitial, :fmin, :ftol_rel, :ftol_abs, :maxfeval, :maxtime, :nAGQ, :REML)
         setproperty!(ops, fld, dict[string(fld)])
     end
     ops.initial_step = convert(Vector{T}, dict["initial_step"])
     ops.xtol_rel = T(dict["xtol_rel"])
+    ops.xtol_abs = convert(Vector{T}, dict["xtol_abs"])
     copyto!(ops.initial, dict["initial"])
     copyto!(ops.final, dict["final"])
     ops.optimizer = Symbol(dict["optimizer"])
+    ops.backend = Symbol(get(dict, "backend", ops.backend))
+    ops.backend in OPTIMIZATION_BACKENDS ||
+        @warn "The optimization backend :$(ops.backend) is not available. Load the package that provides it before refitting the model or displaying its optsum."
     ops.returnvalue = Symbol(dict["returnvalue"])
     ops.gradient = Symbol(get(dict, "gradient", ops.gradient))
     # compatibility with fits saved before the introduction of various extensions
     for prop in (
         :xtol_zero_abs,
         :ftol_zero_abs,
+        :rhobeg,
+        :rhoend,
         :pirls_maxiter,
         :pirls_ftol_rel,
         :pirls_ftol_abs,
         :pirls_maxhalfstep,
         :gradient_sparse_density,
+        :fast,
     )
         fallback = getproperty(ops, prop)
         setproperty!(ops, prop, get(dict, string(prop), fallback))
