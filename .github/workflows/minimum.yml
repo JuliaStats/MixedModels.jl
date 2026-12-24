@@ -23,10 +23,11 @@ jobs:
         julia-version: [min]
         # Only 5 macOS jobs can run concurrently, so for stacked PRs we only test on macOS
         # at the bottom (based on main) and the top of the stack.
+        # NB: github.base_ref is the base of the whole stack, not of the individual PR.
         os: >-
           ${{ fromJSON((
             github.event_name != 'pull_request'
-            || github.base_ref == 'main'
+            || github.event.pull_request.base.ref == 'main'
             || github.event.pull_request.stack.position == github.event.pull_request.stack.size
             ) && '["ubuntu-22.04", "macos-15", "windows-2022"]' || '["ubuntu-22.04", "windows-2022"]') }}
     steps:
