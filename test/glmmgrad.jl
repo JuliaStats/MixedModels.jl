@@ -9,8 +9,8 @@ using StableRNGs
 using Test
 
 using MixedModels:
-    GradientWorkspace, _accumgradient!, _linkderivs!, _releverage!, _solveLLt!, dataset,
-    nlevs
+    GradientWorkspace, ModeWorkspace, _accumgradient!, _linkderivs!, _releverage!,
+    _solveLLt!, _solveobs!, dataset, nlevs, pirls!
 
 include("modelcache.jl")
 
@@ -140,4 +140,36 @@ end
     v = sinpi.(range(0, 3; length=last(stops)))
     @test _solveLLt!(copy(v), m, blocks) ≈ M \ v
     @test _solveLLt!(v[1:q], m, blocks[1:(end - 1)]) ≈ M[1:q, 1:q] \ v[1:q]
+end
+
+# the dense [ZΛ]' or [ZΛ X]' without weights
+function denseZΛXt(m::GeneralizedLinearMixedModel, fast::Bool)
+    ZΛ = reduce(hcat, [Matrix(rt) * kron(I(nlevs(rt)), rt.λ) for rt in m.LMM.reterms])
+    return (fast ? hcat(ZΛ, MixedModels.fullrankx(m)) : ZΛ)'
+end
+
+@testset "solves with the observed information: $label, fast=$fast" for (label, (f, tbl)) in
+                                                                        designs,
+    fast in (true, false)
+
+    m = designmodel(f, tbl, GLM.ProbitLink())
+    pirls!(MixedModels.setθ!(m, testθ(m.LMM)), true)
+    w = ModeWorkspace(m; fast)
+    _linkderivs!(w.score, w.dlogw, w.wobs, m.resp)
+    ZΛXt = denseZΛXt(m, fast)
+    nu = sum(length, m.u)
+    H = ZΛXt * Diagonal(w.wobs) * ZΛXt' + Diagonal(axes(ZΛXt, 1) .≤ nu)
+    v = sinpi.(range(0, 3; length=size(H, 1)))
+    copyto!(w.rhs, v)
+    normsq, posdef = _solveobs!(w, m)
+    @test posdef
+    @test w.x ≈ H \ v rtol = 1e-8
+    @test normsq ≈ dot(v, H \ v) rtol = 1e-8
+
+    # negative curvature is detected and the result is a direction of descent
+    fill!(w.wobs, -1e6)
+    copyto!(w.rhs, v)
+    _, posdef = _solveobs!(w, m)
+    @test !posdef
+    @test dot(w.x, v) > 0
 end

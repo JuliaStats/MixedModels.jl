@@ -272,3 +272,129 @@ function _Ldiag(m::LinearMixedModel, i::Int, n::Int)
     Lii = m.L[kp1choose2(i)]
     return i ≤ length(m.reterms) ? _lowertri(Lii) : LowerTriangular(view(Lii, 1:n, 1:n))
 end
+
+#####
+##### conditional modes
+#####
+
+"""
+    ModeWorkspace(m::GeneralizedLinearMixedModel; fast=false)
+
+Preallocated storage for solving the stationarity condition of the conditional modes of the
+random effects of `m` or, if `fast` is `true`, jointly of the random and fixed effects.
+
+Coefficient vectors, i.e. `x` to `z`, are stored as a single vector, indexed by `blocks`.
+"""
+struct ModeWorkspace{T<:AbstractFloat}
+    fast::Bool
+    blocks::Vector{UnitRange{Int}}  # random-effects terms and, if fast, the fixed effects
+    score::Vector{T}                # see `_linkderivs!`
+    dlogw::Vector{T}
+    wobs::Vector{T}
+    e::Vector{T}                    # scratch on the scale of the linear predictor
+    b::Vector{Matrix{T}}            # scratch: random effects on the original scale
+    x::Vector{T}                    # solution
+    rhs::Vector{T}                  # right-hand side, overwritten with the residual
+    p::Vector{T}                    # search direction
+    Hp::Vector{T}
+    z::Vector{T}                    # preconditioned residual
+end
+
+function ModeWorkspace(m::GeneralizedLinearMixedModel{T}; fast::Bool=false) where {T}
+    lens = length.(m.u)
+    fast && push!(lens, length(m.β))
+    stops = cumsum(lens)
+    blocks = [(s - l + 1):s for (s, l) in zip(stops, lens)]
+    nvec() = zeros(T, length(m.η))
+    qvec() = zeros(T, last(stops))
+    return ModeWorkspace{T}(
+        fast, blocks, nvec(), nvec(), nvec(), nvec(), similar.(m.b),
+        qvec(), qvec(), qvec(), qvec(), qvec(),
+    )
+end
+
+# overwrite v with [ZΛ]'e or, for fast=true, with [ZΛ X]'e
+function _mulZΛXt!(
+    v::Vector{T}, w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}, e::Vector{T}
+) where {T}
+    reterms = m.LMM.reterms
+    for (b, rt) in enumerate(reterms)
+        vb = reshape(view(v, w.blocks[b]), _kdim(rt), :)
+        lmul!(rt.λ', _mulZt!(fill!(vb, zero(T)), rt, e))
+    end
+    w.fast && mul!(view(v, last(w.blocks)), fullrankx(m)', e)
+    return v
+end
+
+# accumulate Z'e, with the unweighted Z, into v
+function _mulZt!(v::AbstractMatrix{T}, rt::ReMat{T,K}, e::Vector{T}) where {T,K}
+    z = rt.z
+    @inbounds for (i, l) in enumerate(rt.refs)
+        for a in 1:K
+            v[a, l] = muladd(z[a, i], e[i], v[a, l])
+        end
+    end
+    return v
+end
+
+# overwrite e with [ZΛ]v or, for fast=true, with [ZΛ X]v
+function _mulZΛX!(
+    e::Vector{T}, w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}, v::Vector{T}
+) where {T}
+    fill!(e, zero(T))
+    for (b, rt) in enumerate(m.LMM.reterms)
+        bb = lmul!(rt.λ, copyto!(w.b[b], view(v, w.blocks[b])))
+        mul!(e, rt, bb, one(T), one(T))
+    end
+    w.fast && mul!(e, fullrankx(m), view(v, last(w.blocks)), one(T), one(T))
+    return e
+end
+
+"""
+    _solveobs!(w::ModeWorkspace, m::GeneralizedLinearMixedModel; maxiter=100)
+
+Solve `H x = w.rhs` for `w.x`, where `H = Λ'Z'W₀ZΛ + I` for the observed information weights
+`W₀` or, if `w.fast`, the corresponding matrix for `[ZΛ X]`.  `w.rhs` is overwritten.
+
+Return the squared `H`-norm of the solution and whether `H` was found to be positive
+definite.  If not, `w.x` holds the last iterate, a direction of descent for `w.rhs` equal
+to minus a gradient.
+
+The observed information weights can be negative, so `H` cannot be factored in the same way
+as the matrix `LL'`, which uses the expected information.  Instead, this uses conjugate
+gradients with `LL'` as the preconditioner.  For the canonical link `H` is `LL'`, if `L` is
+up to date, and the solution is exact after one iteration.
+"""
+function _solveobs!(
+    w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}; maxiter::Integer=100
+) where {T}
+    (; blocks, x, rhs, p, Hp, z, e) = w
+    lmm = m.LMM
+    nu = last(blocks[length(m.u)])      # number of (spherical) random effects
+    fill!(x, zero(T))
+    _solveLLt!(copyto!(z, rhs), lmm, blocks)
+    copyto!(p, z)
+    ρ = dot(rhs, z)
+    tol = ρ * eps(T)^(4//3)
+    xHx = zero(T)
+    for iter in 1:maxiter
+        ρ > tol || break
+        _mulZΛX!(e, w, m, p)
+        e .*= w.wobs
+        _mulZΛXt!(Hp, w, m, e)
+        @views Hp[1:nu] .+= p[1:nu]
+        pHp = dot(p, Hp)
+        if !(pHp > zero(T))
+            isone(iter) && copyto!(x, p)
+            return xHx, false
+        end
+        α = ρ / pHp
+        xHx += α * ρ
+        axpy!(α, p, x)
+        axpy!(-α, Hp, rhs)
+        _solveLLt!(copyto!(z, rhs), lmm, blocks)
+        ρ₀, ρ = ρ, dot(rhs, z)
+        axpby!(one(T), z, ρ / ρ₀, p)
+    end
+    return xHx, true
+end

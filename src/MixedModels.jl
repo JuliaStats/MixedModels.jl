@@ -16,7 +16,8 @@ using JSON: JSON
 using LinearAlgebra: LinearAlgebra, Adjoint, BLAS, BlasFloat, ColumnNorm
 using LinearAlgebra: Diagonal, Hermitian, HermOrSym, I, LAPACK, LowerTriangular
 using LinearAlgebra: PosDefException, SVD, SymTridiagonal, Symmetric
-using LinearAlgebra: UpperTriangular, cholesky!, cond, diag, diagind, dot, eigen, isdiag
+using LinearAlgebra:
+    UpperTriangular, axpby!, axpy!, cholesky!, cond, diag, diagind, dot, eigen, isdiag
 using LinearAlgebra: inv!, ldiv!, lmul!, logdet, mul!, norm, normalize, normalize!, qr
 using LinearAlgebra: rank, rdiv!, rmul!, svd, transpose!, tril!
 using Markdown: Markdown
