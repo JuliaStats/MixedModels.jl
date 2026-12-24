@@ -31,7 +31,26 @@ objective_gradient!(g, fm2copy, [1.0, 0.0, 1.0])
 g
 ```
 
-The analytic gradient is not available for generalized linear mixed models.
+### Generalized linear mixed models
+
+For a [`GeneralizedLinearMixedModel`](@ref), `objective_gradient!` evaluates the gradient of the Laplace approximation to the deviance.
+As in [`fit!`](@ref), the keyword argument `fast` determines the parameters: $[\beta; \theta]$ for `fast=false`, the default, and $\theta$ for `fast=true`.
+
+```@example Derivatives
+gm = glmm(@formula(use ~ 1 + age + urban + (1 + urban | dist)), dataset(:contra), Bernoulli();
+          progress=false)
+g = zeros(length(gm.β) + length(gm.θ))
+objective_gradient!(g, gm)
+```
+```@example Derivatives
+g
+```
+
+The conditional modes of the random effects depend on the parameters, and the gradient takes this into account.
+It is more sensitive than the objective to errors in the conditional modes, so they are first refined by Newton's method, starting from the result of [`pirls!`](@ref).
+The returned value can therefore differ slightly from the [`deviance`](@ref) of the fitted model, in particular for non-canonical links.
+
+The gradient is not available for adaptive Gauss-Hermite quadrature (`nAGQ > 1`).
 
 ## Automatic and finite differentiation
 

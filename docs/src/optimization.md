@@ -322,7 +322,21 @@ The values stored in `fitlog`, the progress display and the final objective rema
 
 Profiling (see [`profile`](@ref)) does not evaluate gradients, so profiling a model that was fit with a gradient-based optimizer falls back to a derivative-free optimizer (`:LN_BOBYQA`) for the constrained optimizations.
 
-Gradient-based optimizers are not supported for generalized linear mixed models: an analytic gradient is currently only available for linear mixed models.
+Gradient-based optimizers can also be used for generalized linear mixed models fit by the Laplace approximation, i.e. with the default `nAGQ=1`; only `gradient=:analytic` is supported.
+```@example Optimization
+contra = dataset(:contra)
+contrafm = @formula(use ~ 1 + age + abs2(age) + urban + livch + (1 | urban & dist))
+gm = fit(MixedModel, contrafm, contra, Bernoulli(); progress=false)
+gmlbfgs = fit(MixedModel, contrafm, contra, Bernoulli();
+              optimizer=:LD_LBFGS, progress=false)
+(; newuoa=gm.optsum.feval, lbfgs=gmlbfgs.optsum.feval)
+```
+```@example Optimization
+deviance(gmlbfgs) - deviance(gm)
+```
+They are most useful with `fast=false`, the default, where the fixed-effects parameters are part of the nonlinear optimization and there are thus more parameters than for `fast=true`.
+In that case, the optimizer works with the fixed-effects parameters relative to the size (root mean square) of the corresponding columns of the model matrix, because gradient-based optimizers are sensitive to the scaling of the parameters.
+The values in `fitlog` and the estimates are on the usual scale.
 
 ### Convergence to singular covariance matrices
 

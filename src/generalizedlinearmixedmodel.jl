@@ -272,6 +272,9 @@ and it may not be shown at all for models that are optimized quickly.
 
 If `verbose` is `true`, then both the intermediate results of both the nonlinear optimization and PIRLS are also displayed on standard output.
 
+The gradient-based optimizers of the NLopt backend, e.g. `optimizer=:LD_LBFGS`, use the analytic
+gradient from [`objective_gradient!`](@ref) and are available for `nAGQ=1` only.
+
 By default, the starting values for model fitting are taken from a (non mixed,
 i.e. marginal ) GLM fit. Experience with larger datasets (many thousands of
 observations and/or hundreds of levels of the grouping variables) has suggested
