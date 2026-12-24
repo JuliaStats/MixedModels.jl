@@ -66,7 +66,8 @@ const GRAD_STATIC_ROWS = 32
 const GRAD_SPARSE_DENSITY = 0.03
 
 """
-    GradientWorkspace(m::LinearMixedModel; sparse_density=m.optsum.gradient_sparse_density)
+    GradientWorkspace(m::LinearMixedModel; sparse_density=m.optsum.gradient_sparse_density,
+                      store_scalar=false)
 
 Preallocated storage for evaluating the gradient of the objective of `m`.
 
@@ -94,6 +95,10 @@ gradient beyond rounding.  The best value depends on the number of BLAS threads 
 whether the dense diagonal block of `L⁻¹` for the second term fits in cache; the default
 of 0.03 is conservative for large diagonal blocks and multithreaded
 BLAS.
+
+If `store_scalar` is `true`, the entries of `S` for pairs of scalar terms with a sparse `A`
+block are also stored in a `SparseMatrixCSC` buffer, so that after a gradient evaluation
+every block of `S` is available on the pattern of the corresponding block of `A`.
 """
 struct GradientWorkspace{T<:AbstractFloat}
     X::Matrix{AbstractMatrix{T}}   # lower blocks of L⁻¹; upper cells are 0×0 placeholders
@@ -273,7 +278,9 @@ function _sparserhsok(
 end
 
 function GradientWorkspace(
-    m::LinearMixedModel{T}; sparse_density::Real=m.optsum.gradient_sparse_density
+    m::LinearMixedModel{T};
+    sparse_density::Real=m.optsum.gradient_sparse_density,
+    store_scalar::Bool=false,
 ) where {T}
     0 ≤ sparse_density ≤ 1 ||
         throw(ArgumentError("sparse_density must be in [0, 1], got $sparse_density"))
@@ -329,7 +336,11 @@ function GradientWorkspace(
         for r in (b + 1):k
             Arb = A[block(r, b)]
             path[r, b] = _pairpath(Arb, X, reterms, r, b, sparse_density)
-            # the scalar paths accumulate entries of S directly, with no buffer
+            # the scalar paths accumulate entries of S directly, with no buffer unless
+            # the entries are requested
+            if store_scalar && path[r, b] in (:scalar, :scalar3)
+                S[r, b] = _patternmirror(_cscmat(Arb))
+            end
             if path[r, b] === :scalar3
                 # the BLAS-3 kernel needs a q_r × GRAD_PANEL scratch
                 maxheavy = max(maxheavy, size(Arb, 1))
@@ -1516,6 +1527,24 @@ function _crossacc_blas3!(Pp::Matrix{T}, A::SparseMatrixCSC{T},
     return acc
 end
 
+# as `_crossacc_blas3!`, but accumulate the entries of Xᵣᵣᵀ Xᵣᵦ on the pattern of Sp into Sp
+function _selacc_blas3!(Sp::SparseMatrixCSC{T}, Pp::Matrix{T},
+    Xrr::Union{Matrix{T},TriangularRFP{T}}, Xrb::Matrix{T}) where {T}
+    rv = rowvals(Sp)
+    nz = nonzeros(Sp)
+    qr = size(Xrr, 2)
+    for cols in Iterators.partition(axes(Xrb, 2), size(Pp, 2))
+        Pv = view(Pp, 1:qr, 1:length(cols))
+        _trmulT!(Pv, Xrr, view(Xrb, :, cols))
+        @inbounds for (j, v) in enumerate(cols)
+            for idx in nzrange(Sp, v)
+                nz[idx] += Pv[rv[idx], j]
+            end
+        end
+    end
+    return Sp
+end
+
 # off-diagonal pair (r, b) between two scalar terms with sparse A[r,b] and dense X
 # blocks: only the entries of S on the sparsity pattern of A are evaluated, the heavy
 # s = r term optionally by the BLAS-3 kernel (path `:scalar3`)
@@ -1526,6 +1555,23 @@ function _scalarpair!(w::GradientWorkspace{T}, m::LinearMixedModel{T}, r::Int, b
     X = w.X
     Arb = _cscmat(A[block(r, b)])
     Xrb = X[r, b]::Matrix{T}
+    Srb = w.S[r, b]
+    if isa(Srb, SparseMatrixCSC{T})     # not a placeholder, see `store_scalar`
+        fill!(nonzeros(Srb), zero(T))
+        if blas3
+            _selacc_blas3!(Srb, w.Ppanel, X[r, r], Xrb)
+        else
+            _selacc!(Srb, X[r, r], Xrb)
+        end
+        for s in (r + 1):kre
+            _selacc!(Srb, X[s, r], X[s, b])
+        end
+        _selaccxy!(Srb, X[kre + 1, r]::Matrix{T}, X[kre + 1, b]::Matrix{T}, wx, wy)
+        acc = dot(nonzeros(Arb), nonzeros(Srb))
+        w.G[b][1, 1] += T(only(reterms[r].λ)) * acc
+        w.G[r][1, 1] += T(only(reterms[b].λ)) * acc
+        return w
+    end
     acc = if blas3
         _crossacc_blas3!(w.Ppanel, Arb, X[r, r], Xrb)
     else
