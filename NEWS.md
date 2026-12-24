@@ -1,3 +1,12 @@
+Unreleased
+================================
+- The analytic gradient is now also available for `GeneralizedLinearMixedModel`s fit by the Laplace approximation (`nAGQ=1`).
+  `objective_gradient!` has new methods, whose `fast` keyword argument determines whether the gradient is with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`).
+- The gradient-based NLopt optimizers `:LD_LBFGS`, `:LD_MMA` and `:LD_SLSQP` can now be used to fit `GeneralizedLinearMixedModel`s with `nAGQ=1`, e.g. `fit(MixedModel, form, data, Bernoulli(); optimizer=:LD_LBFGS)`.
+  Previously, they threw an error.
+  With `fast=false`, the fixed-effects parameters are scaled internally for these optimizers.
+  The default optimizer is unchanged.
+
 MixedModels v5.15.3 Release Notes
 ================================
 - Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
