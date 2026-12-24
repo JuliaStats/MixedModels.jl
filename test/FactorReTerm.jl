@@ -152,6 +152,105 @@ end
     @test m.A[sparseblocks] ≈ m2.A[sparseblocks]
 end
 
+@testset "weighted vector-valued ReMat products (#947)" begin
+    rng = MersenneTwister(947)
+    n = 600
+    h = repeat(string.('a':'f'); inner=100)
+    tbl = (;
+        y=randn(rng, n),
+        x=randn(rng, n),
+        g=[string(hh, (i - 1) ÷ 10) for (i, hh) in enumerate(h)], # nested in h
+        k=string.(rand(rng, 1:15, n)),                            # crossed with g
+        h,
+    )
+    wts = 10 .* rand(rng, n)
+    # every block of A between random-effects terms must equal Z'WZ
+    function Ablockerr(m, w)
+        Z = [sparse(Matrix(trm)) for trm in m.reterms]
+        W = Diagonal(w)
+        ind = 1
+        err = 0.0
+        for i in eachindex(Z), j in 1:i
+            err = max(err, maximum(abs, Matrix(m.A[ind]) - Z[i]' * W * Z[j]))
+            ind += 1
+        end
+        return err
+    end
+    forms = (
+        @formula(y ~ 1 + x + (1 + x | g) + (1 | h)),
+        @formula(y ~ 1 + x + (1 | g) + (1 + x | h)),
+        @formula(y ~ 1 + x + (1 + x | g) + (1 + x | h)),
+        @formula(y ~ 1 + x + (1 + x | g) + (1 + x | k)),
+    )
+    for f in forms, densethreshold in (0.0, 0.25, 1.0)
+        m = LMM(f, tbl; weights=wts, densethreshold)
+        @test Ablockerr(m, wts) < 1e-10
+        for blk in m.A
+            blk isa SparseMatrixCSC && fill!(nonzeros(blk), NaN)
+            blk isa Matrix && fill!(blk, NaN)
+        end
+        MixedModels.updateA!(m)
+        @test Ablockerr(m, wts) < 1e-10
+        wts2 = rand(rng, n) .+ 0.5
+        MixedModels.reweight!(m, wts2)
+        @test Ablockerr(m, wts2) < 1e-10
+        @test all(m.A .≈ LMM(f, tbl; weights=wts2, densethreshold).A)
+    end
+
+    # the general sparse product requires the nonzero pattern of A'B
+    _, Xs = modelcols(apply_schema(forms[4], schema(tbl), LMM), tbl)
+    A, B = Xs[2], Xs[3]
+    MixedModels.reweight!(A, sqrt.(wts))
+    MixedModels.reweight!(B, sqrt.(wts))
+    C = MixedModels._crossprod(A, B, 1.0).cscmat
+    @test C ≈ sparse(Matrix(A))' * Diagonal(wts) * sparse(Matrix(B))
+    I, J, V = findnz(C)
+    Cmissing = sparse(I[2:end], J[2:end], V[2:end], size(C)...)
+    @test_throws ArgumentError mul!(Cmissing, A', B)
+    @test_throws DimensionMismatch mul!(C[:, 2:end], A', B)
+
+    # cached positions of the observations in the nonzeros give the same results
+    allocs(f, args...) = @allocated f(args...)
+    for (A, B) in ((A, B), (B, A))
+        P = size(B.wtz, 1)
+        C = MixedModels._crossprod(A, B, 1.0).cscmat
+        nzidx = MixedModels._nzindex(C, A, B)
+        @test nzidx isa Vector{Int32}
+        @test length(nzidx) == P * n
+        Cref = mul!(copy(C), A', B)
+        fill!(nonzeros(C), NaN)
+        @test MixedModels._mul_nzindex!(C, A', B, nzidx) === C
+        @test nonzeros(C) == nonzeros(Cref)   # same summation order, so exact
+        @test iszero(allocs(MixedModels._mul_nzindex!, C, A', B, nzidx))
+        @test iszero(allocs(mul!, C, A', B))
+        @test_throws ArgumentError MixedModels._nzindex(Cmissing, A, B)
+        @test_throws DimensionMismatch MixedModels._mul_nzindex!(C, A', B, nzidx[2:end])
+        Cmissing = permutedims(Cmissing)    # for the other order in the next iteration
+    end
+
+    # updateA! uses the cached positions for sparse blocks of vector-valued terms
+    for f in forms
+        m = LMM(f, tbl; weights=wts, densethreshold=1.0)   # keep all blocks sparse
+        sparseblocks = findall(blk -> blk isa SparseMatrixCSC, m.A)
+        @test !isempty(sparseblocks)
+        @test all(!isempty, m.Anzidx[sparseblocks])
+        A0 = deepcopy(m.A)
+        foreach(blk -> fill!(nonzeros(blk), NaN), m.A[sparseblocks])
+        MixedModels.updateA!(m)
+        @test all(nonzeros.(m.A[sparseblocks]) .== nonzeros.(A0[sparseblocks]))
+        @test allocs(MixedModels.updateA!, m) < 1000
+    end
+
+    # weighted GLMM: wrong products in A gave a PosDefException
+    tblb = merge(tbl, (; yb=tbl.y .> 0))
+    gm = fit(
+        MixedModel, @formula(yb ~ 1 + x + (1 + x | g) + (1 | h)), tblb, Bernoulli();
+        weights=wts, progress=false,
+    )
+    @test isfinite(objective(gm))
+    @test Ablockerr(gm.LMM, gm.resp.wrkwt) < 1e-10
+end
+
 @testset "RandomEffectsTerm" begin
     slp = dataset("sleepstudy")
     contrasts = Dict{Symbol,Any}()

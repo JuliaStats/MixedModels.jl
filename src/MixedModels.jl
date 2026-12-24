@@ -290,11 +290,12 @@ const profilesigma = profileσ
         show(io, m)
         show(io, m.PCA.subj)
         show(io, m.rePCA)
-        fit(MixedModel,
+        glmm = fit(MixedModel,
             @formula(use ~ 1 + age + abs2(age) + urban + livch + (1 | urban & dist)),
             glmmdat,
             Bernoulli();
             progress)
+        show(io, glmm)
     end
 end
 # COV_EXCL_STOP

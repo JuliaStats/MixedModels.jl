@@ -390,8 +390,6 @@ function Base.:(*)(adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1}) where {T}
     end
 end
 
-Base.:(*)(adjA::Adjoint{T,<:ReMat{T}}, B::ReMat{T}) where {T} = adjA.parent.adjA * sparse(B)
-
 function Base.:(*)(adjA::Adjoint{T,<:FeMat{T}}, B::ReMat{T}) where {T}
     return mul!(Matrix{T}(undef, size(adjA.parent, 2), size(B, 2)), adjA, B)
 end
@@ -445,41 +443,106 @@ function LinearAlgebra.mul!(
     return C
 end
 
+"""
+    mul!(C::SparseMatrixCSC, adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P})
+
+Overwrite the nonzeros of `C` with those of the weighted cross-product `adjA * B` of two
+random-effects terms.
+
+`C` must have the sparsity pattern of `adjA * B`, i.e. a stored `S × P` block for each pair
+of levels that co-occur in an observation; an `ArgumentError` is thrown otherwise.
+
+# Extended help
+
+The position of each observation's contribution is found by a binary search in the
+corresponding columns of `C`. `updateA!` avoids the search by caching the positions; see
+[`_nzindex`](@ref) and [`_mul_nzindex!`](@ref), which accumulate the products in the same
+order and so give identical results.
+"""
 function LinearAlgebra.mul!(
-    C::SparseMatrixCSC{T}, adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1}
-) where {T}
+    C::SparseMatrixCSC{T}, adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P}
+) where {T,S,P}
     A = adjA.parent
-    m, n = size(B)
-    size(C, 1) == size(A, 2) && n == size(C, 2) && size(A, 1) == m ||
-        throw(DimensionMismatch)
+    _check_nzdims(C, A, B)
     Ar = A.refs
     Br = B.refs
     Az = A.wtz
     Bz = B.wtz
-    rv = rowvals(C)
     nz = fill!(nonzeros(C), zero(T))
-    # For each observation, binary-search column Br[k] of C for row Ar[k] and accumulate
-    # directly into the nonzeros. `updateA!` avoids the search by caching the positions;
-    # see `_nzindex` and `_mul_nzindex!`.
-    for k in 1:m       # iterate over rows of A and B
-        i = Ar[k]      # [i,j] are Cartesian indices in C - find and verify corresponding position K in rv and nz
-        j = Br[k]
-        coljlast = Int(C.colptr[j + 1] - 1)
-        K = searchsortedfirst(rv, i, Int(C.colptr[j]), coljlast, Base.Order.Forward)
-        if K ≤ coljlast && rv[K] == i
-            nz[K] = muladd(Az[k], Bz[k], nz[K])
-        else
-            throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+    @inbounds for k in eachindex(Ar)
+        for jj in 1:P
+            K = _nzpos(C, Ar[k], Br[k], jj, S, P)
+            _muladd_nzcol!(nz, K, Az, Bz, k, jj, Val(S))
         end
     end
     return C
 end
 
 """
-    _nzindex(C::SparseMatrixCSC, A::ReMat{T,1}, B::ReMat{T,1})
+    _check_nzdims(C::SparseMatrixCSC, A::ReMat, B::ReMat)
 
-Return a `Vector{Int32}` whose `k`'th element is the position in `nonzeros(C)` of the
-product for observation `k` in `A'B`, i.e. of `C[A.refs[k], B.refs[k]]`.
+Throw a `DimensionMismatch` unless `C` has the size of `A'B` and `A` and `B` have the same
+number of observations.
+"""
+function _check_nzdims(C::SparseMatrixCSC, A::ReMat, B::ReMat)
+    (size(C) == (size(A, 2), size(B, 2)) && length(B.refs) == length(A.refs)) ||
+        throw(DimensionMismatch("C must have size (size(A, 2), size(B, 2))"))
+    return nothing
+end
+
+"""
+    _nzpos(C::SparseMatrixCSC, i, j, jj, S, P)
+
+Return the position in `nonzeros(C)` of the first of the `S` rows for level `i` of `A` in
+column `jj` of the `P` columns for level `j` of `B`, where `C` has the sparsity pattern of
+`A'B` for random-effects terms `A` and `B` with `S` and `P` columns per level.
+
+These `S` rows are contiguous, so this one position locates all of them.
+An `ArgumentError` is thrown if `C` does not store them.
+"""
+@inline function _nzpos(
+    C::SparseMatrixCSC, i::Integer, j::Integer, jj::Integer, S::Integer, P::Integer
+)
+    rv = rowvals(C)
+    colptr = C.colptr
+    col = (j - 1) * P + jj
+    collast = Int(colptr[col + 1] - 1)
+    row = (i - 1) * S + 1
+    K = searchsortedfirst(rv, row, Int(colptr[col]), collast, Base.Order.Forward)
+    (K + S - 1 ≤ collast && rv[K] == row && rv[K + S - 1] == row + S - 1) ||
+        throw(ArgumentError("C does not have the nonzero pattern of A'B"))
+    return K
+end
+
+"""
+    _muladd_nzcol!(nz, K, Az, Bz, k, jj, ::Val{S})
+
+Accumulate the contribution of observation `k` to column `jj` of its `S × P` block of
+`A'B`, whose `S` nonzeros start at position `K` of `nz`, where `Az` and `Bz` are the
+weighted model matrices (`wtz`) of `A` and `B`.
+
+This is shared by `mul!` and [`_mul_nzindex!`](@ref) so that both accumulate the products
+in the same order and so give identical results.
+"""
+Base.@propagate_inbounds function _muladd_nzcol!(
+    nz::AbstractVector{T}, K::Integer, Az::Matrix{T}, Bz::Matrix{T}, k::Integer,
+    jj::Integer, ::Val{S},
+) where {T,S}
+    bz = Bz[jj, k]
+    for ii in 1:S
+        nz[K + ii - 1] = muladd(Az[ii, k], bz, nz[K + ii - 1])
+    end
+    return nz
+end
+
+"""
+    _nzindex(C::SparseMatrixCSC, A::ReMat{T,S}, B::ReMat{T,P})
+
+Return a `Vector{Int32}` of length `P * n`, where `n` is the number of observations, whose
+element `(k - 1) * P + jj` is the position in `nonzeros(C)` at which the contribution of
+observation `k` to column `jj` of its `S × P` block of `A'B` starts.
+The `S` contributions to that column are stored contiguously from that position.
+For scalar terms (`S == P == 1`), this is the position of `C[A.refs[k], B.refs[k]]`.
 
 The positions depend only on the grouping factors of `A` and `B` and on the sparsity
 pattern of `C`, so they can be computed once and reused by [`_mul_nzindex!`](@ref)
@@ -488,31 +551,23 @@ whenever the weights change.
 An `ArgumentError` is thrown if `C` does not have the nonzero pattern of `A'B` or if
 `nnz(C) > typemax(Int32)`.
 """
-function _nzindex(C::SparseMatrixCSC, A::ReMat{T,1}, B::ReMat{T,1}) where {T}
-    Ar = A.refs
-    Br = B.refs
-    m = length(Ar)
-    (size(C) == (size(A, 2), size(B, 2)) && length(Br) == m) ||
-        throw(DimensionMismatch("C must have size (size(A, 2), size(B, 2))"))
+function _nzindex(C::SparseMatrixCSC, A::ReMat{T,S}, B::ReMat{T,P}) where {T,S,P}
+    _check_nzdims(C, A, B)
     nnz(C) ≤ typemax(Int32) ||
         throw(ArgumentError("nnz(C) = $(nnz(C)) exceeds typemax(Int32)"))
-    rv = rowvals(C)
-    colptr = C.colptr
-    nzidx = Vector{Int32}(undef, m)
-    for k in 1:m
-        i = Ar[k]
-        j = Br[k]
-        coljlast = Int(colptr[j + 1] - 1)
-        K = searchsortedfirst(rv, i, Int(colptr[j]), coljlast, Base.Order.Forward)
-        K ≤ coljlast && rv[K] == i ||
-            throw(ArgumentError("C does not have the nonzero pattern of A'B"))
-        nzidx[k] = K
+    Ar = A.refs
+    Br = B.refs
+    nzidx = Vector{Int32}(undef, P * length(Ar))
+    for k in eachindex(Ar)
+        for jj in 1:P
+            nzidx[(k - 1) * P + jj] = _nzpos(C, Ar[k], Br[k], jj, S, P)
+        end
     end
     return nzidx
 end
 
 """
-    _mul_nzindex!(C::SparseMatrixCSC, adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1}, nzidx)
+    _mul_nzindex!(C::SparseMatrixCSC, adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P}, nzidx)
 
 Overwrite the nonzeros of `C` with those of `adjA * B` using the positions `nzidx`
 returned by [`_nzindex(C, adjA.parent, B)`](@ref _nzindex).
@@ -525,19 +580,20 @@ position of each observation. The contributions to each nonzero are accumulated 
 of `adjA.parent` and `B`; this is not checked.
 """
 function _mul_nzindex!(
-    C::SparseMatrixCSC{T}, adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1},
+    C::SparseMatrixCSC{T}, adjA::Adjoint{T,<:ReMat{T,S}}, B::ReMat{T,P},
     nzidx::Vector{Int32},
-) where {T}
+) where {T,S,P}
     A = adjA.parent
     Az = A.wtz
     Bz = B.wtz
-    m = length(nzidx)
-    (length(Az) == m && length(Bz) == m) ||
-        throw(DimensionMismatch("length(nzidx) must equal the number of observations"))
+    m = size(Az, 2)
+    (size(Bz, 2) == m && length(nzidx) == P * m) ||
+        throw(DimensionMismatch("length(nzidx) must be P times the number of observations"))
     nz = fill!(nonzeros(C), zero(T))
     @inbounds for k in 1:m
-        K = nzidx[k]
-        nz[K] = muladd(Az[k], Bz[k], nz[K])
+        for jj in 1:P
+            _muladd_nzcol!(nz, nzidx[(k - 1) * P + jj], Az, Bz, k, jj, Val(S))
+        end
     end
     return C
 end
@@ -683,7 +739,10 @@ function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real=0.25) where {T
     if A === B
         return mul!(UniformBlockDiagonal(Array{T}(undef, S, S, nlevs(A))), adjoint(A), A)
     end
-    cscmat = A.adjA * adjoint(B.adjA)
+    # The sparsity pattern of A'B depends only on the grouping factors, so take it from the
+    # product of the unweighted `adjA` with all nonzeros replaced by ones (which prevents
+    # cancellation from producing structural zeros) and then fill in the weighted values.
+    cscmat = mul!(_onesnz(A.adjA) * adjoint(_onesnz(B.adjA)), adjoint(A), B)
     if nnz(cscmat) > *(threshold, size(cscmat)...)
         return Matrix(cscmat)
     end
@@ -691,6 +750,18 @@ function _crossprod(A::ReMat{T,S}, B::ReMat{T,P}, threshold::Real=0.25) where {T
     return BlockedSparse{T,S,P}(
         cscmat, reshape(cscmat.nzval, S, :), cscmat.colptr[1:P:(cscmat.n + 1)]
     )
+end
+
+"""
+    _onesnz(S::SparseMatrixCSC)
+
+Return a copy of `S` with all stored values set to one.
+
+Products of such matrices have the structural sparsity pattern of the product of the
+originals, without structural zeros from cancellation.
+"""
+function _onesnz(S::SparseMatrixCSC{T}) where {T}
+    return SparseMatrixCSC(size(S)..., copy(S.colptr), copy(rowvals(S)), ones(T, nnz(S)))
 end
 
 # scalar terms: a `Diagonal` or a `SparseMatrixCSC`, which `densify` then handles
