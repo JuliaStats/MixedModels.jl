@@ -9,8 +9,9 @@ using StableRNGs
 using Test
 
 using MixedModels:
-    GradientWorkspace, ModeWorkspace, _accumgradient!, _linkderivs!, _refinemodes!,
-    _releverage!, _solveLLt!, _solveobs!, dataset, nlevs, pirls!
+    GLMMGradientWorkspace, GradientWorkspace, ModeWorkspace, _accumgradient!, _linkderivs!,
+    _refined_objective!, _refinemodes!, _releverage!, _solveLLt!, _solveobs!, dataset,
+    nlevs, pirls!
 
 include("modelcache.jl")
 
@@ -195,4 +196,85 @@ end
     L = copy(last(m.LMM.L))
     MixedModels.reweight!(m.LMM, m.resp.wrkwt)
     @test last(m.LMM.L) ≈ L
+end
+
+# finite differences of the objective evaluated at the refined conditional modes.  The
+# fixed effects are scaled so that one step size is suitable for all the parameters.
+function fdgradient(w::GLMMGradientWorkspace, m::GeneralizedLinearMixedModel, x)
+    sc = ones(length(x))
+    if !w.modes.fast
+        sc[1:length(m.β)] .= inv.(maximum.(abs, eachcol(MixedModels.fullrankx(m))))
+    end
+    f(z) = _refined_objective!(w.modes, m, sc .* z)
+    # the values are accurate enough for a five-point formula with a large step
+    h = 1e-3
+    e(i) = axes(x, 1) .== i
+    return map(eachindex(x)) do i
+        fz(k) = f(x ./ sc .+ k * h .* e(i))
+        return (8 * (fz(1) - fz(-1)) - (fz(2) - fz(-2))) / (12 * h * sc[i])
+    end,
+    sc
+end
+
+function testgradient(m::GeneralizedLinearMixedModel; fast, rtol=1e-7)
+    pirls!(m, true)     # for reasonable values of β
+    θ = testθ(m.LMM)
+    x = fast ? θ : vcat(1.02 .* m.β, θ)
+    w = GLMMGradientWorkspace(m; fast)
+    fd, sc = fdgradient(w, m, x)
+    g = similar(x)
+    dev = objective_gradient!(w, g, m, x)
+    @test dev ≈ _refined_objective!(w.modes, m, x)
+    @test sc .* g ≈ sc .* fd rtol = rtol
+    return nothing
+end
+
+@testset "gradient: $label, $link, fast=$fast" for (label, (f, tbl)) in designs,
+    link in (GLM.LogitLink(), GLM.ProbitLink(), GLM.CloglogLink()), fast in (true, false)
+
+    testgradient(designmodel(f, tbl, link); fast)
+end
+
+@testset "gradient: Poisson, $link, fast=$fast" for link in (GLM.LogLink(), GLM.SqrtLink()),
+    fast in (true, false)
+
+    # three crossed terms, one of them at the level of the observations
+    f = @formula(ticks ~ 1 + year + height + (1 | index) + (1 | brood) + (1 | location))
+    testgradient(
+        GeneralizedLinearMixedModel(f, dataset(:grouseticks), Poisson(), link); fast
+    )
+end
+
+@testset "gradient: RFP storage, fast=$fast" for fast in (true, false)
+    f, tbl = last(last(designs))
+    m = designmodel(f, tbl; RFPthreshold=1)
+    @test m.LMM.L[3] isa MixedModels.TriangularRFP
+    testgradient(m; fast)
+end
+
+@testset "gradient: offset, fast=$fast" for fast in (true, false)
+    f, tbl = last(designs[2])
+    offset = collect(range(-0.5, 0.5; length=length(first(tbl))))
+    testgradient(designmodel(f, tbl; offset); fast)
+end
+
+@testset "objective_gradient! interface" begin
+    f, tbl = last(first(designs))
+    m = designmodel(f, tbl)
+    θ = [0.6]
+    x = vcat(m.β, θ)
+    for (fast, v) in ((true, θ), (false, x))
+        g = similar(v)
+        dev = objective_gradient!(g, m, v; fast)
+        @test m.θ == θ
+        # at the current values
+        g2 = similar(v)
+        @test objective_gradient!(g2, m; fast) ≈ dev
+        @test g2 ≈ g rtol = 1e-6
+        # an accurate objective agrees with the usual one
+        @test dev ≈ MixedModels.objective!(m, v; fast) rtol = 1e-6
+    end
+    @test_throws DimensionMismatch objective_gradient!(similar(x), m; fast=true)
+    @test_throws DimensionMismatch objective_gradient!(similar(θ), m; fast=false)
+    @test_throws DimensionMismatch objective_gradient!(similar(θ), m, x; fast=true)
 end

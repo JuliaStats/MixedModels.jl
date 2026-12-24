@@ -466,3 +466,131 @@ function _refinemodes!(
     moved && deviance!(m)
     return m
 end
+
+#####
+##### gradient of the objective
+#####
+
+"""
+    GLMMGradientWorkspace(m::GeneralizedLinearMixedModel; fast=false)
+
+Preallocated storage for evaluating the gradient of the objective of `m` with respect to
+`θ`, if `fast` is `true`, or `[β; θ]`, if it is `false`.
+"""
+struct GLMMGradientWorkspace{T<:AbstractFloat}
+    lmm::GradientWorkspace{T}
+    modes::ModeWorkspace{T}
+    ZΛ::Vector{Matrix{T}}     # weighted, see `_releverage!`
+    c::Vector{T}              # derivative of the log-determinant with respect to η
+    ZtE::Vector{Matrix{T}}    # scratch for Z'e
+end
+
+function GLMMGradientWorkspace(
+    m::GeneralizedLinearMixedModel{T}; fast::Bool=false
+) where {T}
+    return GLMMGradientWorkspace{T}(
+        GradientWorkspace(m.LMM; store_scalar=true),
+        ModeWorkspace(m; fast),
+        [similar(rt.wtz) for rt in m.LMM.reterms],
+        similar(m.η),
+        similar.(m.b),
+    )
+end
+
+"""
+    objective_gradient!(g::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}; fast=false)
+    objective_gradient!(g::AbstractVector{T}, m::GeneralizedLinearMixedModel{T},
+                        x::AbstractVector{T}; fast=false)
+
+Overwrite `g` with the gradient of the Laplace approximation to the deviance of `m` and
+return the value of the latter.
+
+As for the objective used in [`fit!`](@ref), the parameter vector `x` is `[β; θ]` when
+`fast` is `false` and `θ` when `fast` is `true`.  In the latter case the fixed effects are
+determined together with the conditional modes of the random effects and the gradient
+takes their dependence on `θ` into account.
+
+The method with `x` installs these parameter values and runs [`pirls!`](@ref) first; the
+other method evaluates at the current parameter values of `m`.  Both then refine the
+conditional modes (and the fixed effects, if `fast` is `true`) by Newton's method, because
+the gradient is more sensitive than the objective to errors in them.  The returned value may
+therefore differ slightly from the [`deviance`](@ref) after `pirls!` alone.
+
+The gradient is evaluated analytically.  It is not available for adaptive Gauss-Hermite
+quadrature, i.e. `nAGQ > 1`.
+"""
+function objective_gradient!(
+    g::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}; fast::Bool=false
+) where {T}
+    return objective_gradient!(GLMMGradientWorkspace(m; fast), g, m)
+end
+
+function objective_gradient!(
+    g::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}, x::AbstractVector{T};
+    fast::Bool=false,
+) where {T}
+    return objective_gradient!(GLMMGradientWorkspace(m; fast), g, m, x)
+end
+
+function objective_gradient!(
+    w::GLMMGradientWorkspace{T}, g::AbstractVector{T}, m::GeneralizedLinearMixedModel{T},
+    x::AbstractVector{T},
+) where {T}
+    _check_gradient_length(w, m, x, "x")
+    _refined_objective!(w.modes, m, x)
+    return objective_gradient!(w, g, m)
+end
+
+# the objective at x, evaluated at the refined conditional modes
+function _refined_objective!(
+    w::ModeWorkspace{T}, m::GeneralizedLinearMixedModel{T}, x::AbstractVector{T}
+) where {T}
+    w.fast ? setθ!(m, x) : setβθ!(m, x)
+    return deviance(_refinemodes!(w, pirls!(m, w.fast)), 1)
+end
+
+function _check_gradient_length(
+    w::GLMMGradientWorkspace, m::GeneralizedLinearMixedModel, v::AbstractVector, name
+)
+    n = length(m.θ) + (w.modes.fast ? 0 : length(m.β))
+    length(v) == n ||
+        throw(DimensionMismatch("length($name) = $(length(v)) should be $n"))
+    return nothing
+end
+
+function objective_gradient!(
+    w::GLMMGradientWorkspace{T}, g::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}
+) where {T}
+    _check_gradient_length(w, m, g, "g")
+    (; modes, c) = w
+    (; score, dlogw, wobs, e, x, rhs, blocks, fast) = modes
+    lmm = m.LMM
+    _refinemodes!(modes, m)
+    _linkderivs!(score, dlogw, wobs, m.resp)
+    # log-determinant at fixed working weights
+    _accumgradient!(w.lmm, lmm, zero(T), zero(T))
+    # its derivative with respect to η through the working weights
+    _releverage!(c, w.ZΛ, w.lmm, lmm)
+    c .*= dlogw
+    # adjoint solve for the dependence of the conditional modes on the parameters
+    _mulZΛXt!(rhs, modes, m, c)
+    _, posdef = _solveobs!(modes, m)
+    posdef || throw(PosDefException(1))
+    # the total derivative with respect to η
+    _mulZΛX!(e, modes, m, x)
+    @. e = c - 2 * score - wobs * e
+    nβ = fast ? 0 : length(m.β)
+    fast || mul!(view(g, 1:nβ), fullrankx(m)', e)
+    # Λ enters through ZΛu, twice: directly and in the stationarity condition Λ'Z's = u
+    for (b, rt) in enumerate(lmm.reterms)
+        G = rmul!(w.lmm.G[b], 2)
+        Zte = _mulZt!(fill!(w.ZtE[b], zero(T)), rt, e)
+        mul!(G, Zte, m.u[b]', one(T), one(T))
+        Zts = _mulZt!(fill!(w.ZtE[b], zero(T)), rt, score)
+        mul!(G, Zts, reshape(view(x, blocks[b]), size(Zts))', one(T), one(T))
+    end
+    for (p, (b, i, j)) in enumerate(lmm.parmap)
+        g[nβ + p] = w.lmm.G[b][i, j]
+    end
+    return deviance(m, 1)
+end
