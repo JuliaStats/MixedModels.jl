@@ -121,6 +121,11 @@ end
     # we'll have to change the test
     @test first(cov) == 1.0
     @test last(cov) == 95.0
+    # nonfinite values at either end are skipped, see #965
+    vals = [1.0, 2.0, 3.0, 10.0, 11.0, 11.5, 12.0]
+    @test shortestcovint([-Inf; vals], 0.5) == (10.0, 12.0)
+    @test shortestcovint([vals; Inf], 0.5) == (10.0, 12.0)
+    @test shortestcovint([-Inf; -Inf; vals; Inf], 0.4) == (10.0, 12.0)
 
     coefp = DataFrame(bsamp.coefpvalues)
 

@@ -9,7 +9,7 @@ using Suppressor
 using Tables
 using Test
 
-using GLM: Link
+using GLM: IdentityLink, Link
 using LinearAlgebra: Diagonal, LowerTriangular, mul!, rank
 using MixedModelsDatasets: dataset
 using RectangularFullPacked: TriangularRFP
@@ -119,6 +119,19 @@ end
         @test length(MixedModels.PCA(gm0)) == 1
         @test length(MixedModels.rePCA(gm0)) == 1
         @test length(gm0.rePCA) == 1
+        # see #965
+        for corr in (true, false)
+            @test MixedModels.rePCA(gm0; corr) == MixedModels.rePCA(gm0.LMM; corr)
+            @test only(MixedModels.PCA(gm0; corr)).corr == corr
+        end
+    end
+
+    @testset "islinear" begin
+        # see #965
+        data = (; y=repeat([3, 5, 8, 6], 10), g=repeat(string.('a':'e'); inner=8))
+        form = @formula(y ~ 1 + (1 | g))
+        @test islinear(GeneralizedLinearMixedModel(form, data, Poisson(), IdentityLink()))
+        @test !islinear(GeneralizedLinearMixedModel(form, data, Poisson()))
     end
     # the next three values are not well defined in the optimization
     #@test isapprox(logdet(gm1), 75.7217, atol=0.1)
