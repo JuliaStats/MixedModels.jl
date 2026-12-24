@@ -43,7 +43,7 @@ MixedModels v5.16.0 Release Notes
   - Constructing a `GeneralizedLinearMixedModel` with two scalar terms for the same grouping factor, or changing the weights of such a `LinearMixedModel`, no longer throws an `AssertionError`.
 - `restoreoptsum!` now also restores `backend`, `maxtime`, `xtol_abs`, `rhobeg` and `rhoend`.
   Previously, these settings silently kept their current values, and refitting a restored model that was fit with PRIMA threw an error.
-  There is now a warning if the restored backend is not available, e.g. because PRIMA.jl is not loaded.[#962]
+  There is now a warning if the restored backend is not available, e.g. because PRIMA.jl is not loaded.[#987]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1088,7 +1088,6 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
-[#962]: https://github.com/JuliaStats/MixedModels.jl/issues/962
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
 [#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971
@@ -1105,6 +1104,7 @@ Package dependencies
 [#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
 [#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
 [#985]: https://github.com/JuliaStats/MixedModels.jl/issues/985
+[#987]: https://github.com/JuliaStats/MixedModels.jl/issues/987
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
