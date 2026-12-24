@@ -57,7 +57,8 @@ function simulate!(
 
     _simulate!(rng, y, η, m, β, σ, θ, m.resp)
 
-    return unfit!(m)
+    # the check of the initial values in `unfit!` is left to `refit!`
+    return _unfit_optsum!(m)
 end
 
 """

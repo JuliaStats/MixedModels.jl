@@ -4,6 +4,7 @@ using MixedModels
 using PooledArrays
 using SparseArrays: SparseMatrixCSC
 using StableRNGs
+using Suppressor
 using Tables
 using Test
 
@@ -426,6 +427,32 @@ end
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Poisson()))
     @test all(==(1e-8), glmm.optsum.initial)
+    # the fit starts from the small initial variances, also when optimizing β and θ jointly
+    for fast in (true, false)
+        gm = fit!(deepcopy(glmm); fast, progress=false)
+        @test last(first(gm.optsum.fitlog).θ, 2) == glmm.optsum.initial
+        @test isfinite(objective(gm))
+    end
+    # `refit!` applies the same fallback, also for a new response
+    gm = fit!(deepcopy(glmm); progress=false)
+    @test_logs (:warn, r"Evaluation at default initial parameter vector failed") refit!(
+        gm; progress=false
+    )
+    @test isfinite(objective(gm))
+    ynew = rand(rng, Poisson(1e5), nrow(df))
+    @test_logs (:warn, r"Evaluation at default initial parameter vector failed") refit!(
+        gm, ynew; progress=false
+    )
+    @test response(gm) == ynew
+    @test isfinite(objective(gm))
+    # `simulate!` leaves the check to `refit!`
+    @test_logs simulate!(rng, gm)
+    @test gm.optsum.feval == -1
+    @test all(isone, gm.optsum.initial)
+    @test_logs (:warn, r"Evaluation at default initial parameter vector failed") refit!(
+        gm; progress=false
+    )
+    @test isfinite(objective(gm))
 
     # With a covariate on an even larger scale, the factorization fails even with the unit
     # weights of the LMM used to set up the GLMM, which must not stop the fallback.
@@ -435,6 +462,59 @@ end
     glmm = @test_logs((:warn, r"Evaluation at default initial parameter vector failed"),
         GeneralizedLinearMixedModel(form, df, Bernoulli()))
     @test all(==(1e-8), glmm.optsum.initial)
+    @test isfinite(objective(fit!(glmm; progress=false)))
+end
+
+@testset "GLMM initial values" begin
+    cbpp = dataset(:cbpp)
+    gm0 = GeneralizedLinearMixedModel(
+        first(gfms[:cbpp]), cbpp, Binomial(); weights=float(cbpp.hsz)
+    )
+    nθ = length(gm0.θ)
+    # the LMM that `init_from_lmm` fits uses the working response and weights at u = 0,
+    # not those at the conditional modes, which the constructor leaves behind
+    gmu0 = deepcopy(gm0)
+    foreach(u -> fill!(u, 0), gmu0.u)
+    MixedModels.deviance!(gmu0)
+    lm = fit!(gmu0.LMM; progress=false)
+    for fast in (true, false)
+        gm = fit!(deepcopy(gm0); fast, progress=false, init_from_lmm=[:θ])
+        @test last(first(gm.optsum.fitlog).θ, nθ) ≈ lm.θ
+        @test last(gm.optsum.initial, nθ) ≈ lm.θ
+        # a user-supplied initial value for θ is used
+        gm = deepcopy(gm0)
+        gm.optsum.initial = fill(0.5, nθ)
+        fit!(gm; fast, progress=false)
+        @test last(first(gm.optsum.fitlog).θ, nθ) == fill(0.5, nθ)
+    end
+    gm = fit!(deepcopy(gm0); fast=false, progress=false, init_from_lmm=[:β])
+    @test first(first(gm.optsum.fitlog).θ, length(lm.β)) ≈ lm.β
+
+    # data from a 2020-04-22 message by Ben Goldstein to R-SIG-Mixed-Models, cf. #750:
+    # the β of an LMM fit at the conditional modes is too small to start from
+    goldstein = (;
+        group=repeat(string.('A':'J'); outer=10),
+        y=[
+            83, 3, 8, 78, 901, 21, 4, 1, 1, 39,
+            82, 3, 2, 82, 874, 18, 5, 1, 3, 50,
+            87, 7, 3, 67, 914, 18, 0, 1, 1, 38,
+            86, 13, 5, 65, 913, 13, 2, 0, 0, 48,
+            90, 5, 5, 71, 886, 19, 3, 0, 2, 32,
+            96, 1, 1, 87, 860, 21, 3, 0, 1, 54,
+            83, 2, 4, 70, 874, 19, 5, 0, 4, 36,
+            100, 11, 3, 71, 950, 21, 6, 0, 1, 40,
+            89, 5, 5, 73, 859, 29, 3, 0, 2, 38,
+            78, 13, 6, 100, 852, 24, 5, 0, 1, 39,
+        ],
+    )
+    for init_from_lmm in ([:β], [:β, :θ])
+        gm = GeneralizedLinearMixedModel(@formula(y ~ 1 + (1 | group)), goldstein, Poisson())
+        βglm = only(gm.β)
+        @suppress fit!(gm; progress=false, init_from_lmm)
+        @test first(gm.optsum.initial) ≈ βglm rtol = 1e-4
+        # there are several local optima, so only check that the fit has improved
+        @test deviance(gm) < 190
+    end
 end
 
 @testset "GLMM storage keywords" begin
