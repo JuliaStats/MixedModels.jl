@@ -1,6 +1,6 @@
 MixedModels v5.15.3 Release Notes
 ================================
-- Precompile the generalized linear mixed model display to reduce first-display latency. [#679]
+- Precompile the generalized linear mixed model display to reduce first-display latency. [#948]
 - Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
   Previously, these blocks were formed from the unweighted model matrices at model construction, and `updateA!` applied the weights only to blocks stored densely.
   Consequently, weighted `LinearMixedModel`s with such terms were fit to the wrong objective.
@@ -880,7 +880,6 @@ Package dependencies
 [#674]: https://github.com/JuliaStats/MixedModels.jl/issues/674
 [#676]: https://github.com/JuliaStats/MixedModels.jl/issues/676
 [#677]: https://github.com/JuliaStats/MixedModels.jl/issues/677
-[#679]: https://github.com/JuliaStats/MixedModels.jl/issues/679
 [#680]: https://github.com/JuliaStats/MixedModels.jl/issues/680
 [#681]: https://github.com/JuliaStats/MixedModels.jl/issues/681
 [#682]: https://github.com/JuliaStats/MixedModels.jl/issues/682
@@ -983,4 +982,5 @@ Package dependencies
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
+[#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
