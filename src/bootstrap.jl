@@ -649,7 +649,8 @@ function shortestcovint(v, level=0.95)
     if stop < (start + ilen - 1)
         return (vv[1], vv[end])
     end
-    len, i = findmin([vv[i + ilen - 1] - vv[i] for i in start:(stop + 1 - ilen)])
+    _, i = findmin(i -> vv[i + ilen - 1] - vv[i], start:(stop + 1 - ilen))
+    i += start - 1      # `findmin` returns the position within the range
     return (vv[i], vv[i + ilen - 1])
 end
 

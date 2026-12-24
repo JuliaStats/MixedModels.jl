@@ -44,6 +44,12 @@ MixedModels v5.16.0 Release Notes
 - `restoreoptsum!` now also restores `backend`, `maxtime`, `xtol_abs`, `rhobeg` and `rhoend`.
   Previously, these settings silently kept their current values, and refitting a restored model that was fit with PRIMA threw an error.
   There is now a warning if the restored backend is not available, e.g. because PRIMA.jl is not loaded.[#987]
+- `shortestcovint` now returns the correct interval when the values include `-Inf`.
+  Previously, the interval was shifted by the number of such values.[#965]
+- `islinear` for a `GeneralizedLinearMixedModel` now returns `true` for models with an `IdentityLink`.
+  Previously, it always returned `false`.[#965]
+- Showing a `PCA` with `variances=true` no longer throws an error when `stddevs=false`, the default.[#965]
+- `MixedModels.PCA` and `MixedModels.rePCA` now accept the keyword argument `corr` for a `GeneralizedLinearMixedModel`, as they do for a `LinearMixedModel`.[#965]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1088,6 +1094,7 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
+[#965]: https://github.com/JuliaStats/MixedModels.jl/issues/965
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
 [#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971

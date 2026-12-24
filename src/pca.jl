@@ -20,11 +20,11 @@ end
 """
     PCA(::AbstractMatrix; corr::Bool=true)
     PCA(::ReMat; corr::Bool=true)
-    PCA(::LinearMixedModel; corr::Bool=true)
+    PCA(::MixedModel; corr::Bool=true)
 
 Constructs a [`MixedModels.PCA`](@ref]) object from a covariance matrix.
 
-For `LinearMixedModel`, a named tuple of PCA on each of the random-effects terms is returned.
+For a `MixedModel`, a named tuple of PCA on each of the random-effects terms is returned.
 
 If `corr=true`, then the covariance is first standardized to the correlation scale.
 """
@@ -105,13 +105,12 @@ function Base.show(
     end
     if stddevs
         println(io, "\nStandard deviations:")
-        sv = pca.sv
-        show(io, round.(sv.S; digits=ndigitsvec))
+        show(io, round.(pca.sv.S; digits=ndigitsvec))
         println(io)
     end
     if variances
         println(io, "\nVariances:")
-        vv = abs2.(sv.S)
+        vv = abs2.(pca.sv.S)
         show(io, round.(vv; digits=ndigitsvec))
         println(io)
     end
