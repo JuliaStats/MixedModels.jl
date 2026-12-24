@@ -1,3 +1,13 @@
+MixedModels v5.15.5 Release Notes
+================================
+- The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the value of -2 logLik.
+  Previously, the column `-2 logLik` showed 2 logLik, i.e. the value with the wrong sign.[#999]
+- `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
+  Previously, such a model was not considered nested in any other model.[#999]
+- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now returns `missing` for new levels also on the response scale, the default.
+  Previously, it threw a `MethodError`.
+  The docstring now gives the actual default of `new_re_levels` for these models, `:population`.[#999]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1002,3 +1012,4 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
