@@ -29,8 +29,7 @@
 #     --list=true                  list the models and exit
 
 using MixedModels
-using MixedModels: FormulaTerm, GLMMGradientWorkspace, _refined_objective!
-using MixedModels.MixedModelsNLoptExt: _paramscale
+using MixedModels: FormulaTerm, GLMMGradientWorkspace, _paramscale, _refined_objective!
 using MixedModelsDatasets: dataset
 using GLM: CloglogLink, Link, LogitLink, LogLink, ProbitLink, SqrtLink
 using LinearAlgebra: BLAS

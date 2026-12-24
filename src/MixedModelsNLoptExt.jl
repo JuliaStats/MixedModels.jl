@@ -2,9 +2,9 @@ module MixedModelsNLoptExt # not actually an extension at the moment
 
 using ..MixedModels
 using ..MixedModels:
-    fullrankx, objective!, _objective!, rectify!, ssqdenom,
+    objective!, _objective!, rectify!, ssqdenom,
     GradientWorkspace, GLMMGradientWorkspace, objective_gradient!, _refined_objective!,
-    _eval_status
+    _paramscale, _eval_status
 # are part of the package's dependencies and will not be part
 # of the extension's dependencies
 using ..MixedModels.ProgressMeter: ProgressMeter, ProgressUnknown
@@ -207,18 +207,6 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     end
 
     return xmin, fmin
-end
-
-"""
-    _paramscale(m::GeneralizedLinearMixedModel)
-
-Return the scale of each element of `[β; θ]`: the inverse of the root mean square of the
-column of the model matrix for `β` and one for `θ`.
-"""
-function _paramscale(m::GeneralizedLinearMixedModel{T}) where {T}
-    X = fullrankx(m)
-    rms = [sqrt(sum(abs2, c) / length(c)) for c in eachcol(X)]
-    return [ifelse.(iszero.(rms), one(T), inv.(rms)); ones(T, length(m.θ))]
 end
 
 """

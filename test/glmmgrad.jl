@@ -332,7 +332,7 @@ end
     m = GeneralizedLinearMixedModel(
         first(gfms[:contra]), dataset(:contra), Bernoulli(), GLM.ProbitLink()
     )
-    sc = MixedModels.MixedModelsNLoptExt._paramscale(m)
+    sc = MixedModels._paramscale(m)
     @test first(sc) == 1        # intercept
     @test last(sc) == 1         # θ
     X = MixedModels.fullrankx(m) .* sc[1:(end - 1)]'
@@ -350,6 +350,6 @@ end
         @test m.optsum.final[1:length(m.β)] == m.β
         g = similar(m.optsum.final)
         objective_gradient!(g, m)
-        @test norm(g .* MixedModels.MixedModelsNLoptExt._paramscale(m), Inf) < 0.05
+        @test norm(g .* MixedModels._paramscale(m), Inf) < 0.05
     end
 end
