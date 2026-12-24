@@ -13,8 +13,9 @@ MixedModels v5.16.1 Release Notes
 - `isnested` now supports models constructed with `amalgamate=false`.
   Previously, only one of the terms for a grouping factor was considered.[#982]
 - `fit!` for a `GeneralizedLinearMixedModel` with `fast=false` no longer treats the fixed-effects coefficients as bounded below by zero when it checks whether very small elements of `θ` can be set to zero.
-  Previously, small positive coefficients, e.g. of a covariate with large values, were set to zero together with `θ`.
-  This usually increased the objective, so that the change was rejected and `θ` kept a tiny nonzero value; `issingular` then returned `false` for a singular fit.[#958]
+  Previously, small positive coefficients, e.g. of a covariate with large values, were set to zero together with `θ`.[#983]
+- `zerocorr` terms with a single column, e.g. `zerocorr(0 + x | g)`, are now supported and equivalent to the term without `zerocorr`. [#963]
+- The standard deviations of the random effects in `tbl` of a bootstrap are no longer `missing` for `zerocorr` terms in models without a dispersion parameter, e.g. `Bernoulli` models.[#963]
 
 MixedModels v5.16.0 Release Notes
 ================================
@@ -1080,6 +1081,7 @@ Package dependencies
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#958]: https://github.com/JuliaStats/MixedModels.jl/issues/958
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
+[#963]: https://github.com/JuliaStats/MixedModels.jl/issues/963
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
 [#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971

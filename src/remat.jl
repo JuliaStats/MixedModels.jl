@@ -1038,6 +1038,9 @@ end
 
 vsize(::ReMat{T,S}) where {T,S} = S
 
+# there are no correlations to remove and the methods for scalar terms assume that λ is
+# a LowerTriangular
+zerocorr!(A::ReMat{T,1}) where {T} = A
 function zerocorr!(A::ReMat{T}) where {T}
     λ = A.λ = Diagonal(A.λ)
     k = size(λ, 1)
