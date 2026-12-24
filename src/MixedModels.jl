@@ -220,6 +220,7 @@ include("grouping.jl")
 include("mimeshow.jl")
 include("serialization.jl")
 include("gradient.jl")
+include("glmmgradient.jl")
 include("profile/profile.jl")
 include("MixedModelsNLoptExt.jl")
 using .MixedModelsNLoptExt
