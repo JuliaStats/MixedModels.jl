@@ -1,13 +1,13 @@
 Unreleased
 ================================
 - The analytic gradient is now also available for `GeneralizedLinearMixedModel`s fit by the Laplace approximation (`nAGQ=1`).
-  `objective_gradient!` has new methods, whose `fast` keyword argument determines whether the gradient is with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`).
+  `objective_gradient!` has new methods, whose `fast` keyword argument determines whether the gradient is with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`). [#986]
 - The gradient-based NLopt optimizers `:LD_LBFGS`, `:LD_MMA` and `:LD_SLSQP` can now be used to fit `GeneralizedLinearMixedModel`s with `nAGQ=1`, e.g. `fit(MixedModel, form, data, Bernoulli(); optimizer=:LD_LBFGS)`.
   Previously, they threw an error.
   With `fast=false`, the fixed-effects parameters are scaled internally for these optimizers.
-  The default optimizer is unchanged.
+  The default optimizer is unchanged. [#986]
 - The FiniteDiff.jl extension now supports `GeneralizedLinearMixedModel`s: `FiniteDiff.finite_difference_gradient` and `FiniteDiff.finite_difference_hessian` evaluate the gradient and the Hessian of the objective with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`).
-  Both also support adaptive Gauss-Hermite quadrature.
+  Both also support adaptive Gauss-Hermite quadrature. [#986]
 
 MixedModels v5.15.3 Release Notes
 ================================
@@ -993,3 +993,4 @@ Package dependencies
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
+[#986]: https://github.com/JuliaStats/MixedModels.jl/issues/986
