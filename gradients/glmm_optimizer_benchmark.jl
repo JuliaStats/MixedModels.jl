@@ -32,7 +32,7 @@ using MixedModels
 using MixedModels: FormulaTerm, GLMMGradientWorkspace, _paramscale, _refined_objective!
 using MixedModelsDatasets: dataset
 using GLM: CloglogLink, Link, LogitLink, LogLink, ProbitLink, SqrtLink
-using LinearAlgebra: BLAS
+using LinearAlgebra: BLAS, PosDefException
 using Logging: NullLogger, with_logger
 using Printf: @sprintf
 using Random: Xoshiro
@@ -169,14 +169,19 @@ function worker_eval(name, fast, seconds)
 end
 
 function worker_fit(name, fast, optimizer, reps, maxtime)
+    # compile with a few evaluations on a separate model.  Stopping that early can leave the
+    # optimizer at a point where the objective cannot be evaluated, which does not matter here.
+    warmup = buildmodel(getbenchmodel(name))
+    warmup.optsum.maxfeval = 5
+    with_logger(NullLogger()) do
+        try
+            fit!(warmup; fast, optimizer, progress=false)
+        catch ex
+            ex isa PosDefException || rethrow()
+        end
+    end
     m = buildmodel(getbenchmodel(name))
     m.optsum.maxtime = maxtime
-    # compile
-    m.optsum.maxfeval = 5
-    with_logger(NullLogger()) do
-        return fit!(m; fast, optimizer, progress=false)
-    end
-    m.optsum.maxfeval = -1
     time = minimum(1:reps) do _
         MixedModels.unfit!(m)
         GC.gc()
