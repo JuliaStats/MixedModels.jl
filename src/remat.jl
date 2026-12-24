@@ -300,11 +300,22 @@ function LinearAlgebra.mul!(
     C::Diagonal{T}, adjA::Adjoint{T,<:ReMat{T,1}}, B::ReMat{T,1}
 ) where {T}
     A = adjA.parent
-    @assert A === B
     d = C.diag
+    size(A, 2) == size(B, 2) == length(d) && length(A.refs) == length(B.refs) ||
+        throw(DimensionMismatch("C must be of size $((size(A, 2), size(B, 2)))"))
     fill!(d, zero(T))
-    @inbounds for (ri, Azi) in zip(A.refs, A.wtz)
-        d[ri] += abs2(Azi)
+    if A === B
+        @inbounds for (ri, Azi) in zip(A.refs, A.wtz)
+            d[ri] += abs2(Azi)
+        end
+    else
+        # The product of different terms with the same grouping factor (`amalgamate=false`)
+        # is also diagonal.
+        @inbounds for (ri, si, Azi, Bzi) in zip(A.refs, B.refs, A.wtz, B.wtz)
+            v = Azi * Bzi
+            ri == si || iszero(v) || throw(ArgumentError("A'B is not diagonal"))
+            d[ri] += v
+        end
     end
     return C
 end

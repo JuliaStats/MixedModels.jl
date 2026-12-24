@@ -772,6 +772,19 @@ end
         @test length(fm_chunky.reterms) == 2
         vc = sprint(show, VarCorr(fm_chunky))
         @test all(occursin(vc), ["subj", "subj.2"])
+
+        # see #961
+        cv = condVar(fm_chunky)
+        cvref = only(condVar(models(:sleepstudy)[2]))
+        @test size.(cv) == [(1, 1, 18), (1, 1, 18)]
+        @test cv[1][1, 1, :] ≈ cvref[1, 1, :] rtol = 1e-4
+        @test cv[2][1, 1, :] ≈ cvref[2, 2, :] rtol = 1e-4
+        @test condVar(fm_chunky, :subj) == cv[1]
+        @test condVar(fm_chunky, Symbol("subj.2")) == cv[2]
+        @test_throws ArgumentError condVar(fm_chunky, Symbol("subj.3"))
+        cvt = condVartables(fm_chunky)
+        @test keys(cvt) == (:subj, Symbol("subj.2"))
+        @test only.(cvt[2].σ) ≈ sqrt.(vec(cv[2]))
     end
 
     show(io, BlockDescription(first(models(:sleepstudy))))
