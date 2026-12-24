@@ -624,7 +624,9 @@ function StatsAPI.loglikelihood(m::GeneralizedLinearMixedModel{T}) where {T}
             accum += GLM.loglik_obs(d, y[i], mu[i], 1, ϕ)
         end
     end
-    return accum - (mapreduce(u -> sum(abs2, u), +, m.u) + logdet(m)) / 2
+    # The deviance adds the terms for the random effects to the deviance residuals.
+    # These terms depend on nAGQ.
+    return accum - (deviance(m) - sum(r.devresid)) / 2
 end
 
 """
