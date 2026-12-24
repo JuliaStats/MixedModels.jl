@@ -1,0 +1,74 @@
+# Replace the placeholder [#PR] in NEWS.md with the number of the pull request
+# and update the cross-references at the end of the file.
+name: NEWS references
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+on:
+  # no restriction on the base branch, so that this also runs for stacked PRs
+  pull_request:
+    paths:
+      - 'NEWS.md'
+permissions:
+  contents: read
+jobs:
+  news:
+    name: Update references
+    runs-on: ubuntu-latest
+    env:
+      SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the branch itself instead of the merge commit, so that we can push to it;
+          # for forks, we can't push and use the default
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+          # the merge base and the base branch are needed
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - name: Update NEWS.md
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          julia --startup-file=no docs/NEWS-pr-number.jl "$PR_NUMBER" "origin/$BASE_REF"
+          julia --startup-file=no docs/NEWS-update.jl
+      - name: Check for changes
+        id: changes
+        run: |
+          if git diff --quiet -- NEWS.md; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff -- NEWS.md
+          fi
+      - name: Request a manual update
+        if: steps.changes.outputs.changed == 'true' && env.SAME_REPO != 'true'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "::error file=NEWS.md::This workflow can't push to forks. Please replace [#PR] with [#$PR_NUMBER] in your NEWS.md entries and run 'julia docs/NEWS-update.jl'. The previous step shows the expected changes."
+          exit 1
+      # A push with GITHUB_TOKEN would not trigger the other workflows, which would leave
+      # the new commit without CI results, so we use the deploy key instead.
+      # Documenter requires the key to be stored with base64 encoding.
+      - name: Commit and push
+        if: steps.changes.outputs.changed == 'true' && env.SAME_REPO == 'true'
+        env:
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          keyfile="$RUNNER_TEMP/deploy_key"
+          hosts="$RUNNER_TEMP/known_hosts"
+          trap 'rm -f "$keyfile"' EXIT
+          (umask 077 && printf '%s' "$DOCUMENTER_KEY" | base64 --decode > "$keyfile")
+          # from https://api.github.com/meta
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $keyfile -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts -o StrictHostKeyChecking=yes"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update references in NEWS.md" -- NEWS.md
+          git push "git@github.com:$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$HEAD_REF"
