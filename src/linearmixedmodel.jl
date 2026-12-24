@@ -408,7 +408,7 @@ function coef!(v::AbstractVector{Tv}, m::MixedModel{T}) where {Tv,T}
     return invpermute!(fixef!(v, m), piv)
 end
 
-βs(m::LinearMixedModel) = NamedTuple{(Symbol.(coefnames(m))...,)}(coef(m))
+βs(m::MixedModel) = NamedTuple{(Symbol.(coefnames(m))...,)}(coef(m))
 
 function StatsAPI.coefnames(m::LinearMixedModel)
     Xtrm = m.feterm
@@ -568,7 +568,7 @@ Compute Wald confidence intervals with confidence level `level` (by default 95%)
 """
 function StatsBase.confint(m::MixedModel{T}; level=0.95) where {T}
     cutoff = sqrt.(quantile(Chisq(1), level))
-    β, std = m.β, m.stderror
+    β, std = coef(m), stderror(m)
     return DictTable(;
         coef=coefnames(m),
         lower=β .- cutoff .* std,

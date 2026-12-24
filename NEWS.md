@@ -9,8 +9,25 @@ Unreleased
 - The FiniteDiff.jl extension now supports `GeneralizedLinearMixedModel`s: `FiniteDiff.finite_difference_gradient` and `FiniteDiff.finite_difference_hessian` evaluate the gradient and the Hessian of the objective with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`).
   Both also support adaptive Gauss-Hermite quadrature. [#986]
 
+MixedModels v5.15.4 Release Notes
+================================
+- `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
+  Previously, it started from `m.optsum.final` instead, so that neither the fallback to very small initial variances after a failed evaluation at the default initial parameter vector[#796] nor setting `m.optsum.initial` before fitting had any effect unless `fast=true`.[#950]
+- `init_from_lmm=[:θ]` again initializes θ from the linear mixed model; this was lost in v4.35.1 when `unfit!` started resetting `optsum.final`.[#828]
+  With `fast=true`, θ was never initialized from the linear mixed model and β is now initialized from it as well.[#950]
+- The check of the initial parameter vector of a `GeneralizedLinearMixedModel`, which falls back to very small initial variances if it fails, now runs PIRLS at the initial θ, as the first evaluation of the objective in `fit!` does, instead of evaluating the deviance once at zero random effects.
+  This detects failures in later PIRLS iterations, which previously passed the check and then failed at the start of `fit!`.
+  The check is now also performed by `refit!` (via `unfit!`, which previously evaluated the deviance at the previous estimates instead of the initial θ), so that refitting such a model, e.g. to a new response, no longer fails.
+  `simulate!` for a `GeneralizedLinearMixedModel`, which leaves the model unfitted, no longer evaluates the deviance; the check is left to the subsequent `refit!`.[#950]
+- `confint` for a `GeneralizedLinearMixedModel` now uses the standard errors of the model, i.e. those in `coeftable`.
+  Previously, it used the standard errors of the internal `LinearMixedModel`, so the intervals had the wrong width, e.g. 14% too wide for a model of the `cbpp` data.
+  It also no longer throws a `DimensionMismatch` for rank-deficient models.[#969]
+- The properties `stderror`, `vcov`, `pvalues`, `βs`, `betas`, `sigmas` and `sigmarhos` of a `GeneralizedLinearMixedModel` now agree with `stderror(m)`, `vcov(m)`, `coeftable(m)`, `coef(m)`, `m.σs` and `m.σρs`.
+  Previously, they returned the values for the internal `LinearMixedModel`.[#969]
+
 MixedModels v5.15.3 Release Notes
 ================================
+- Precompile the generalized linear mixed model display to reduce first-display latency. [#948]
 - Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
   Previously, these blocks were formed from the unweighted model matrices at model construction, and `updateA!` applied the weights only to blocks stored densely.
   Consequently, weighted `LinearMixedModel`s with such terms were fit to the wrong objective.
@@ -992,5 +1009,8 @@ Package dependencies
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
+[#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
+[#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
+[#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#986]: https://github.com/JuliaStats/MixedModels.jl/issues/986

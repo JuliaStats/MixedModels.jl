@@ -276,7 +276,7 @@ The gradient-based optimizers of the NLopt backend, e.g. `optimizer=:LD_LBFGS`, 
 gradient from [`objective_gradient!`](@ref) and are available for `nAGQ=1` only.
 
 By default, the starting values for model fitting are taken from a (non mixed,
-i.e. marginal ) GLM fit. Experience with larger datasets (many thousands of
+i.e. marginal ) GLM fit for β and from `m.optsum.initial` for θ. Experience with larger datasets (many thousands of
 observations and/or hundreds of levels of the grouping variables) has suggested
 that fitting a (Gaussian) linear mixed model on the untransformed data may
 provide better starting values and thus overall faster fits even though an
@@ -304,8 +304,6 @@ function StatsAPI.fit!(
     backend::Symbol=m.optsum.backend,
     optimizer::Symbol=m.optsum.optimizer,
 ) where {T}
-    β = copy(m.β)
-    θ = copy(m.θ)
     lm = m.LMM
     optsum = lm.optsum
 
@@ -321,17 +319,36 @@ function StatsAPI.fit!(
         throw(ArgumentError("The response is constant and thus model fitting has failed"))
     end
 
+    β = copy(m.β)
+    # start from `optsum.initial`, which may differ from the current `m.θ`, e.g. after the
+    # constructor fell back to small initial variances or when it was set by the user;
+    # it must be read before the LMM fit below, whose `unfit!` resets it
+    θ = copy(optsum.initial)
+    length(θ) == length(m.θ) || throw(
+        DimensionMismatch("length(m.optsum.initial) must equal the number of θ parameters")
+    )
+
     if !isempty(init_from_lmm)
+        # fit the LMM to the working response and weights at u = 0, not to those at the
+        # conditional modes at the initial θ, which `_initial_pirls!` leaves behind
+        foreach(u -> fill!(u, zero(T)), m.u)
+        updateη!(m)
+        GLM.wrkresp!(lm.y, m.resp)
+        reweight!(lm, m.resp.wrkwt)
         fit!(lm; progress)
         :θ in init_from_lmm && copyto!(θ, lm.θ)
         :β in init_from_lmm && copyto!(β, lm.β)
         unfit!(lm)
     end
 
-    if !fast
-        optsum.initial = vcat(β, lm.optsum.final)
-        optsum.final = copy(optsum.initial)
+    if fast
+        # PIRLS optimizes β too, starting from `m.β`
+        copyto!(m.β, β)
+        optsum.initial = θ
+    else
+        optsum.initial = vcat(β, θ)
     end
+    optsum.final = copy(optsum.initial)
 
     optsum.backend = backend
     optsum.optimizer = optimizer
@@ -448,7 +465,6 @@ function GeneralizedLinearMixedModel(
         f, tbl; weights, lmm_kwargs...
     )
     y = copy(LMM.y)
-    constresponse = all(==(first(y)), y)
     # the sqrtwts field must be the correct length and type but we don't know those
     # until after the model is constructed if wt is empty.  Because a LinearMixedModel
     # type is immutable, another one must be created.
@@ -507,19 +523,39 @@ function GeneralizedLinearMixedModel(
         similar(vv),
     )
 
-    # if the response is constant, there's no point (and this may even fail)
-    constresponse || try
-        deviance!(res, 1)
+    return _initial_pirls!(res)
+end
+
+"""
+    _initial_pirls!(m::GeneralizedLinearMixedModel)
+
+Run PIRLS for the random effects of `m` at the initial parameter vector `m.optsum.initial`,
+with `β` held fixed, as the first evaluation of the objective in [`fit!`](@ref) does. This
+also installs the working response and weights in `m.LMM`.
+
+If this fails with a `PosDefException`, warn and set the nonzero elements of
+`m.optsum.initial` (and `m.optsum.final`) to `1e-8`, i.e. start from very small variances.
+A full PIRLS run rather than a single evaluation of the deviance at `u = 0` is needed to
+detect failures in later PIRLS iterations.
+For a constant response, nothing is evaluated: there is no point and this may even fail.
+"""
+function _initial_pirls!(m::GeneralizedLinearMixedModel)
+    y = m.resp.y
+    all(==(first(y)), y) && return m
+    optsum = m.optsum
+    setθ!(m, optsum.initial)
+    try
+        pirls!(m, false)        # starts from u = 0
     catch ex
         ex isa PosDefException || rethrow()
         @warn "Evaluation at default initial parameter vector failed, " *
             "initializing to very small variances. This may result in long " *
             "model fitting times. You will probably also need to use " *
             "`init_from_lmm=[:β, :θ]` in order to fit the model."
-        res.optsum.initial[res.optsum.initial .!= 0] .= 1e-8
+        optsum.initial[optsum.initial .!= 0] .= 1e-8
+        copyto!(optsum.final, optsum.initial)
     end
-
-    return res
+    return m
 end
 
 function Base.getproperty(m::GeneralizedLinearMixedModel, s::Symbol)
@@ -529,18 +565,30 @@ function Base.getproperty(m::GeneralizedLinearMixedModel, s::Symbol)
         coef(m)
     elseif s == :beta
         m.β
+    elseif s == :βs || s == :betas
+        βs(m)
     elseif s == :objective
         objective(m)
     elseif s ∈ (:σ, :sigma)
         sdest(m)
-    elseif s == :σs
+    elseif s == :σs || s == :sigmas
         σs(m)
-    elseif s == :σρs
+    elseif s == :σρs || s == :sigmarhos
         σρs(m)
+    elseif s == :corr
+        vcov(m; corr=true)
+    elseif s == :vcov
+        vcov(m; corr=false)
+    elseif s == :stderror
+        stderror(m)
+    elseif s == :pvalues
+        ccdf.(Chisq(1), abs2.(coef(m) ./ stderror(m)))
     elseif s == :y
         m.resp.y
     elseif !hasfield(GeneralizedLinearMixedModel, s) && s ∈ propertynames(m.LMM, true)
         # automatically delegate as much as possible to the internal local linear approximation
+        # NB: properties that depend on the fixed effects or the dispersion must be handled
+        # above because the LMM's values for these differ from those of the GLMM
         # NB: the !hasfield call has to be first since we're calling getproperty() with m.LMM...
         getproperty(m.LMM, s)
     else
@@ -623,6 +671,8 @@ function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
         :theta,
         :beta,
         :coef,
+        :βs,
+        :betas,
         :λ,
         :σ,
         :sigma,
@@ -630,9 +680,13 @@ function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
         :y,
         :objective,
         :σρs,
+        :sigmarhos,
         :σs,
+        :sigmas,
         :corr,
         :vcov,
+        :stderror,
+        :pvalues,
         :PCA,
         :rePCA,
         (
@@ -896,17 +950,28 @@ function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) wher
     return v
 end
 
-function unfit!(model::GeneralizedLinearMixedModel{T}) where {T}
+function unfit!(model::GeneralizedLinearMixedModel)
+    return _initial_pirls!(_unfit_optsum!(model))
+end
+
+"""
+    _unfit_optsum!(model::GeneralizedLinearMixedModel)
+
+Mark `model` as unfitted and reset its initial parameter vector to the default, without
+checking it with [`_initial_pirls!`](@ref).
+
+`simulate!` uses this because `refit!` performs the check (and updates the working
+response and weights) anyway.
+"""
+function _unfit_optsum!(model::GeneralizedLinearMixedModel{T}) where {T}
     reevaluateAend!(model.LMM)
 
-    reterms = model.LMM.reterms
     optsum = model.LMM.optsum
     optsum.initial = map(x -> T(x[2] == x[3]), model.LMM.parmap)
     optsum.final = copy(optsum.initial)
     optsum.xtol_abs = fill!(copy(optsum.initial), 1.0e-10)
     optsum.initial_step = T[]
     optsum.feval = -1
-    deviance!(model, 1)
 
     return model
 end
