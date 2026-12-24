@@ -1,4 +1,7 @@
 using CategoricalArrays
+using Distributions
+using FiniteDiff
+using GLM: GLM
 using LinearAlgebra
 using MixedModels
 using SparseArrays
@@ -6,7 +9,7 @@ using StableRNGs
 using Test
 
 using MixedModels:
-    GradientWorkspace, _accumgradient!, _releverage!, dataset, nlevs
+    GradientWorkspace, _accumgradient!, _linkderivs!, _releverage!, dataset, nlevs
 
 include("modelcache.jl")
 
@@ -50,4 +53,66 @@ testθ(m) = [i == j ? 0.8 : 0.2 for (_, i, j) in m.parmap]
         Diagonal(m.sqrtwts) *
         reduce(hcat, [Matrix(rt) * kron(I(nlevs(rt)), rt.λ) for rt in m.reterms])
     @test h ≈ diag(ZΛ * ((ZΛ'ZΛ + I) \ ZΛ'))
+end
+
+@testset "derivatives of the working weights: $(nameof(typeof(d))), $(l)" for (d, l) in (
+    (Bernoulli(), GLM.LogitLink()),
+    (Bernoulli(), GLM.ProbitLink()),
+    (Bernoulli(), GLM.CloglogLink()),
+    (Bernoulli(), GLM.CauchitLink()),
+    (Binomial(), GLM.LogitLink()),
+    (Poisson(), GLM.LogLink()),
+    (Poisson(), GLM.SqrtLink()),
+    (Poisson(), GLM.IdentityLink()),
+    (Poisson(), GLM.PowerLink(0.0)),
+    (Poisson(), GLM.PowerLink(0.75)),
+    (Geometric(), GLM.LogLink()),
+    (NegativeBinomial(2.0), GLM.LogLink()),
+    (Gamma(), GLM.InverseLink()),
+    (Gamma(), GLM.LogLink()),
+    (InverseGaussian(), GLM.InverseSquareLink()),
+    (InverseGaussian(), GLM.LogLink()),
+    (Normal(), GLM.IdentityLink()),
+    (Normal(), GLM.SqrtLink()),
+)
+    # positive, so that they are in the domain of all the links
+    η = [0.2, 0.5, 0.9, 1.7]
+    y = d isa Union{Bernoulli,Binomial} ? [0.0, 1.0, 1.0, 0.0] : [1.0, 2.0, 1.0, 4.0]
+    off = Float64[]
+    wts = [1.0, 2.0, 3.0, 0.5]
+    # the elements are independent, so the derivatives can be evaluated together
+    resp(η) = GLM.updateμ!(GLM.GlmResp(copy(y), d, l, off, wts), copy(η))
+    score, dlogw, wobs = similar(η), similar(η), similar(η)
+    r = resp(η)
+    _linkderivs!(score, dlogw, wobs, r)
+    elementwise(f) = diag(FiniteDiff.finite_difference_jacobian(f, η))
+    @test score ≈ -elementwise(x -> resp(x).devresid) ./ 2 rtol = 1e-6
+    @test dlogw ≈ elementwise(x -> log.(resp(x).wrkwt)) rtol = 1e-6 atol = 1e-7
+    @test wobs ≈ -elementwise(x -> resp(x).wrkwt .* resp(x).wrkresid) rtol = 1e-6
+    # GLM.jl uses the log link as the default for Geometric but it is not the canonical one
+    if l == GLM.canonicallink(d) && !isa(d, Geometric)
+        @test wobs ≈ r.wrkwt
+    end
+end
+
+@testset "derivatives of the working weights in the tails" begin
+    η = [-50.0, -9.0, 9.0, 50.0]
+    for l in (GLM.LogitLink(), GLM.ProbitLink(), GLM.CloglogLink(), GLM.CauchitLink()),
+        y in (zeros(4), ones(4))
+
+        r = GLM.updateμ!(GLM.GlmResp(y, Bernoulli(), l, Float64[], Float64[]), copy(η))
+        v = ntuple(_ -> similar(η), 3)
+        _linkderivs!(v..., r)
+        # the working weights and residuals themselves are not finite for some links
+        ok = isfinite.(r.wrkwt .* r.wrkresid)
+        @testset "$l" for x in v
+            @test all(isfinite, x[ok])
+        end
+    end
+end
+
+@testset "unsupported links and distributions" begin
+    struct UnknownLink <: GLM.Link end
+    @test_throws ArgumentError MixedModels._dlogmueta(UnknownLink(), 0.1, 0.1, 0.9)
+    @test_throws ArgumentError MixedModels._dlogvar(Beta(), 0.1, 0.9)
 end
