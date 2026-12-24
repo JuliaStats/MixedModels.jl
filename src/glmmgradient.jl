@@ -420,6 +420,9 @@ function _refinemodes!(
     (; u, u₀, β, β₀) = m
     moved = false
     pdev = _penalizeddeviance(m)
+    # Close to the solution, a step changes the penalized deviance by less than its rounding
+    # error, which is up to n * eps relative to the sum.  Such a step must not be rejected.
+    rtol = length(m.y) * eps(T)
     for _ in 1:maxiter
         _linkderivs!(w.score, w.dlogw, w.wobs, m.resp)
         _mulZΛXt!(w.rhs, w, m, w.score)
@@ -444,7 +447,7 @@ function _refinemodes!(
             end
             updateη!(m)
             newpdev = _penalizeddeviance(m)
-            if newpdev ≤ pdev + 8 * eps(T) * abs(pdev)
+            if newpdev ≤ pdev + rtol * abs(pdev)
                 pdev = newpdev
                 accepted = true
                 break

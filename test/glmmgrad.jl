@@ -199,6 +199,25 @@ end
     @test last(m.LMM.L) ≈ L
 end
 
+@testset "refinement despite rounding errors" begin
+    # PIRLS gets so close to the modes that the last Newton step changes the penalized
+    # deviance by about its rounding error.  The step must be taken nevertheless.  Rejections
+    # depend on θ and are more frequent with --check-bounds=yes, as in Pkg.test.
+    m = designmodel(last(gfms[:contra]), dataset(:contra), GLM.ProbitLink())
+    fit!(m; fast=true, optimizer=:LD_LBFGS, progress=false)
+    w = ModeWorkspace(m; fast=true)
+    θ = copy(m.θ)
+    rng = StableRNG(1)
+    residuals = map(1:200) do _
+        _refined_objective!(w, m, θ .+ 2e-3 .* (rand(rng, 3) .- 0.5))
+        _linkderivs!(w.score, w.dlogw, w.wobs, m.resp)
+        q = MixedModels._mulZΛXt!(w.rhs, w, m, w.score)
+        q[1:sum(length, m.u)] .-= reduce(vcat, vec.(m.u))
+        return norm(q, Inf)
+    end
+    @test maximum(residuals) < 1e-9
+end
+
 # finite differences of the objective evaluated at the refined conditional modes.  The
 # fixed effects are scaled so that one step size is suitable for all the parameters.
 function fdgradient(w::GLMMGradientWorkspace, m::GeneralizedLinearMixedModel, x)
