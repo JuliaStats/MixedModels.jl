@@ -464,11 +464,8 @@ function GeneralizedLinearMixedModel(
         )
     end
     X = fullrankx(LMM.feterm)
-    # if the response is constant, there's no point (and this may even fail)
-    # we allow this instead of simply failing so that a constant response can
-    # be used as the starting point to simulation where the response will be
-    # overwritten before fitting
-    constresponse || updateL!(LMM)
+    # `L` is not updated here: `deviance!(res, 1)` below updates it after installing the
+    # working weights, inside the `try` that falls back to small initial variances.
     # fit a glm to the fixed-effects only
     T = eltype(LMM.Xymat)
     # newer versions of GLM (>1.8.0) have a kwarg dropcollinear=true
