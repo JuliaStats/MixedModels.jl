@@ -1078,7 +1078,6 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#958]: https://github.com/JuliaStats/MixedModels.jl/issues/958
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
@@ -1091,6 +1090,7 @@ Package dependencies
 [#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
 [#980]: https://github.com/JuliaStats/MixedModels.jl/issues/980
 [#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
+[#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
