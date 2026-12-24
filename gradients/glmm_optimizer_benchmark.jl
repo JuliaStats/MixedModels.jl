@@ -267,21 +267,27 @@ end
 function fittable(rows, timings)
     println("## Complete fits\n")
     println("Δ is the difference in the objective from the best one reached for that model")
-    println("and parameterization. max|∇| is for the scaled parameters.\n")
+    println("and parameterization. max|∇| is for the scaled parameters.")
+    timings && println("The speed-ups are those of the LD_* optimizers over the two baselines.")
+    println()
+    # LN_NEWUOA is replaced by LN_BOBYQA for a single parameter
+    rows = unique(d -> (d["model"], d["fast"], d["optimizer"]), rows)
     header = ["model", "fast", "parameters", "optimizer", "evaluations"]
-    timings && append!(header, ["time (s)", "speed-up"])
+    timings && append!(header, ["time (s)", "vs. NEWUOA", "vs. BOBYQA"])
     append!(header, ["Δ", "max\\|∇\\|", "return value"])
     body = Vector{String}[]
     for d in rows
         same = filter(e -> e["model"] == d["model"] && e["fast"] == d["fast"], rows)
         best = minimum(e -> num(e, "dev"), same)
-        free = [num(e, "time") for e in same if !startswith(e["optimizer"], "LD")]
         r = [d["model"], d["fast"], d["npar"], d["optimizer"], d["feval"]]
         if timings
             t = num(d, "time")
-            speedup = startswith(d["optimizer"], "LD") && !isempty(free) ?
-                      @sprintf("%.1f×", minimum(free) / t) : ""
-            append!(r, [@sprintf("%.3f", t), speedup])
+            push!(r, @sprintf("%.4f", t))
+            for baseline in ("LN_NEWUOA", "LN_BOBYQA")
+                i = findfirst(e -> e["optimizer"] == baseline, same)
+                skip = isnothing(i) || !startswith(d["optimizer"], "LD")
+                push!(r, skip ? "" : @sprintf("%.1f×", num(same[i], "time") / t))
+            end
         end
         append!(r, [@sprintf("%.1e", num(d, "dev") - best), @sprintf("%.1e", num(d, "maxg")),
             d["ret"]])
