@@ -1,5 +1,6 @@
 MixedModels v5.15.3 Release Notes
 ================================
+- Precompile the generalized linear mixed model display to reduce first-display latency. [#679]
 - Prior and working weights are now applied to the blocks of the cross-product matrix `A` that pair two random-effects terms of which at least one is vector-valued, e.g. `(1 + x | g)` with `(1 | h)`.[#949]
   Previously, these blocks were formed from the unweighted model matrices at model construction, and `updateA!` applied the weights only to blocks stored densely.
   Consequently, weighted `LinearMixedModel`s with such terms were fit to the wrong objective.
@@ -20,7 +21,6 @@ MixedModels v5.15.3 Release Notes
 
 MixedModels v5.15.2 Release Notes
 ================================
-- Precompile the generalized linear mixed model display to reduce first-display latency. [#679]
 - The covariance parameters `θ` of a fitted `GeneralizedLinearMixedModel` are now the rectified ones, i.e. with non-negative diagonal elements of `λ`, as for a `LinearMixedModel`.
   Previously, `λ` was rectified after the optimization but `m.θ` and `m.optsum.final` kept the values from the optimizer, which could have negative diagonal elements, and these were then restored in `λ`.
   The fitted model, e.g. the deviance and the variance components, is unchanged.[#946]
