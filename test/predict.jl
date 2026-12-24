@@ -244,6 +244,10 @@ end
 
     @testset "GLMM" begin
         contra = dataset(:contra)
+        contranew = transform(
+            DataFrame(contra), :dist => ByRow(x -> x == "D01" ? "NEW" : x) => :dist
+        )
+        isnew = contranew.dist .== "NEW"
         for fast in [true, false]
             gm0 = fit(
                 MixedModel, first(gfms[:contra]), contra, Bernoulli(); fast, progress=false
@@ -258,6 +262,11 @@ end
             @test predict(gm0; type=:linpred) ≈ GLM.linkfun.(Ref(Link(gm0)), fitted(gm0))
             @test predict(gm0, contra; type=:linpred) ≈ gm0.resp.eta
             @test predict(gm0, contra; type=:response) ≈ gm0.resp.mu
+            for (type, vals) in (:linpred => gm0.resp.eta, :response => gm0.resp.mu)
+                ymissing = predict(gm0, contranew; type, new_re_levels=:missing)
+                @test ismissing.(ymissing) == isnew
+                @test collect(skipmissing(ymissing)) ≈ vals[.!isnew]
+            end
             # the conditional modes must be those used in the linear predictor
             @test ranef(gm0) == gm0.b
             @test ranef(gm0; uscale=true) == gm0.u
