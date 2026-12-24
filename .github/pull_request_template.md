@@ -7,6 +7,7 @@ Did behavior change? Did you add new features? If so, please update NEWS.md
 <!--
 Write the placeholder literally as [#PR]; you don't need to know the number of this PR.
 After you open this PR, CI replaces the placeholder with the number, updates the cross-references at the end of NEWS.md and pushes a commit to your branch.
+The CI runs for that commit only start after someone with write access selects "Approve workflows to run" on the PR page.
 Run `git pull --rebase` before you push again.
 
 CI can't push to forks. If this PR comes from a fork, then the "NEWS references" check fails until you

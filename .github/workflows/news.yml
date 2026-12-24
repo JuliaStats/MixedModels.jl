@@ -9,12 +9,13 @@ on:
   pull_request:
     paths:
       - 'NEWS.md'
-permissions:
-  contents: read
+permissions: {}
 jobs:
   news:
     name: Update references
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # to push to the PR branch; always read-only for forks
     env:
       SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
@@ -25,7 +26,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
           # the merge base and the base branch are needed
           fetch-depth: 0
-          persist-credentials: false
+          # for the push in the last step
+          persist-credentials: true
       - uses: julia-actions/setup-julia@v3
         with:
           version: '1'
@@ -52,23 +54,16 @@ jobs:
         run: |
           echo "::error file=NEWS.md::This workflow can't push to forks. Please replace [#PR] with [#$PR_NUMBER] in your NEWS.md entries and run 'julia docs/NEWS-update.jl'. The previous step shows the expected changes."
           exit 1
-      # A push with GITHUB_TOKEN would not trigger the other workflows, which would leave
-      # the new commit without CI results, so we use the deploy key instead.
-      # Documenter requires the key to be stored with base64 encoding.
+      # The CI runs for a commit pushed with GITHUB_TOKEN have to be approved on the PR page
+      # by someone with write access. A deploy key would avoid this, but we don't want to
+      # expose a long-lived key here.
+      # https://docs.github.com/en/actions/concepts/security/github_token
       - name: Commit and push
         if: steps.changes.outputs.changed == 'true' && env.SAME_REPO == 'true'
         env:
-          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
-          keyfile="$RUNNER_TEMP/deploy_key"
-          hosts="$RUNNER_TEMP/known_hosts"
-          trap 'rm -f "$keyfile"' EXIT
-          (umask 077 && printf '%s' "$DOCUMENTER_KEY" | base64 --decode > "$keyfile")
-          # from https://api.github.com/meta
-          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$hosts"
-          export GIT_SSH_COMMAND="ssh -i $keyfile -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts -o StrictHostKeyChecking=yes"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Update references in NEWS.md" -- NEWS.md
-          git push "git@github.com:$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$HEAD_REF"
+          git push origin "HEAD:refs/heads/$HEAD_REF"
