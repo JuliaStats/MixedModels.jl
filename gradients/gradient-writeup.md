@@ -7,6 +7,7 @@ The approach in brief: the objective depends on $\boldsymbol\theta$ only through
 Differentiating $\boldsymbol\Omega_{\boldsymbol\theta} = \mathbf{L}_{\boldsymbol\theta}\mathbf{L}_{\boldsymbol\theta}^\top$ turns each gradient component into a trace (§2) that is the inner product of a derivative matrix $\dot{\boldsymbol\Omega}$ with a single matrix $\mathbf{S}$ shared by all parameters (§3).
 $\dot{\boldsymbol\Omega}$ is sparse and never formed: its contraction with $\mathbf{S}$ reduces to small per-term matrix products (§4).
 The cost is dominated by computing the needed blocks of $\mathbf{L}^{-1}$ and $\mathbf{S}$, which exploits the block structure of $\mathbf{L}$ (§5).
+The gradient of the Laplace approximation for a `GeneralizedLinearMixedModel` builds on the same kernels (§8).
 
 **Notation.** We follow Bates, Alday and Kokandakar (2026), "Mixed-Model Log-Likelihood Evaluation via a Blocked Cholesky Factorization", *Journal of Data Science*, [doi:10.6339/26-JDS1246](https://doi.org/10.6339/26-JDS1246), §§2–3 and §5.2.
 
@@ -397,3 +398,141 @@ $10^{-12}$.
   RFP storage), each also against the path it replaces.
 
 The individual kernels are unit-tested on both sides of the static-size cutoffs.
+
+---
+
+## 8. Generalized linear mixed models
+
+`src/glmmgradient.jl` evaluates the gradient of the objective of a `GeneralizedLinearMixedModel` with the Laplace approximation (`nAGQ=1`).
+In this section $\mathbf{Z}$, $\mathbf{X}$ and $\boldsymbol\Lambda$ (without the fixed-effects block) have their usual meaning, $\mathbf{u}$ are the spherical random effects, and $\boldsymbol\eta = \mathbf{X}\boldsymbol\beta + \mathbf{Z}\boldsymbol\Lambda\mathbf{u}$ is the linear predictor, plus the offset if there is one.
+
+### The objective
+
+With the squared deviance residuals $d_i(\eta_i)$ and the diagonal matrix $\mathbf{W}(\boldsymbol\eta)$ of the working weights $w_i = (d\mu_i/d\eta_i)^2/V(\mu_i)$, times the prior weights,
+
+$$
+f = \underbrace{\sum_{i=1}^n d_i(\eta_i) + \|\mathbf{u}\|^2}_{\text{penalized deviance}}
++ \log|\mathbf{M}|,
+\qquad \mathbf{M} = \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}\mathbf{Z}\boldsymbol\Lambda + \mathbf{I},
+$$
+
+evaluated at the conditional modes $\mathbf{u} = \tilde{\mathbf{u}}$, which minimize the penalized deviance.
+There are two versions of it:
+
+- `fast=false`: $f(\boldsymbol\beta, \boldsymbol\theta)$ with $\tilde{\mathbf{u}}(\boldsymbol\beta,\boldsymbol\theta)$;
+- `fast=true`: $f(\boldsymbol\theta)$, where $\tilde{\mathbf{u}}(\boldsymbol\theta)$ and $\tilde{\boldsymbol\beta}(\boldsymbol\theta)$ jointly minimize the penalized deviance.
+  This $\tilde{\boldsymbol\beta}$ does not minimize $f$, because of the log-determinant.
+
+### Derivatives with respect to the linear predictor
+
+Three derivatives are needed for each observation (`_linkderivs!`).
+With $\kappa = \mu''/\mu'$, where primes denote derivatives of the inverse link with respect to $\eta$, and $\nu = \mu' V'(\mu)/V(\mu)$,
+
+$$
+\begin{aligned}
+s &= -\tfrac12\frac{\partial d}{\partial\eta} = \frac{(y-\mu)\mu'}{V(\mu)}
+  && \text{(score)}, \\
+\frac{\partial\log w}{\partial\eta} &= 2\kappa - \nu, \\
+w^{o} &= -\frac{\partial s}{\partial\eta} = w - s(\kappa - \nu) && \text{(observed information)}.
+\end{aligned}
+$$
+
+For the canonical link $\mu' \propto V(\mu)$, so $\kappa=\nu$ and $w^o = w$: the observed and the expected information coincide.
+For other links $w^o$ depends on $y$ and can be negative.
+GLM.jl provides neither $\kappa$ nor $V'/V$, so they are defined in `src/glmmgradient.jl` for every link and distribution in GLM.jl.
+
+### The total derivative
+
+For any parameter $\phi$, write $\dot{}$ for $\partial/\partial\phi$ and $\dot{\boldsymbol\eta}_0$ for the derivative of $\boldsymbol\eta$ at fixed $\mathbf{u}$, so that $\dot{\boldsymbol\eta} = \dot{\boldsymbol\eta}_0 + \mathbf{Z}\boldsymbol\Lambda\dot{\mathbf{u}}$.
+The penalized deviance is stationary in $\mathbf{u}$ and hence contributes only $-2\mathbf{s}^\top\dot{\boldsymbol\eta}_0$.
+The log-determinant depends on $\phi$ directly through $\boldsymbol\Lambda$ and through the weights,
+
+$$
+\dot f = -2\mathbf{s}^\top\dot{\boldsymbol\eta}_0
++ \operatorname{tr}\bigl(\mathbf{M}^{-1}\dot{\mathbf{M}}\bigr)\big|_{\mathbf{W}}
++ \mathbf{c}^\top\dot{\boldsymbol\eta},
+\qquad
+c_i = h_i\,\frac{\partial\log w_i}{\partial\eta_i},
+\qquad
+\mathbf{h} = \operatorname{diag}\bigl(\mathbf{W}^{1/2}\mathbf{Z}\boldsymbol\Lambda\mathbf{M}^{-1}\boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}^{1/2}\bigr).
+$$
+
+- The second term is $(\star)$ for the working weights and $w_j = 0$ for the fixed effects and the response, i.e. the gradient of §§3–5 with `wx = wy = 0` (`_accumgradient!`).
+- $\mathbf{h}$ are the leverages of the random effects.
+  They need the entries of $\mathbf{M}^{-1} = \mathbf{S}$ on the pattern of $\mathbf{A}$, which are exactly those formed for the second term (`_releverage!`).
+  The only change to §5 is that the `:scalar` and `:scalar3` routes store these entries (`store_scalar=true`) instead of accumulating them directly.
+
+**The change in the conditional modes.**
+Differentiating the stationarity condition $\boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{s} = \mathbf{u}$ gives
+
+$$
+\mathbf{H}\dot{\mathbf{u}} = \dot{\boldsymbol\Lambda}^\top\mathbf{Z}^\top\mathbf{s} - \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}^o\dot{\boldsymbol\eta}_0,
+\qquad
+\mathbf{H} = \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}^o\mathbf{Z}\boldsymbol\Lambda + \mathbf{I}.
+$$
+
+As only $\mathbf{c}^\top\mathbf{Z}\boldsymbol\Lambda\dot{\mathbf{u}}$ is needed, a single adjoint solve $\mathbf{H}\mathbf{v} = \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{c}$ serves all the parameters:
+
+$$
+\dot f = \operatorname{tr}\bigl(\mathbf{M}^{-1}\dot{\mathbf{M}}\bigr)\big|_{\mathbf{W}}
++ \mathbf{e}^\top\dot{\boldsymbol\eta}_0 + \mathbf{v}^\top\dot{\boldsymbol\Lambda}^\top\mathbf{Z}^\top\mathbf{s},
+\qquad
+\mathbf{e} = \mathbf{c} - 2\mathbf{s} - \mathbf{W}^o\mathbf{Z}\boldsymbol\Lambda\mathbf{v}.
+$$
+
+For $\boldsymbol\beta$, $\dot{\boldsymbol\Lambda} = \mathbf{0}$ and $\partial f/\partial\boldsymbol\beta = \mathbf{X}^\top\mathbf{e}$.
+For $\boldsymbol\theta$, $\dot{\boldsymbol\eta}_0 = \mathbf{Z}\dot{\boldsymbol\Lambda}\mathbf{u}$, and the last two terms again collect into one $p_i\times p_i$ matrix per random-effects term.
+With $\mathbf{U}_i$, $\mathbf{V}_i$ the $p_i\times\ell_i$ matrices of the elements of $\mathbf{u}$ and $\mathbf{v}$ for term $i$, and $\operatorname{mat}_i$ reshaping a vector to that size,
+
+$$
+\operatorname{mat}_i(\mathbf{Z}_i^\top\mathbf{e})\,\mathbf{U}_i^\top + \operatorname{mat}_i(\mathbf{Z}_i^\top\mathbf{s})\,\mathbf{V}_i^\top .
+$$
+
+**`fast=true`.**
+The fixed effects join the conditional modes: $\mathbf{Z}\boldsymbol\Lambda$ is replaced by $[\mathbf{Z}\boldsymbol\Lambda\ \mathbf{X}]$ in the adjoint solve, the identity in $\mathbf{H}$ applies to the random effects only, and $\mathbf{e}$ includes $-\mathbf{W}^o\mathbf{X}\mathbf{v}_\beta$.
+Everything else is unchanged.
+The leverages remain those of the random effects, as the determinant does not involve $\mathbf{X}$.
+
+### Solving with the observed information
+
+The Cholesky factor $\mathbf{L}$ is that of $\mathbf{M}$, which is $\mathbf{H}$ for the canonical link only.
+$\mathbf{H}$ cannot be factored by the same code, because $w^o_i < 0$ has no square root.
+`_solveobs!` uses conjugate gradients with $\mathbf{L}\mathbf{L}^\top$ as the preconditioner.
+This takes one iteration for the canonical link; the prototype needed 9–17 for the probit, complementary log-log and square-root links on the example data sets.
+Each iteration costs two products with $\mathbf{Z}\boldsymbol\Lambda$ and one solve with $\mathbf{L}$.
+
+### Accuracy of the conditional modes
+
+$f$ is not stationary in $\mathbf{u}$, because of the log-determinant, so an error in $\tilde{\mathbf{u}}$ causes an error of the same order in $f$ and its gradient.
+PIRLS stops when the change in $f$ is small.
+For the canonical link it is Newton's method and converges quadratically, so the modes are then accurate.
+For other links it converges linearly and they are not.
+`_refinemodes!` therefore takes Newton steps, computed by `_solveobs!`, from the result of PIRLS.
+Most of these steps update only $\boldsymbol\eta$ and the derivatives above and reuse $\mathbf{L}$ as the preconditioner; $\mathbf{L}$ is updated once at the end.
+
+As a consequence, the objective seen by the gradient-based optimizers differs slightly from the usual one.
+After the optimization, `fit!` evaluates the usual objective at the estimates and reports that as `fmin`, so that fits by different optimizers can be compared.
+
+### Scaling the fixed effects
+
+With `fast=false` the optimizer works on $[\boldsymbol\beta; \boldsymbol\theta]$.
+The scale of $\boldsymbol\beta$ depends on the units of the covariates, and LBFGS starts from the identity as the inverse Hessian.
+In the prototype, an unscaled LBFGS fit of the `grouseticks` model stopped with a deviance 68 above the optimum, because the covariate `height` is around 450.
+The NLopt backend therefore passes $\beta_j$ times the root mean square of column $j$ of $\mathbf{X}$ to the optimizer (`_paramscale`).
+As for a `LinearMixedModel`, the objective and the gradient are also divided by $n$.
+
+### Limitations
+
+- Adaptive Gauss-Hermite quadrature (`nAGQ > 1`) has a different objective; its gradient is not implemented.
+- `gradient=:forwarddiff` is not available for GLMMs.
+- The default optimizer remains the derivative-free `:LN_NEWUOA`.
+
+### Validation
+
+`test/glmmgrad.jl` compares the gradient with five-point finite differences of the objective at the refined modes (`rtol` 1e-7) for
+
+- logit, probit and complementary log-log links for scalar, vector-valued, crossed and partially crossed random-effects terms, and the log and square-root links for Poisson models with three terms;
+- both `fast=false` and `fast=true`;
+- RFP storage, prior weights and an offset.
+
+The leverages, the solves with $\mathbf{L}$ and with $\mathbf{H}$, the derivatives with respect to $\eta$ and the stationarity of the refined modes are also tested separately, the leverages and solves against dense matrices.
