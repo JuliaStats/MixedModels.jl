@@ -853,18 +853,30 @@ function Base.getproperty(m::GeneralizedLinearMixedModel, s::Symbol)
         coef(m)
     elseif s == :beta
         m.β
+    elseif s == :βs || s == :betas
+        βs(m)
     elseif s == :objective
         objective(m)
     elseif s ∈ (:σ, :sigma)
         sdest(m)
-    elseif s == :σs
+    elseif s == :σs || s == :sigmas
         σs(m)
-    elseif s == :σρs
+    elseif s == :σρs || s == :sigmarhos
         σρs(m)
+    elseif s == :corr
+        vcov(m; corr=true)
+    elseif s == :vcov
+        vcov(m; corr=false)
+    elseif s == :stderror
+        stderror(m)
+    elseif s == :pvalues
+        ccdf.(Chisq(1), abs2.(coef(m) ./ stderror(m)))
     elseif s == :y
         m.resp.y
     elseif !hasfield(GeneralizedLinearMixedModel, s) && s ∈ propertynames(m.LMM, true)
         # automatically delegate as much as possible to the internal local linear approximation
+        # NB: properties that depend on the fixed effects or the dispersion must be handled
+        # above because the LMM's values for these differ from those of the GLMM
         # NB: the !hasfield call has to be first since we're calling getproperty() with m.LMM...
         getproperty(m.LMM, s)
     else
@@ -979,6 +991,8 @@ function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
         :theta,
         :beta,
         :coef,
+        :βs,
+        :betas,
         :λ,
         :σ,
         :sigma,
@@ -986,9 +1000,13 @@ function Base.propertynames(m::GeneralizedLinearMixedModel, private::Bool=false)
         :y,
         :objective,
         :σρs,
+        :sigmarhos,
         :σs,
+        :sigmas,
         :corr,
         :vcov,
+        :stderror,
+        :pvalues,
         :PCA,
         :rePCA,
         (
