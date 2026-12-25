@@ -15,11 +15,12 @@
 # Options are of the form `--key=value`:
 #
 #     --models=contra,verbagg      models to run (default: all but the large ones)
-#     --optimizers=LN_NEWUOA,...   optimizers to fit with
+#     --optimizers=LN_NEWUOA,...   optimizers to fit with, see below
 #     --fast=false,true            parameterizations to run
 #     --reps=3                     timed fits per configuration (the fastest is reported)
 #     --seconds=2                  time budget for each kernel of the per-evaluation table
-#     --maxtime=-1                 `OptSummary.maxtime` in seconds for each fit
+#     --maxtime=-1                 `OptSummary.maxtime` in seconds for each fit, NLopt only
+#     --maxfeval=-1                `OptSummary.maxfeval` for each fit
 #     --blasthreads=1              number of BLAS threads
 #     --evals=false                skip the per-evaluation table
 #     --fits=false                 skip the fit table
@@ -27,6 +28,12 @@
 #                                  not depend on the load of the machine, the times do, so
 #                                  run with timings on an otherwise idle machine only.
 #     --list=true                  list the models and exit
+#
+# Optimizers are given by their NLopt name or, for those of PRIMA, as `prima:newuoa` and
+# `prima:bobyqa`.  A suffix such as `@0.1` changes the initial step.  For PRIMA it is
+# `rhobeg`, which applies to the parameters scaled by the standard deviations of the columns
+# of X.  For NLopt it is relative to the reciprocal root mean square of these columns.
+# LN_NEWUOA uses the smallest of the steps for all parameters.
 #
 # The MovieLens models at the end of the suite (`ml1m*` and `ml25m*`) are large and run only
 # when they are named in `--models`.  The `ml25m*` models need a table of the ratings joined
@@ -40,6 +47,7 @@ using MixedModelsDatasets: dataset
 using GLM: CloglogLink, Link, LogitLink, LogLink, ProbitLink, SqrtLink
 using LinearAlgebra: BLAS, PosDefException
 using Logging: NullLogger, with_logger
+using PRIMA: PRIMA
 using Printf: @sprintf
 using Random: Xoshiro, randperm
 using StatsModels: ConstantTerm, Term
@@ -223,14 +231,26 @@ function worker_eval(name, fast, seconds)
     return nothing
 end
 
-function worker_fit(name, fast, optimizer, reps, maxtime)
+# set the options of the fit from the specification of the optimizer
+function configure!(m, spec, fast)
+    optimizer, step... = split(spec, '@')
+    isprima = startswith(optimizer, "prima:")
+    if !isempty(step)
+        h = parse(Float64, only(step))
+        isprima ? (m.optsum.rhobeg = h) : (m.optsum.initial_step = h .* scales(m, fast))
+    end
+    return (; fast, progress=false, backend=isprima ? :prima : :nlopt,
+        optimizer=Symbol(chopprefix(optimizer, "prima:")))
+end
+
+function worker_fit(name, fast, spec, reps, maxtime, maxfeval)
     # compile with a few evaluations on a separate model.  Stopping that early can leave the
     # optimizer at a point where the objective cannot be evaluated, which does not matter here.
     warmup = buildmodel(getbenchmodel(name))
     warmup.optsum.maxfeval = 5
     with_logger(NullLogger()) do
         try
-            fit!(warmup; fast, optimizer, progress=false)
+            fit!(warmup; configure!(warmup, spec, fast)...)
         catch ex
             ex isa PosDefException || rethrow()
         end
@@ -240,12 +260,20 @@ function worker_fit(name, fast, optimizer, reps, maxtime)
     models = [buildmodel(getbenchmodel(name)) for _ in 1:reps]
     time = minimum(models) do m
         m.optsum.maxtime = maxtime
+        m.optsum.maxfeval = maxfeval
+        kwargs = configure!(m, spec, fast)
         GC.gc()
-        return @elapsed fit!(m; fast, optimizer, progress=false)
+        return @elapsed fit!(m; kwargs...)
     end
     allequal(m.optsum.feval for m in models) || @warn "evaluations differ between fits" name
     m = last(models)
-    (; feval, returnvalue, final) = m.optsum
+    (; feval, returnvalue, final, fitlog) = m.optsum
+    # evaluations until the objective is within 0.01 of its smallest value
+    values = [e.objective for e in fitlog]
+    near = findfirst(<=(minimum(values) + 0.01), values)
+    # LN_NEWUOA is replaced by LN_BOBYQA for a single parameter
+    replaced = m.optsum.optimizer == :LN_BOBYQA
+    optimizer = replaced ? replace(spec, "NEWUOA" => "BOBYQA") : spec
     # The same accurate evaluation for all optimizers, so that differences in the objective
     # are not differences in the convergence of PIRLS
     x = copy(final)
@@ -253,7 +281,7 @@ function worker_fit(name, fast, optimizer, reps, maxtime)
     g = similar(x)
     dev = objective_gradient!(w, g, m, x)
     maxg = maximum(abs, g .* scales(m, fast))
-    report("FIT"; model=name, fast, optimizer=m.optsum.optimizer, npar=length(x), feval, time,
+    report("FIT"; model=name, fast, optimizer, npar=length(x), feval, near, time,
         dev, maxg, ret=returnvalue)
     return nothing
 end
@@ -264,7 +292,8 @@ end
 
 const DEFAULTS = Dict("models" => join((bm.name for bm in MODELS), ","),
     "optimizers" => "LN_NEWUOA,LN_BOBYQA,LD_LBFGS", "fast" => "false,true",
-    "reps" => "3", "seconds" => "2", "maxtime" => "-1", "blasthreads" => "1",
+    "reps" => "3", "seconds" => "2", "maxtime" => "-1", "maxfeval" => "-1",
+    "blasthreads" => "1",
     "evals" => "true", "fits" => "true", "timings" => "true", "list" => "false")
 
 function parseoptions(args)
@@ -325,19 +354,20 @@ end
 function fittable(rows, timings)
     println("## Complete fits\n")
     println("Δ is the difference in the objective from the best one reached for that model")
-    println("and parameterization. max|∇| is for the scaled parameters.")
+    println("and parameterization. max|∇| is for the scaled parameters. \"to 0.01\" is the number")
+    println("of evaluations until the objective was within 0.01 of the smallest one of that fit.")
     timings && println("The speed-ups are those of the LD_* optimizers over the two baselines.")
     println()
     # LN_NEWUOA is replaced by LN_BOBYQA for a single parameter
     rows = unique(d -> (d["model"], d["fast"], d["optimizer"]), rows)
-    header = ["model", "fast", "parameters", "optimizer", "evaluations"]
+    header = ["model", "fast", "parameters", "optimizer", "evaluations", "to 0.01"]
     timings && append!(header, ["time (s)", "vs. NEWUOA", "vs. BOBYQA"])
     append!(header, ["Δ", "max\\|∇\\|", "return value"])
     body = Vector{String}[]
     for d in rows
         same = filter(e -> e["model"] == d["model"] && e["fast"] == d["fast"], rows)
         best = minimum(e -> num(e, "dev"), same)
-        r = [d["model"], d["fast"], d["npar"], d["optimizer"], d["feval"]]
+        r = [d["model"], d["fast"], d["npar"], d["optimizer"], d["feval"], d["near"]]
         if timings
             t = num(d, "time")
             push!(r, @sprintf("%.4f", t))
@@ -382,7 +412,7 @@ function driver(args)
     if parse(Bool, opts["fits"])
         rows = [
             runworker("FIT", "fit", opts["blasthreads"], n, f, o, opts["reps"],
-                opts["maxtime"])
+                opts["maxtime"], opts["maxfeval"])
             for n in names for f in fasts for o in split(opts["optimizers"], ',')
         ]
         fittable(filter(!isnothing, rows), timings)
@@ -396,7 +426,8 @@ if !isempty(ARGS) && first(ARGS) in ("eval", "fit")
     if first(ARGS) == "eval"
         worker_eval(name, fast, parse(Float64, ARGS[5]))
     else
-        worker_fit(name, fast, Symbol(ARGS[5]), parse(Int, ARGS[6]), parse(Float64, ARGS[7]))
+        worker_fit(name, fast, ARGS[5], parse(Int, ARGS[6]), parse(Float64, ARGS[7]),
+            parse(Int, ARGS[8]))
     end
 else
     driver(ARGS)
