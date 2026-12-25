@@ -524,7 +524,7 @@ As for a `LinearMixedModel`, the objective and the gradient are also divided by 
 
 ### When the gradient pays off
 
-The tables compare `LD_LBFGS` with both `LN_NEWUOA`, the default, and `LN_BOBYQA` on complete fits (`gradients/glmm_optimizer_benchmark.jl`; Julia 1.10 on Tiger Lake, OpenBLAS with 1 thread, commits 282d4f64b for ∇/obj and d8fa526e7 for the fits, fastest of 3 fits of newly constructed models).
+The tables compare `LD_LBFGS` with both `LN_NEWUOA`, the default, and `LN_BOBYQA` on complete fits (`gradients/glmm_optimizer_benchmark.jl`; Julia 1.10 on Tiger Lake, OpenBLAS with 1 thread, commits 282d4f64b for ∇/obj and 844414532 for the fits, fastest of 3 fits of newly constructed models).
 ∇/obj is the time for the gradient, which includes the objective, relative to that for the objective alone.
 The last two columns are the speed-ups of `LD_LBFGS`.
 
@@ -532,38 +532,38 @@ With `fast=false`:
 
 | model | n | parameters | ∇/obj | evals NEWUOA / BOBYQA / LBFGS | NEWUOA (s) | BOBYQA (s) | LBFGS (s) | vs. NEWUOA | vs. BOBYQA |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| cbpp | 56 | 5 | 1.2 | 63 / 74 / 11 | 0.0042 | 0.0047 | 0.0012 | 3.4× | 3.8× |
-| contra | 1934 | 8 | 1.3 | 1634 / 229 / 16 | 0.79 | 0.12 | 0.0115 | 69.2× | 10.1× |
-| contra_probit | 1934 | 8 | 2.1 | 2037 / 341 / 18 | 1.49 | 0.26 | 0.0270 | 55.2× | 9.5× |
-| contra_cloglog | 1934 | 8 | 1.3 | 2044 / 283 / 17 | 12.08 | 1.66 | 0.13 | 90.5× | 12.4× |
-| contra_slope | 1934 | 5 | 1.6 | 93 / 73 / 17 | 0.0542 | 0.0438 | 0.0180 | 3.0× | 2.4× |
-| grouseticks | 403 | 7 | 1.0 | 2925 / 759 / 28 | 66.01 | 17.32 | 0.71 | 93.0× | 24.4× |
-| verbagg | 7584 | 8 | 1.3 | 829 / 404 / 22 | 2.64 | 1.31 | 0.0959 | 27.5× | 13.7× |
-| verbagg_probit | 7584 | 8 | 1.8 | 832 / 666 / 24 | 4.63 | 3.76 | 0.25 | 18.3× | 14.9× |
-| verbagg_slope | 7584 | 13 | 3.6 | 1387 / 326 / 21 | 8.46 | 1.96 | 0.46 | 18.5× | 4.3× |
-| simulated | 50000 | 6 | 10.0 | 117 / 185 / 18 | 3.45 | 5.41 | 4.98 | 0.7× | 1.1× |
+| cbpp | 56 | 5 | 1.2 | 63 / 74 / 11 | 0.0040 | 0.0047 | 0.0013 | 3.1× | 3.6× |
+| contra | 1934 | 8 | 1.3 | 1634 / 229 / 16 | 0.83 | 0.11 | 0.0113 | 73.7× | 10.0× |
+| contra_probit | 1934 | 8 | 2.1 | 2037 / 341 / 18 | 1.50 | 0.24 | 0.0263 | 56.8× | 9.2× |
+| contra_cloglog | 1934 | 8 | 1.3 | 2044 / 283 / 17 | 11.95 | 1.68 | 0.13 | 90.2× | 12.7× |
+| contra_slope | 1934 | 5 | 1.6 | 93 / 73 / 17 | 0.0513 | 0.0406 | 0.0177 | 2.9× | 2.3× |
+| grouseticks | 403 | 7 | 1.0 | 2925 / 759 / 28 | 64.99 | 17.01 | 0.72 | 90.3× | 23.6× |
+| verbagg | 7584 | 8 | 1.3 | 829 / 404 / 22 | 2.57 | 1.28 | 0.0987 | 26.1× | 13.0× |
+| verbagg_probit | 7584 | 8 | 1.8 | 832 / 666 / 24 | 4.61 | 3.90 | 0.24 | 19.0× | 16.1× |
+| verbagg_slope | 7584 | 13 | 3.6 | 1387 / 326 / 21 | 8.26 | 1.94 | 0.45 | 18.2× | 4.3× |
+| simulated | 50000 | 6 | 10.0 | 117 / 185 / 18 | 3.98 | 5.84 | 5.21 | 0.8× | 1.1× |
 
 With `fast=true`, where `LN_BOBYQA` replaces `LN_NEWUOA` for a single parameter:
 
 | model | n | parameters | ∇/obj | evals NEWUOA / BOBYQA / LBFGS | NEWUOA (s) | BOBYQA (s) | LBFGS (s) | vs. NEWUOA | vs. BOBYQA |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| cbpp | 56 | 1 | 1.7 | – / 22 / 6 | – | 0.0019 | 0.0011 | – | 1.6× |
-| contra | 1934 | 1 | 1.4 | – / 16 / 9 | – | 0.0089 | 0.0077 | – | 1.2× |
-| contra_probit | 1934 | 1 | 2.1 | – / 17 / 11 | – | 0.0159 | 0.0219 | – | 0.7× |
-| contra_cloglog | 1934 | 1 | 1.3 | – / 28 / 8 | – | 0.17 | 0.0695 | – | 2.4× |
-| contra_slope | 1934 | 3 | 1.9 | 50 / 44 / 15 | 0.0290 | 0.0262 | 0.0167 | 1.7× | 1.6× |
-| grouseticks | 403 | 3 | 1.0 | 69 / 52 / 12 | 1.62 | 1.22 | 0.35 | 4.6× | 3.5× |
-| verbagg | 7584 | 2 | 1.3 | 36 / 41 / 13 | 0.12 | 0.14 | 0.0675 | 1.8× | 2.1× |
-| verbagg_probit | 7584 | 2 | 1.7 | 44 / 46 / 15 | 0.25 | 0.28 | 0.18 | 1.4× | 1.6× |
-| verbagg_slope | 7584 | 7 | 3.6 | 104 / 133 / 13 | 0.63 | 0.83 | 0.30 | 2.1× | 2.8× |
-| simulated | 50000 | 4 | 9.9 | 73 / 95 / 14 | 2.20 | 2.80 | 4.07 | 0.5× | 0.7× |
+| cbpp | 56 | 1 | 1.7 | – / 22 / 6 | – | 0.0018 | 0.0012 | – | 1.5× |
+| contra | 1934 | 1 | 1.4 | – / 16 / 9 | – | 0.0098 | 0.0077 | – | 1.3× |
+| contra_probit | 1934 | 1 | 2.1 | – / 17 / 11 | – | 0.0150 | 0.0209 | – | 0.7× |
+| contra_cloglog | 1934 | 1 | 1.3 | – / 28 / 8 | – | 0.17 | 0.0676 | – | 2.5× |
+| contra_slope | 1934 | 3 | 1.9 | 50 / 44 / 15 | 0.0287 | 0.0256 | 0.0165 | 1.7× | 1.6× |
+| grouseticks | 403 | 3 | 1.0 | 69 / 52 / 12 | 1.62 | 1.21 | 0.33 | 4.9× | 3.6× |
+| verbagg | 7584 | 2 | 1.3 | 36 / 41 / 13 | 0.12 | 0.14 | 0.0663 | 1.8× | 2.1× |
+| verbagg_probit | 7584 | 2 | 1.7 | 44 / 46 / 15 | 0.26 | 0.28 | 0.18 | 1.5× | 1.6× |
+| verbagg_slope | 7584 | 7 | 3.6 | 104 / 133 / 13 | 0.67 | 0.96 | 0.32 | 2.1× | 3.0× |
+| simulated | 50000 | 4 | 9.9 | 73 / 95 / 14 | 2.20 | 2.88 | 4.15 | 0.5× | 0.7× |
 
-- **`fast=false`:** except on `simulated`, LBFGS is 2.4–24× faster than BOBYQA and 3–93× faster than NEWUOA.
+- **`fast=false`:** except on `simulated`, LBFGS is 2.3–24× faster than BOBYQA and 2.9–90× faster than NEWUOA.
   With 7 or more parameters, it is at least 4.3× faster than BOBYQA.
   It needs 11–28 evaluations, whatever the number of parameters.
 - **BOBYQA is the stronger baseline** on the models with 7 or more parameters, where NEWUOA needs 1.2–7.2 times as many evaluations.
   NEWUOA is sensitive to the scaling of the covariates, which is only adjusted for the gradient-based optimizers: on `grouseticks`, standardizing `height` reduces its evaluations from 2925 to 135, and those of BOBYQA from 759 to 213.
-- **`fast=true`:** there are fewer parameters and the derivative-free optimizers need few evaluations, so the gain is small: 0.7–3.5× over BOBYQA and 1.4–4.6× over NEWUOA, again except on `simulated`.
+- **`fast=true`:** there are fewer parameters and the derivative-free optimizers need few evaluations, so the gain is small: 0.7–3.6× over BOBYQA and 1.5–4.9× over NEWUOA, again except on `simulated`.
 - **A costly gradient changes the result:** on `simulated` (crossed factors with 2000 and 100 levels and a random slope), a gradient costs as much as 10 evaluations of the objective, and LBFGS is slower than NEWUOA for both parameterizations.
   Elsewhere the ratio is 1.0–3.6.
   It is lowest on `grouseticks`, where the gradient adds about 1% to the time for the objective.
