@@ -55,7 +55,10 @@ Similarly, the list of applicable optimization parameters can be inspected with 
    objective per observation.
 * `xtol_rel`: as in NLopt, not used in PRIMA
 * `xtol_abs`: as in NLopt, not used in PRIMA
-* `initial_step`: as in NLopt, not used in PRIMA
+* `initial_step`: as in NLopt, not used in PRIMA.
+   If it is empty, a default is filled in when the model is fitted. This is NLopt's default,
+   except for GLMMs fitted with `fast=false`, where it is 0.1 for `θ` and 0.1 divided by the
+   root mean square of the corresponding column of the model matrix for `β`.
 * `maxtime`: as in NLopt, not used in PRIMA
 * `rhobeg`: as in PRIMA, not used in NLopt
 * `rhoend`: as in PRIMA, not used in NLopt
