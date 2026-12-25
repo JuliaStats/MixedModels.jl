@@ -700,6 +700,9 @@ function toep_cov(d, φ)
     return Diagonal(d) * [r[abs(i - j) + 1] for i in 1:S, j in 1:S] * Diagonal(d)
 end
 
+# behind a function barrier, so that the scope of the testset does not allocate
+pullback_allocs(g, cs, G) = @allocated λpullback!(g, cs, G, cs.θ)
+
 @testset "Toeplitz" begin
     mach = dataset(:machines)
     slp = dataset(:sleepstudy)
@@ -756,7 +759,7 @@ end
         end
         g = similar(cs.θ)
         λpullback!(g, cs, G, cs.θ)
-        @test iszero(@allocated λpullback!(g, cs, G, cs.θ))
+        @test iszero(pullback_allocs(g, cs, G))
     end
 
     @testset "canonicalize!, bounds, initialθ, singularity" begin
@@ -887,9 +890,6 @@ function kron_data(rng, n₁, n₂, θ; nsubj=40, nrep=2)
     return (; subj, A, B, y)
 end
 
-# behind a function barrier, so that the scope of the testset does not allocate
-kron_pullback_allocs(g, cs, G) = @allocated λpullback!(g, cs, G, cs.θ)
-
 @testset "Kronecker product of homogeneous compound symmetry" begin
     @testset "updateλ! builds the correct factor" begin
         rng = StableRNG(31)
@@ -936,7 +936,7 @@ kron_pullback_allocs(g, cs, G) = @allocated λpullback!(g, cs, G, cs.θ)
         end
         g = similar(cs.θ)
         λpullback!(g, cs, G, cs.θ)
-        @test kron_pullback_allocs(g, cs, G) == 0
+        @test pullback_allocs(g, cs, G) == 0
     end
 
     @testset "canonicalize!, bounds, initialθ, singularity" begin
