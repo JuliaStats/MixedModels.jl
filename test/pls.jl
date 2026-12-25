@@ -906,15 +906,15 @@ end
         ci = confint(pr)
         @test Tables.istable(ci)
         @test propertynames(ci) == (:par, :estimate, :lower, :upper)
-        @test collect(ci.par) == [:β1, :β2, :σ, :σ1, :σ2]
+        @test collect(ci.par) == [:β1, :β2, :ρ1, :σ, :σ1, :σ2]
         # the exact profile for σ2 crosses the cutoff at about 3.801
         @test isapprox(
             ci.lower.values,
-            [237.681, 7.359, 22.898, 14.381, 3.801];
+            [237.681, 7.359, -0.4815, 22.898, 14.381, 3.801];
             atol=1.e-3)
         @test isapprox(
             ci.upper.values,
-            [265.130, 13.576, 28.858, 37.718, 8.753];
+            [265.130, 13.576, 0.6850, 28.858, 37.718, 8.753];
             atol=1.e-3)
         @test first(only(filter(r -> r.p == :σ && iszero(r.ζ), pr.tbl)).σ) ==
             last(models(:sleepstudy)).σ
@@ -974,6 +974,78 @@ end
             msim = fit(MixedModel, @formula(y ~ 1 + x + (1 + x | g)), sim; progress=false)
             @test issingular(msim)
             @test confint(@suppress profile(msim)) isa DictTable
+        end
+
+        @testset "correlations" begin
+            m = last(models(:sleepstudy))
+            prρ = @suppress profile(m)
+            t = filter(r -> r.p == :ρ1, prρ.tbl)
+            @test issorted(t.ρ1)
+            @test issorted(t.ζ)
+            @test only(filter(r -> iszero(r.ζ), t)).ρ1 ≈ only(m.σρs.subj.ρ)
+            @test first(t).ζ ≤ -4
+            # the profile ends at 1 before reaching the threshold, and so does the interval
+            @test last(t).ρ1 == 1
+            @test 2.9 < last(t).ζ < 3
+            @test prρ.fwd[:ρ1](prρ.rev[:ρ1](2.0)) ≈ 2 atol = 1.e-2
+            ci999 = confint(prρ; level=0.999)
+            @test ci999.upper[:ρ1] == 1
+            @test -1 < ci999.lower[:ρ1] < ci.lower[:ρ1]
+
+            # θ is recovered from the parameters used to profile each of the correlations
+            rng = StableRNG(1)
+            sim = (;
+                y=randn(rng, 400), a=randn(rng, 400), b=randn(rng, 400), c=randn(rng, 400),
+                g=repeat(string.(1:20), 20), h=repeat(string.(1:10); inner=40),
+            )
+            mvec = LinearMixedModel(
+                @formula(y ~ 1 + (1 + a | h) + (1 + a + b | g) + (0 + c | g)), sim
+            )
+            θ = MixedModels.getθ(
+                MixedModels.rectify!(MixedModels.setθ!(mvec, randn(rng, length(mvec.θ))))
+            )
+            tc = MixedModels.TableColumns(mvec)
+            @test length(tc.corrpos) == 4
+            for (t, j, k) in tc.corrpos
+                MixedModels.setθ!(mvec, θ)
+                Σ = mvec.reterms[t].λ * mvec.reterms[t].λ'
+                ρmap = MixedModels.CorrProfileMap(mvec, (t, j, k))
+                φ, x = MixedModels._freeparams(ρmap, θ)
+                @test sin(φ) ≈ Σ[j, k] / sqrt(Σ[j, j] * Σ[k, k])
+                @test x[1:2] ≈ sqrt.([Σ[j, j], Σ[k, k]])
+                @test MixedModels._θ!(ρmap, φ, x) ≈ θ
+            end
+
+            # an estimate of -1 with small variance components: ζ is constant from where on the
+            # intercept has a variance of zero, and all correlations are in the interval
+            rng = StableRNG(3)
+            sim = (; y=randn(rng, 200), x=randn(rng, 200), g=repeat(string.(1:20), 10))
+            msim = fit(MixedModel, @formula(y ~ 1 + x + (1 + x | g)), sim; progress=false)
+            mslope = fit(MixedModel, @formula(y ~ 1 + x + (0 + x | g)), sim; progress=false)
+            prsim = @suppress profile(msim)
+            t = filter(r -> r.p == :ρ1, prsim.tbl)
+            @test extrema(t.ρ1) == (-1, 1)
+            @test msim.objective + abs2(last(t).ζ) ≈ mslope.objective
+            @test last(t).ζ == t.ζ[end - 1]
+            cisim = confint(prsim)
+            @test (cisim.lower[:ρ1], cisim.upper[:ρ1]) == (-1, 1)
+
+            # a correlation is undefined if a variance component is estimated as zero
+            m0 = deepcopy(m)
+            copyto!(m0.optsum.final, [first(m.θ), 0, 0])
+            m0.optsum.fmin = objective!(m0, m0.optsum.final)
+            tc = MixedModels.TableColumns(m0)
+            row = merge((; p=:σ), MixedModels.mkrow!(tc, m0, 0.0))
+            val = (; m=m0, tbl=[row], fwd=Dict{Symbol,Any}(), rev=Dict{Symbol,Any}())
+            MixedModels.profileρs!(val, tc)
+            @test getproperty.(val.tbl, :p) == [:σ, :ρ1]
+            @test isempty(val.rev)
+            ci0 = confint(
+                MixedModels.MixedModelProfile(m0, Table(val.tbl), val.fwd, val.rev)
+            )
+            @test isnan(ci0.estimate[:ρ1])
+            @test isnan(ci0.lower[:ρ1])
+            @test isnan(ci0.upper[:ρ1])
         end
 
         @testset "variance-component profiles reach the threshold" begin
@@ -1051,7 +1123,7 @@ end
             pr = @test_logs (:warn, r"REML") match_mode = :any profile(m)
             @test !any(r -> startswith(string(r.p), 'β'), pr.tbl)
             ci = confint(pr)
-            @test collect(ci.par) == [:σ, :σ1, :σ2]
+            @test collect(ci.par) == [:ρ1, :σ, :σ1, :σ2]
             @test all(splat(<), zip(ci.lower, ci.upper))
         end
 

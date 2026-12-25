@@ -1,3 +1,10 @@
+MixedModels v5.16.0 Release Notes
+================================
+- `profile` for a `LinearMixedModel` now also profiles the correlations of the random effects and `confint` for a `MixedModelProfile` has rows for them.
+  A limit is -1 or 1 if the profile ends there before it reaches the confidence level.
+  If one of the two variance components is estimated as zero, the correlation is undefined, and the estimate and both limits are `NaN`. [#993]
+  Profiling a model with vector-valued random effects takes correspondingly longer.
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1002,3 +1009,4 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#993]: https://github.com/JuliaStats/MixedModels.jl/issues/993
