@@ -216,11 +216,30 @@ function _ranef_refs(
     return refs, uniques
 end
 
-# specify zero correlation
-struct ZeroCorr <: AbstractReTerm
+# specify a constrained covariance structure
+"""
+    StructuredReTerm{C}
+
+A random-effects term with a constrained covariance structure.
+
+The type parameter `C` tags the covariance structure imposed on the wrapped
+`RandomEffectsTerm` via [`structure!`](@ref) when the model matrices are
+constructed. All term-level behavior is independent of `C`; everything specific
+to the structure lives in the [`CovarianceStructure`](@ref) installed on the
+resulting `ReMat`.
+"""
+struct StructuredReTerm{C} <: AbstractReTerm
     term::RandomEffectsTerm
 end
-StatsModels.is_matrix_term(::Type{ZeroCorr}) = false
+
+StatsModels.is_matrix_term(::Type{<:StructuredReTerm}) = false
+
+"""
+    ZeroCorr
+
+Alias for the `StructuredReTerm` created by [`zerocorr`](@ref).
+"""
+const ZeroCorr = StructuredReTerm{ZeroCorrStruct}
 
 """
     zerocorr(term::RandomEffectsTerm)
@@ -229,37 +248,189 @@ Remove correlations between random effects in `term`.
 """
 zerocorr(x) = ZeroCorr(x)
 
-# for schema extraction (from runtime-created zerocorr)
-StatsModels.terms(t::ZeroCorr) = StatsModels.terms(t.term)
-StatsModels.termvars(t::ZeroCorr) = StatsModels.termvars(t.term)
-StatsModels.degree(t::ZeroCorr) = StatsModels.degree(t.term)
-# dirty rotten no good ugly hack: make sure zerocorr ranef terms sort appropriately
-# cf https://github.com/JuliaStats/StatsModels.jl/blob/41b025409af03c0e019591ac6e817b22efbb4e17/src/terms.jl#L421-L422
-StatsModels.degree(t::FunctionTerm{typeof(zerocorr)}) = StatsModels.degree(only(t.args))
+"""
+    homdiag(term::RandomEffectsTerm)
 
-Base.show(io::IO, t::ZeroCorr) = Base.show(io, MIME("text/plain"), t)
-function Base.show(io::IO, ::MIME"text/plain", t::ZeroCorr)
-    # ranefterms already show with parens
-    return print(io, "zerocorr", t.term)
+Constrain the covariance matrix of the random effects in `term` to a multiple
+of the identity, i.e. independent random effects with a common variance.
+
+See [`ScaledIdentity`](@ref) for the parameterization.
+"""
+homdiag(x) = StructuredReTerm{ScaledIdentity}(x)
+
+"""
+    homcs(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to homogeneous
+compound symmetry: a common variance and a common correlation.
+
+See [`CompoundSymmetry`](@ref) for the parameterization.
+"""
+homcs(x) = StructuredReTerm{HomCS}(x)
+
+"""
+    cs(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to
+(heterogeneous) compound symmetry: per-coefficient variances and a common
+correlation.
+
+See [`CompoundSymmetry`](@ref) for the parameterization.
+"""
+cs(x) = StructuredReTerm{HetCS}(x)
+
+"""
+    homar1(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a homogeneous
+first-order autoregressive (AR(1)) structure: a common variance and correlation
+`ρ^|i - j|` between the `i`th and `j`th random effects.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `homar1(0 + time | subj)` with
+`time` a factor.
+
+See [`Autoregressive`](@ref) for the parameterization.
+"""
+homar1(x) = StructuredReTerm{HomAR1}(x)
+
+"""
+    ar1(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a
+(heterogeneous) first-order autoregressive (AR(1)) structure: per-coefficient
+variances and correlation `ρ^|i - j|` between the `i`th and `j`th random effects.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `ar1(0 + time | subj)` with
+`time` a factor.
+
+See [`Autoregressive`](@ref) for the parameterization.
+"""
+ar1(x) = StructuredReTerm{HetAR1}(x)
+
+"""
+    homtoep(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a homogeneous
+Toeplitz structure: a common variance and a correlation between the `i`th and
+`j`th random effects that depends only on `|i - j|`.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `homtoep(0 + time | subj)` with
+`time` a factor.
+
+See [`Toeplitz`](@ref) for the parameterization.
+"""
+homtoep(x) = StructuredReTerm{HomToep}(x)
+
+"""
+    toep(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the random effects in `term` to a
+(heterogeneous) Toeplitz structure: per-coefficient variances and a correlation
+between the `i`th and `j`th random effects that depends only on `|i - j|`.
+
+The random effects are taken to be ordered and equally spaced, in the order of
+the columns of the model matrix of `term`, e.g. `toep(0 + time | subj)` with
+`time` a factor.
+
+See [`Toeplitz`](@ref) for the parameterization.
+"""
+toep(x) = StructuredReTerm{HetToep}(x)
+
+"""
+    kronhomcs(term::RandomEffectsTerm)
+
+Constrain the covariance matrix of the cell-means random effects of a two-factor
+design, `kronhomcs(0 + A & B | g)`, to the Kronecker product of two homogeneous
+compound-symmetric matrices, one for each factor.
+
+The correlation of two cells is the product of a correlation along `A` and a
+correlation along `B`, one for each factor in which the cells differ, and all cells
+have a common variance.
+This takes three parameters, whatever the numbers of levels of `A` and `B`.
+
+The left-hand side must be the interaction of two categorical variables, each with
+at least two levels, without an intercept and with full dummy coding (the default
+for `0 + A & B`).
+
+See [`KroneckerHomCS`](@ref) for the parameterization.
+"""
+kronhomcs(x) = StructuredReTerm{KroneckerHomCS}(x)
+
+"""
+    _krondims(lhs)
+
+Return the number of levels of the first factor of the cell-means interaction `lhs`
+of a [`kronhomcs`](@ref) term, checking that `lhs` is of the form `0 + A & B` with
+full dummy coding of `A` and `B`.
+"""
+function _krondims(lhs)
+    trms = lhs isa StatsModels.MatrixTerm ? collect(lhs.terms) : [lhs]
+    filter!(t -> !(t isa InterceptTerm{false}), trms)
+    ok = length(trms) == 1 && only(trms) isa InteractionTerm
+    if ok
+        facs = only(trms).terms
+        ok =
+            length(facs) == 2 && all(facs) do f
+                return f isa CategoricalTerm && f.contrasts.matrix == I
+            end
+    end
+    ok || throw(
+        ArgumentError(
+            "kronhomcs requires the cell means of two categorical variables, " *
+            "e.g. kronhomcs(0 + A & B | g), got $(lhs)",
+        ),
+    )
+    return StatsModels.width(first(facs))
 end
 
-function schema(t::FunctionTerm{typeof(zerocorr)}, data, hints::Dict{Symbol})
-    return schema(only(t.args), data, hints)
+function StatsModels.modelcols(t::StructuredReTerm{KroneckerHomCS}, d::NamedTuple)
+    return kronhomcs!(modelcols(t.term, d), _krondims(t.term.lhs))
 end
+
+"""
+    rr(term::RandomEffectsTerm, k::Integer)
+
+Constrain the covariance matrix of the random effects in `term` to have rank at
+most `k` (a *reduced-rank* or *factor-analytic* structure).
+
+The relative covariance factor `λ` is restricted to its first `k` columns, i.e.
+`λ` is an `S × k` lower-trapezoidal matrix, and `θ` consists of its elements.
+This takes `k*S - k*(k-1)/2` parameters instead of `S*(S+1)/2`.
+For `k ≥ S` the term is unconstrained.
+
+In a formula, the rank is given as a second argument, e.g. `rr(1 + x + y | g, 2)`.
+
+Every positive-semidefinite matrix of rank at most `k` has such a factor (take
+the LQ decomposition of any `S × k` factor), so, unlike the other structures,
+the model does not depend on the order of the random effects or on the coding
+of `term`.
+"""
+function rr(x, k::Integer)
+    k ≥ 1 || throw(ArgumentError("the rank of an `rr` term must be positive, got $k"))
+    return StructuredReTerm{ReducedRankStruct{Int(k)}}(x)
+end
+
+# for schema extraction (from runtime-created wrappers)
+StatsModels.terms(t::StructuredReTerm) = StatsModels.terms(t.term)
+StatsModels.termvars(t::StructuredReTerm) = StatsModels.termvars(t.term)
+StatsModels.degree(t::StructuredReTerm) = StatsModels.degree(t.term)
+
+Base.show(io::IO, t::StructuredReTerm) = Base.show(io, MIME("text/plain"), t)
 
 function StatsModels.apply_schema(
-    t::FunctionTerm{typeof(zerocorr)}, sch::MultiSchema, Mod::Type{<:MixedModel}
-)
-    return ZeroCorr(apply_schema(only(t.args), sch, Mod))
+    t::StructuredReTerm{C}, sch::MultiSchema, Mod::Type{<:MixedModel}
+) where {C}
+    return StructuredReTerm{C}(apply_schema(t.term, sch, Mod))
 end
 
-function StatsModels.apply_schema(t::ZeroCorr, sch::MultiSchema, Mod::Type{<:MixedModel})
-    return ZeroCorr(apply_schema(t.term, sch, Mod))
+function StatsModels.modelcols(t::StructuredReTerm{C}, d::NamedTuple) where {C}
+    return structure!(modelcols(t.term, d), C)
 end
 
-StatsModels.modelcols(t::ZeroCorr, d::NamedTuple) = zerocorr!(modelcols(t.term, d))
-
-function Base.getproperty(x::ZeroCorr, s::Symbol)
+function Base.getproperty(x::StructuredReTerm, s::Symbol)
     return s == :term ? getfield(x, s) : getproperty(x.term, s)
 end
 
@@ -286,4 +457,81 @@ function _syncgrouping(t::RandomEffectsTerm, newtrms::Dict)
     rhs isa CategoricalTerm || return t
     return RandomEffectsTerm(t.lhs, get(newtrms, rhs.sym, rhs))
 end
-_syncgrouping(t::ZeroCorr, newtrms::Dict) = ZeroCorr(_syncgrouping(t.term, newtrms))
+function _syncgrouping(t::StructuredReTerm{C}, newtrms::Dict) where {C}
+    return StructuredReTerm{C}(_syncgrouping(t.term, newtrms))
+end
+
+function _structured_inner(f::String, t::AbstractTerm)
+    t isa RandomEffectsTerm ||
+        throw(ArgumentError("covariance structure wrappers such as $f() cannot be nested"))
+    return t
+end
+
+for (f, C) in (
+    (:zerocorr, :ZeroCorrStruct),
+    (:homdiag, :ScaledIdentity),
+    (:homcs, :HomCS),
+    (:cs, :HetCS),
+    (:homar1, :HomAR1),
+    (:ar1, :HetAR1),
+    (:homtoep, :HomToep),
+    (:toep, :HetToep),
+    (:kronhomcs, :KroneckerHomCS),
+)
+    fstr = string(f)
+    @eval begin
+        # dirty rotten no good ugly hack: make sure wrapped ranef terms sort appropriately
+        # cf https://github.com/JuliaStats/StatsModels.jl/blob/41b025409af03c0e019591ac6e817b22efbb4e17/src/terms.jl#L421-L422
+        StatsModels.degree(t::FunctionTerm{typeof($f)}) = StatsModels.degree(only(t.args))
+
+        function schema(t::FunctionTerm{typeof($f)}, data, hints::Dict{Symbol})
+            return schema(only(t.args), data, hints)
+        end
+
+        function StatsModels.apply_schema(
+            t::FunctionTerm{typeof($f)}, sch::MultiSchema, Mod::Type{<:MixedModel}
+        )
+            inner = _structured_inner($fstr, apply_schema(only(t.args), sch, Mod))
+            return StructuredReTerm{$C}(inner)
+        end
+
+        function Base.show(io::IO, ::MIME"text/plain", t::StructuredReTerm{$C})
+            # ranefterms already show with parens
+            return print(io, $fstr, t.term)
+        end
+    end
+end
+
+function _rr_args(t::FunctionTerm{typeof(rr)})
+    args = t.args
+    if length(args) != 2 || !(last(args) isa ConstantTerm{<:Integer})
+        throw(
+            ArgumentError(
+                "rr requires a random-effects term and an integer rank, e.g. rr(1 + x | g, 2)"
+            ),
+        )
+    end
+    return first(args), last(args).n
+end
+
+# see the note on the degree hack above
+function StatsModels.degree(t::FunctionTerm{typeof(rr)})
+    return StatsModels.degree(first(_rr_args(t)))
+end
+
+function schema(t::FunctionTerm{typeof(rr)}, data, hints::Dict{Symbol})
+    return schema(first(_rr_args(t)), data, hints)
+end
+
+function StatsModels.apply_schema(
+    t::FunctionTerm{typeof(rr)}, sch::MultiSchema, Mod::Type{<:MixedModel}
+)
+    re, k = _rr_args(t)
+    return rr(_structured_inner("rr", apply_schema(re, sch, Mod)), k)
+end
+
+function Base.show(
+    io::IO, ::MIME"text/plain", t::StructuredReTerm{ReducedRankStruct{K}}
+) where {K}
+    return print(io, "rr(", t.term.lhs, " | ", t.term.rhs, ", ", K, ")")
+end

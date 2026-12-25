@@ -18,7 +18,10 @@ import LinearAlgebra: BLAS
 @testset "Aqua" begin
     # we can't check for unbound type parameters
     # because we actually need one at one point for _same_family()
+    # the check for persistent tasks fails spuriously when waiting on the locks of other
+    # processes that are precompiling the same packages
     Aqua.test_all(MixedModels; ambiguities=false, unbound_args=false,
+        persistent_tasks=false,
         # XXX TODO: upstream this piracy
         piracies=(; treat_as_own=[GLM.wrkresp!, Base.:|]))
 end
@@ -35,6 +38,7 @@ include("UniformBlockDiagonal.jl")
 include("linalg.jl")
 include("matrixterm.jl")
 include("FactorReTerm.jl")
+include("covstruct.jl")
 include("grouping.jl")
 include("pls.jl")
 include("pirls.jl")

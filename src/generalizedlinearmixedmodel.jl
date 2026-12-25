@@ -637,6 +637,13 @@ unconstrained optimization with post-fit canonicalization.
 """
 lowerbd(m::GeneralizedLinearMixedModel) = lowerbd(m.LMM)
 
+"""
+    upperbd(m::GeneralizedLinearMixedModel)
+
+Return the vector of _canonical_ upper bounds on the parameters, `θ`.
+"""
+upperbd(m::GeneralizedLinearMixedModel) = upperbd(m.LMM)
+
 # Base.Fix1 doesn't forward kwargs
 function objective!(m::GeneralizedLinearMixedModel; fast=false, kwargs...)
     return x -> _objective!(m, x, Val(fast); kwargs...)
@@ -964,7 +971,7 @@ function _unfit_optsum!(model::GeneralizedLinearMixedModel{T}) where {T}
     reevaluateAend!(model.LMM)
 
     optsum = model.LMM.optsum
-    optsum.initial = map(x -> T(x[2] == x[3]), model.LMM.parmap)
+    optsum.initial = reduce(vcat, initialθ.(model.LMM.reterms))
     optsum.final = copy(optsum.initial)
     optsum.xtol_abs = fill!(copy(optsum.initial), 1.0e-10)
     optsum.initial_step = T[]

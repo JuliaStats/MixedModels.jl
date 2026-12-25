@@ -64,6 +64,11 @@ Test whether the model `m` is singular if the parameter vector is `θ`.
 
 Equality comparisons are used b/c small non-negative θ values are replaced by 0 in `fit!`.
 
+For a `cs` term the correlation `ρ = 1` is attained only in the limit of an
+infinite parameter value; such a term is considered singular when the smallest singular
+value of the factor of its correlation matrix is less than `m.optsum.xtol_zero_abs`,
+the scale at which `fit!` replaces small diagonal elements of `λ` by zero.
+
 !!! note
     For `GeneralizedLinearMixedModel`, the entire parameter vector (including
     β in the case `fast=false`) must be specified if the default is not used.
@@ -72,7 +77,12 @@ function issingular(
     m::MixedModel{T}, θ=m.θ; atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps()
 ) where {T}
     lb = lowerbd(m)
-    return _issingular(lb, θ; atol, rtol)
+    _issingular(lb, θ; atol, rtol) && return true
+    reterms = m.reterms
+    return _anycorrsingular(
+        (trm.covstruct for trm in reterms), (nθ(trm) for trm in reterms), θ,
+        m.optsum.xtol_zero_abs,
+    )
 end
 
 function _issingular(v, w; atol, rtol)

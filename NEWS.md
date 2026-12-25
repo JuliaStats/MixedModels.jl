@@ -1,3 +1,14 @@
+Unreleased
+================================
+- Added support for constrained random-effects covariance structures via the formula wrappers `homdiag` (scaled identity), `homcs` (homogeneous compound symmetry) and `cs` (heterogeneous compound symmetry), applied to individual `(lhs | grp)` terms like `zerocorr`. Each `ReMat` now carries a `CovarianceStructure` object that parameterizes its relative covariance factor `λ` in terms of `θ`; `Unstructured` (used for ordinary and `zerocorr` terms) reproduces the previous behavior. The analytic gradient (`objective_gradient!`, used by the gradient-based optimizers), `ForwardDiff`/`FiniteDiff` gradients, the parametric bootstrap, profiling and GLMMs all support the new structures.[#944]
+- Added the formula wrappers `toep` and `homtoep` for heterogeneous and homogeneous Toeplitz covariance structures, in which the correlation of the `i`th and `j`th random effects of a term depends only on `|i - j|`. The `S - 1` correlations are parameterized by the partial autocorrelations `πₕ = sin(φₕ)`, which map the box `[-π/2, π/2]^(S-1)` onto the positive-semidefinite Toeplitz correlation matrices; the Cholesky factor is computed from the Durbin–Levinson recursion without square roots or divisions. AR(1) is the special case `φ₂ = ⋯ = 0`.[#944]
+- Added the formula wrapper `kronhomcs` for the cell-means random effects of a two-factor design, `kronhomcs(0 + A & B | g)`, whose covariance matrix is the Kronecker product of two homogeneous compound-symmetric matrices: a common variance, a correlation `ρ_A` between cells that differ only in `A`, `ρ_B` between cells that differ only in `B` and `ρ_A ρ_B` between cells that differ in both, with 3 parameters whatever the numbers of levels.[#944]
+- Added the formula wrappers `ar1` and `homar1` for heterogeneous and homogeneous first-order autoregressive (AR(1)) covariance structures, in which the correlation of the `i`th and `j`th random effects of a term is `ρ^|i - j|`. The correlation is parameterized by an angle `φ` with `ρ = sin(φ)`, so both singular boundaries `ρ = ±1` are at finite `θ`; the canonical region for `φ` is `[-π/2, π/2]`, the first bounded-above parameter. Accordingly, `upperbd` (exported) returns the upper bounds of the canonical region, and profiling stops at an upper bound.[#944]
+- Added the formula wrapper `rr(lhs | grp, k)`, which restricts the covariance matrix of the random effects of a term to rank at most `k` (a reduced-rank or factor-analytic structure without specific variances) with `kS - k(k-1)/2` parameters. It is represented by an `Unstructured` covariance structure whose `λ` is restricted to its first `k` columns, so the analytic gradient, profiling, the parametric bootstrap and GLMMs work as for unstructured terms, and, unlike the other structures, it can share its grouping factor with other terms. The fitted model does not depend on the coding of the random effects.[#944]
+- `issingular` considers a `cs` term singular when its common correlation approaches 1 (the smallest singular value of the factor of its correlation matrix is below `xtol_zero_abs`), as that boundary is attained only in the limit of an infinite parameter value.[#944]
+- `ZeroCorr` is now an alias for `StructuredReTerm{ZeroCorrStruct}`; the `zerocorr` surface syntax and the `MixedModels.ZeroCorr` type are unchanged.[#944]
+- `MixedModelBootstrap` gained a `covstructs` field (needed to reconstruct `λ` from `θ` for structured terms). A backwards-compatible positional constructor defaulting to `Unstructured` is provided for downstream code.[#944]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -995,6 +1006,7 @@ Package dependencies
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
 [#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940
+[#944]: https://github.com/JuliaStats/MixedModels.jl/issues/944
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947

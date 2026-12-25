@@ -86,6 +86,7 @@ export @formula,
     VarCorr,
     aic,
     aicc,
+    ar1,
     bic,
     coef,
     coefnames,
@@ -97,6 +98,7 @@ export @formula,
     condVartables,
     confint,
     cooksdistance,
+    cs,
     deviance,
     dispersion,
     dispersion_parameter,
@@ -113,6 +115,11 @@ export @formula,
     fnames,
     GHnorm,
     glmm,
+    homar1,
+    homcs,
+    homtoep,
+    kronhomcs,
+    homdiag,
     isfitted,
     islinear,
     issingular,
@@ -151,6 +158,7 @@ export @formula,
     response,
     responsename,
     restoreoptsum!,
+    rr,
     saveoptsum,
     shortestcovint,
     sdest,
@@ -164,7 +172,9 @@ export @formula,
     std,
     stderror,
     stderror!,
+    toep,
     updateL!,
+    upperbd,
     varest,
     vcov,
     weights,
@@ -174,6 +184,8 @@ export @formula,
 export savereplicates, restorereplicates, savedversion
 
 @compat public dataset, rePCA, PCA, opt_params, optimizers
+@compat public CovarianceStructure, Unstructured, ScaledIdentity, CompoundSymmetry
+@compat public Autoregressive, Toeplitz, KroneckerHomCS
 
 """
     MixedModel
@@ -197,6 +209,7 @@ include("pca.jl")
 include("arraytypes.jl")
 include("varcorr.jl")
 include("Xymat.jl")
+include("covstruct.jl")
 include("remat.jl")
 include("optsummary.jl")
 include("schema.jl")

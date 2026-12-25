@@ -21,6 +21,9 @@
 #
 # accumulated face-by-face over the levels of the grouping factor, which is evaluated
 # blockwise against the sparse structure of the A blocks without ever forming Ω̇ₚ.
+# For a term with a structured covariance (`covstruct` not `Unstructured`) λ_b is a
+# nonlinear function of its θ, and the chain rule ∂obj/∂θₚ = 2 Σᵢ≥ⱼ G_b[i,j] ∂λ_b[i,j]/∂θₚ
+# is applied by `λpullback!`.
 #
 # The blocks of X mirror the structure of the corresponding blocks of L wherever the
 # inverse preserves that structure: block-diagonal (`Diagonal`, `UniformBlockDiagonal`)
@@ -1605,9 +1608,9 @@ end
 
 function objective_gradient!(w::GradientWorkspace{T}, g::AbstractVector{T},
     m::LinearMixedModel{T}) where {T}
-    (; parmap, reterms, optsum) = m
-    if length(g) ≠ length(parmap)
-        throw(DimensionMismatch("length(g) = $(length(g)) should be $(length(parmap))"))
+    (; reterms, optsum) = m
+    if length(g) ≠ nθ(m)
+        throw(DimensionMismatch("length(g) = $(length(g)) should be $(nθ(m))"))
     end
     kre = length(reterms)
     wx = optsum.REML ? one(T) : zero(T)
@@ -1630,10 +1633,30 @@ function objective_gradient!(w::GradientWorkspace{T}, g::AbstractVector{T},
         end
         _xypair!(w, m, b, wx, wy)
     end
-    for (p, (b, i, j)) in enumerate(parmap)
-        g[p] = 2 * w.G[b][i, j]
+    offset = 0
+    for (b, trm) in enumerate(reterms)
+        k = nθ(trm)
+        _θgradient!(view(g, (offset + 1):(offset + k)), trm, trm.covstruct, w.G[b])
+        offset += k
     end
     return objective(m)
+end
+
+# map the gradient G with respect to the lower triangle of λ onto θ
+function _θgradient!(g::AbstractVector{T}, trm::ReMat{T}, ::Unstructured,
+    G::Matrix{T}) where {T}
+    # θ is the vector of elements of λ at the linear indices `inds`
+    for (p, ind) in enumerate(trm.inds)
+        g[p] = 2 * G[ind]
+    end
+    return g
+end
+
+function _θgradient!(g::AbstractVector{T}, ::ReMat{T}, cs::CovarianceStructure{T},
+    G::Matrix{T}) where {T}
+    λpullback!(g, cs, G, cs.θ)
+    g .*= 2
+    return g
 end
 # in-place blocked solve of a UniformBlockDiagonal lower-triangular system with a
 # dense right-hand side, used by `_ldivL!`
