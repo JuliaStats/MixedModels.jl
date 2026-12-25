@@ -14,7 +14,7 @@
 #
 # Options are of the form `--key=value`:
 #
-#     --models=contra,verbagg      models to run (default: all)
+#     --models=contra,verbagg      models to run (default: all but the large ones)
 #     --optimizers=LN_NEWUOA,...   optimizers to fit with
 #     --fast=false,true            parameterizations to run
 #     --reps=3                     timed fits per configuration (the fastest is reported)
@@ -27,7 +27,13 @@
 #                                  not depend on the load of the machine, the times do, so
 #                                  run with timings on an otherwise idle machine only.
 #     --list=true                  list the models and exit
+#
+# The MovieLens models at the end of the suite (`ml1m*` and `ml25m*`) are large and run only
+# when they are named in `--models`.  The `ml25m*` models need a table of the ratings joined
+# to indicators for the genres of the movies.  It is not part of MixedModelsDatasets, so its
+# path is taken from the environment variable `ML25M_ARROW`.
 
+using Arrow: Arrow
 using MixedModels
 using MixedModels: FormulaTerm, GLMMGradientWorkspace, _paramscale, _refined_objective!
 using MixedModelsDatasets: dataset
@@ -35,7 +41,9 @@ using GLM: CloglogLink, Link, LogitLink, LogLink, ProbitLink, SqrtLink
 using LinearAlgebra: BLAS, PosDefException
 using Logging: NullLogger, with_logger
 using Printf: @sprintf
-using Random: Xoshiro
+using Random: Xoshiro, randperm
+using StatsModels: ConstantTerm, Term
+using Tables: Tables
 
 #####
 ##### the model suite
@@ -60,6 +68,35 @@ function simulated(; n=50_000, ng=2_000, nh=100)
     η = -0.5 .+ b0[g] .+ (0.4 .+ b1[g]) .* x .+ bh[h]
     y = Float64.(rand(rng, n) .< inv.(1 .+ exp.(-η)))
     return (; y, x, g=string.(g), h=string.(h))
+end
+
+# The ratings in ml1m are whole stars.  `liked` is the usual cutoff for a positive rating.
+function ml1m()
+    (; G, H, Y) = dataset(:ml1m)
+    return (; liked=Float64.(Y .>= 4), rating=Float64.(Y), g=G, h=H)
+end
+
+const GENRES = (
+    :Action, :Adventure, :Animation, :Children, :Comedy, :Crime, :Documentary, :Drama,
+    :Fantasy, :FilmNoir, :Horror, :IMAX, :Musical, :Mystery, :Romance, :SciFi, :Thriller,
+    :War, :Western,
+)
+
+# All ratings by a random sample of the users in MovieLens 25M.  These have half stars, so
+# the count for the Poisson model is the number of half stars.
+function ml25m(; nusers=2_000)
+    haskey(ENV, "ML25M_ARROW") ||
+        throw(ArgumentError("set ML25M_ARROW to the path of the MovieLens 25M ratings"))
+    tbl = Tables.columntable(Arrow.Table(ENV["ML25M_ARROW"]))
+    ids = sort!(unique(tbl.userId))
+    users = Set(ids[randperm(Xoshiro(20261224), length(ids))[1:nusers]])
+    rows = findall(eachindex(tbl.userId)) do i
+        return tbl.userId[i] in users && !ismissing(tbl.Action[i])
+    end
+    rating = Float64.(tbl.rating[rows])
+    genres = NamedTuple(g => Float64.(tbl[g][rows]) for g in GENRES)
+    return (; liked=Float64.(rating .>= 4), halfstars=2 .* rating,
+        g=string.(tbl.userId[rows]), h=string.(tbl.movieId[rows]), genres...)
 end
 
 const F_CONTRA = @formula(
@@ -97,10 +134,28 @@ const MODELS = [
         Bernoulli(), LogitLink(), "partially crossed, n = 50000"),
 ]
 
+genreformula(y) = Term(y) ~ sum(Term, GENRES; init=ConstantTerm(1)) + F_GH
+
+const F_GH = @formula(y ~ (1 | g) + (1 | h)).rhs
+
+# not run by default
+const LARGE_MODELS = [
+    BenchModel("ml1m", @formula(liked ~ 1 + (1 | g) + (1 | h)), ml1m, Bernoulli(),
+        LogitLink(), "ratings of at least 4 stars, n = 10^6"),
+    BenchModel("ml1m_poisson", @formula(rating ~ 1 + (1 | g) + (1 | h)), ml1m, Poisson(),
+        LogLink(), "the ratings themselves, n = 10^6"),
+    BenchModel("ml25m", genreformula(:liked), ml25m, Bernoulli(), LogitLink(),
+        "ratings of at least 4 stars by 2000 users, with 19 genres"),
+    BenchModel("ml25m_poisson", genreformula(:halfstars), ml25m, Poisson(), LogLink(),
+        "number of half stars, otherwise as ml25m"),
+]
+
+const ALL_MODELS = [MODELS; LARGE_MODELS]
+
 function getbenchmodel(name)
-    i = findfirst(bm -> bm.name == name, MODELS)
+    i = findfirst(bm -> bm.name == name, ALL_MODELS)
     isnothing(i) && throw(ArgumentError("unknown model $name"))
-    return MODELS[i]
+    return ALL_MODELS[i]
 end
 
 function buildmodel(bm::BenchModel)
@@ -302,7 +357,7 @@ end
 function driver(args)
     opts = parseoptions(args)
     if parse(Bool, opts["list"])
-        mdtable(["model", "description"], [:l, :l], [[bm.name, bm.note] for bm in MODELS])
+        mdtable(["model", "description"], [:l, :l], [[bm.name, bm.note] for bm in ALL_MODELS])
         return nothing
     end
     names = getproperty.(getbenchmodel.(split(opts["models"], ',')), :name)
