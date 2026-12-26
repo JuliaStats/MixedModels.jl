@@ -3,7 +3,7 @@ Unreleased
 - With `fast=false`, the default, the derivative-free NLopt optimizers for `GeneralizedLinearMixedModel`s now work on internally scaled fixed-effects parameters, with an initial step of 0.1 on that scale instead of NLopt's default.
   For models with several fixed effects, `:LN_NEWUOA`, the default optimizer, often needs several times fewer evaluations of the objective, and it stops closer to the optimum.
   Estimates can change slightly as a result.
-  Values of `optsum.initial_step` set by the user still refer to the unscaled parameters.
+  Values of `optsum.initial_step` set by the user still refer to the unscaled parameters. [#1001]
 
 MixedModels v5.15.4 Release Notes
 ================================
@@ -1009,3 +1009,4 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#1001]: https://github.com/JuliaStats/MixedModels.jl/issues/1001
