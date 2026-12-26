@@ -2,6 +2,7 @@ MixedModels v5.15.5 Release Notes
 ================================
 - `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
   Previously, it always used the Laplace approximation, and so did `aic`, `aicc`, `bic` and the likelihood-ratio test.[#997]
+- `isnested` and `likelihoodratiotest` now reject `GeneralizedLinearMixedModel`s that were fit with different values of `nAGQ`, because their loglikelihoods are not comparable.[#997]
 - The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the correct sign of `-2 logLik`.[#999]
 - `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
   Previously, such a model was not considered nested in any other model.[#999]
