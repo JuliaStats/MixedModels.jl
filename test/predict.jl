@@ -48,6 +48,56 @@ include("modelcache.jl")
         @test simulate!(StableRNG(42), y, m) ≈ mc.y
         @test y ≈ mc.y
         @test length(simulate!(StableRNG(42), y, m, contra)) == length(mc.y)
+        # y is resized if necessary
+        @test length(simulate!(StableRNG(42), y, m, first(contra, 500))) == 500
+    end
+
+    # see #972
+    @testset "rank-deficient newdata" begin
+        slp = columntable(dataset(:sleepstudy))
+        slp = merge(slp, (; days2=2 .* slp.days, y=repeat([0.0, 1.0], 90)))
+        ones180 = ones(180)
+        dat(; days=slp.days, days2=slp.days2) = merge(slp, (; days, days2))
+        full = LinearMixedModel(@formula(reaction ~ 1 + days + (1 | subj)), slp)
+        fit!(full; progress=false)
+        deficient = @suppress fit(
+            MixedModel, @formula(reaction ~ 1 + days + days2 + (1 | subj)), slp;
+            progress=false,
+        )
+        newdays = (;
+            constant=dat(; days=2 .* ones180, days2=4 .* ones180),
+            nodays=dat(; days=0 .* ones180),
+            nodays2=dat(; days2=0 .* ones180),
+            fullrank=dat(; days2=abs2.(slp.days)),
+            original=slp,
+        )
+        @testset "$name" for (name, new) in pairs(newdays), m in (full, deficient)
+            β = coef(m)
+            X = hcat(ones180, new.days, new.days2)[:, eachindex(β)]
+            # no variability between subjects and almost no noise
+            ysim(; kwargs...) = @suppress simulate(
+                StableRNG(1), m, new; σ=1e-9, θ=[0.0], kwargs...
+            )
+            @test ysim() ≈ X * β
+            @test ysim(; β) ≈ X * β
+            @test ysim(; β=fixef(m)) ≈ X * β
+            # consistent with predict
+            newsubj = merge(new, (; subj=string.("new", new.subj)))
+            @test ysim() ≈ @suppress predict(m, newsubj; new_re_levels=:population)
+        end
+        @test_throws ArgumentError simulate(StableRNG(1), full, slp; β=ones(3))
+
+        for f in (@formula(y ~ 1 + days + (1 | subj)),
+            @formula(y ~ 1 + days + days2 + (1 | subj)))
+            gm = @suppress GeneralizedLinearMixedModel(f, slp, Poisson())
+            piv = MixedModels.pivot(gm)
+            # huge means so that the relative noise is small, only days or days2 is estimable
+            slope = length(piv) == 2 ? 3.0 : 1.5
+            βgm = [5.0, slope]
+            new = newdays.constant
+            y = @suppress simulate(StableRNG(1), gm, new; β=βgm, θ=[0.0])
+            @test log(mean(y)) ≈ 11 rtol = 1e-2
+        end
     end
 
     @testset "GLMM with offset" begin
