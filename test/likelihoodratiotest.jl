@@ -221,6 +221,19 @@ end
     lrt = likelihoodratiotest(gm0, gm1)
     @test 2 * only(diff(collect(lrt.loglikelihood))) ≈ 38.0713 atol = 0.0001
 
+    # mismatched nAGQ
+    gm0agq, gm1agq = map((gm0, gm1)) do gm
+        return refit!(deepcopy(gm); nAGQ=7, progress=false)
+    end
+    @suppress @test !isnested(gm0, gm1agq)
+    @suppress @test !isnested(gm0agq, gm1)
+    @suppress @test_throws ArgumentError likelihoodratiotest(gm0, gm1agq)
+    @suppress @test_throws ArgumentError likelihoodratiotest(gm0agq, gm1)
+    # the same nAGQ for all mixed models is fine, also in comparisons with a GLM
+    @test isnested(gm0agq, gm1agq)
+    lrt = likelihoodratiotest(gmf, gm0agq, gm1agq)
+    @test collect(lrt.loglikelihood) ≈ loglikelihood.([gmf, gm0agq, gm1agq])
+
     # mismatched links
     gm_probit = fit(
         MixedModel,

@@ -211,6 +211,7 @@ end
 Indicate whether model `m1` is nested in model `m2`, i.e. whether `m1` can be obtained by constraining some parameters in `m2`.
 Both models must have been fitted on the same data.
 This check is conservative for `MixedModel`s and may reject nested models with different parameterizations as being non nested.
+`GeneralizedLinearMixedModel`s must also have been fitted with the same value of `nAGQ`, because their loglikelihoods are not comparable otherwise.
 """
 function StatsModels.isnested(m1::MixedModel, m2::MixedModel; atol::Real=0.0)
     try
@@ -337,14 +338,20 @@ end
     _iscomparable(m::GeneralizedLinearMixedModel...)
 
 
-Check whether GLMMs are comparable in terms of their model families and links.
+Check whether GLMMs are comparable in terms of their model families, links and
+number of quadrature points.
 """
 function _iscomparable(m::GeneralizedLinearMixedModel...)
-    # TODO: test that all models are fit with same fast/nAGQ option?
+    # TODO: test that all models are fit with same fast option?
     _samefamily(m...) || throw(ArgumentError("Models must be fit to the same distribution"))
 
     isconstant(string.(Link.(m))) ||
         throw(ArgumentError("Models must have the same link function"))
+
+    # the difference between the approximations of the loglikelihood can be
+    # larger than the difference between the models
+    isconstant(getproperty.(getproperty.(m, :optsum), :nAGQ)) ||
+        throw(ArgumentError("Models must all be fit with the same value of nAGQ"))
 
     return true
 end
