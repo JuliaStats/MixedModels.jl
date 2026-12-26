@@ -1024,6 +1024,37 @@ end
             end
         end
 
+        @testset "variance component estimated as zero" begin
+            rng = StableRNG(1)
+            x = randn(rng, 400)
+            u = 2 .* randn(rng, 20)
+            y = x .+ repeat(u; inner=20) .+ randn(rng, 400)
+            sim = (; y, x, g=repeat(string.("g", 1:20); inner=20),
+                h=repeat(string.("h", 1:10), 40))
+            for f in (@formula(y ~ 1 + x + zerocorr(1 + x | g)),
+                @formula(y ~ 1 + x + (1 | g) + (1 | h)))
+                m = fit(MixedModel, f, sim; progress=false)
+                @test iszero(last(m.θ))
+                pr = @suppress profile(m)
+                @test all(r -> isfinite(r.ζ), pr.tbl)
+                t = filter(r -> r.p == :σ2, pr.tbl)
+                @test maximum(r -> r.ζ, t) ≥ 4
+                ci = confint(pr)
+                @test iszero(ci.lower[:σ2])
+                @test 0 < ci.upper[:σ2] < Inf
+                # compare ζ to a grid search over σ with θ₂ = σ₂ / σ
+                row = argmin(r -> abs(r.ζ - 2), t)
+                obj = minimum(LinRange(0.9, 1.1, 41)) do s
+                    m2 = deepcopy(m)
+                    m2.optsum.sigma = s * row.σ
+                    return minimum(LinRange(0.9, 1.1, 41)) do c
+                        return objective!(m2, [c * row.θ1, row.σ2 / m2.optsum.sigma])
+                    end
+                end
+                @test sqrt(obj - m.optsum.fmin) ≈ row.ζ atol = 1.e-3
+            end
+        end
+
         @testset "optsum is restored" begin
             m = deepcopy(last(models(:sleepstudy)))
             before = deepcopy(m.optsum)
@@ -1392,6 +1423,12 @@ end
         @test pr2.m.objective ≈ shifted.objective rtol = 1.e-6
         # profiling must not modify the weighted model matrices of the original model
         @test first(m.reterms).wtz == wtz
+    end
+
+    @testset "splines are skipped for non-finite values" begin
+        @test MixedModels._splineable([0.0, 1.0, 2.0, 3.0])
+        @test !MixedModels._splineable([0.0, NaN, NaN, NaN])
+        @test !MixedModels._splineable([0.0, 1.0, 2.0, Inf])
     end
 
     @testset "fixed-effects profile with non-monotone ζ" begin
