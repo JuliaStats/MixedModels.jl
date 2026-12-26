@@ -130,6 +130,19 @@ end
     @test !issingular(gm_slope)
     @test issingular(gm_slope, zeros(5))
 
+    @testset "condVar with a vector-valued term" begin
+        # reference values from lme4 for
+        # ranef(glmer(use ~ 1 + urban + (1 + urban | dist), contra, binomial),
+        #       condVar = TRUE)
+        cv = only(condVar(gm_slope))
+        @test size(cv) == (2, 2, 60)
+        @test first(only(gm_slope.reterms).levels) == "D01"
+        @test cv[:, :, 1] ≈ [0.0927974 -0.0953944; -0.0953944 0.1489537] rtol = 1.0e-3
+        cvt = only(condVartables(gm_slope))
+        @test collect(first(cvt.σ)) ≈ sqrt.([cv[1, 1, 1], cv[2, 2, 1]])
+        @test only(first(cvt.ρ)) ≈ cv[2, 1, 1] / sqrt(cv[1, 1, 1] * cv[2, 2, 1])
+    end
+
     @testset "nAGQ > 1 requires a single scalar random-effects term" begin
         agqerr = ArgumentError(
             "nAGQ > 1 requires a single, scalar random-effects term, e.g. (1 | g)"
@@ -174,6 +187,33 @@ end
     @test sdest(gm2) === missing
     @test varest(gm2) === missing
     @test gm2.σ === missing
+
+    # https://github.com/JuliaStats/MixedModels.jl/issues/868
+    @testset "condVar" begin
+        cv = condVar(gm2)
+        @test size(only(cv)) == (1, 1, 15)
+        @test condVar(gm2, :herd) == only(cv)
+        @test_throws ArgumentError condVar(gm2, :period)
+
+        # for a single scalar term the conditional variances have a closed form
+        # in terms of the working weights
+        herd = only(gm2.reterms)
+        sumwt = zeros(length(herd.levels))
+        for (r, w) in zip(herd.refs, gm2.resp.wrkwt)
+            sumwt[r] += w
+        end
+        @test vec(only(cv)) ≈ inv.(sumwt .+ inv(abs2(only(gm2.θ))))
+
+        # reference values from lme4 for
+        # ranef(glmer(cbind(incid, hsz - incid) ~ 1 + period + (1 | herd), cbpp, binomial),
+        #       condVar = TRUE)
+        @test herd.levels[1:3] == ["H01", "H02", "H03"]
+        @test only(cv)[1:3] ≈ [0.1212885, 0.1336328, 0.0883983] rtol = 1.0e-3
+
+        cvt = only(condVartables(gm2))
+        @test cvt.herd == herd.levels
+        @test only.(cvt.σ) ≈ sqrt.(vec(only(cv)))
+    end
 
     @testset "GLMM refit" begin
         gm2r = deepcopy(gm2)
@@ -300,6 +340,17 @@ end
     # these two values are not well defined at the optimum
     @test isapprox(sum(x -> sum(abs2, x), gm3.u), 273.29646346940785, rtol=1e-3)
     @test sum(gm3.resp.devresid) ≈ 7156.550941446312 rtol = 1e-4
+
+    @testset "condVar with crossed terms" begin
+        # reference values from lme4, as for cbpp
+        cvsubj, cvitem = condVar(gm3)
+        @test size(cvsubj) == (1, 1, 316)
+        @test size(cvitem) == (1, 1, 24)
+        @test [first(t.levels) for t in gm3.reterms] == ["S001", "S1DoCurse"]
+        @test first(cvsubj) ≈ 0.1942175 rtol = 1.0e-3
+        @test first(cvitem) ≈ 0.0214458 rtol = 1.0e-3
+        @test keys(condVartables(gm3)) == (:subj, :item)
+    end
 
     # the optimizer ends with a negative diagonal element of λ for item, which must be
     # rectified in the reported θ and not only in λ
