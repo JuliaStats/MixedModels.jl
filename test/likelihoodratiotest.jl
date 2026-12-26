@@ -7,7 +7,7 @@ using Test
 using MixedModels: likelihoodratiotest
 using MixedModelsDatasets: dataset
 using GLM: ProbitLink
-using StatsModels: lrtest, isnested
+using StatsModels: StatsModels, lrtest, isnested
 
 include("modelcache.jl")
 
@@ -67,6 +67,72 @@ include("modelcache.jl")
         dataset(:dyestuff),
     )
     @test isnested(m2, m1)
+
+    # see #964
+    @testset "covariance structure" begin
+        dat = transform(
+            DataFrame(slp),
+            :days => ByRow(x -> x - 4.5) => :cdays,
+            :days => ByRow(x -> 2.0 * x) => :days2,
+            :days => ByRow(abs2) => :dayssq,
+        )
+        lmm(f; kwargs...) = LinearMixedModel(f, dat; kwargs...)
+        int = lmm(@formula(reaction ~ 1 + days + (1 | subj)))
+        slope = lmm(@formula(reaction ~ 1 + days + (0 + days | subj)))
+        corr = lmm(@formula(reaction ~ 1 + days + (1 + days | subj)))
+        zc = lmm(@formula(reaction ~ 1 + days + zerocorr(1 + days | subj)))
+        split = lmm(
+            @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)); amalgamate=false
+        )
+        ccorr = lmm(@formula(reaction ~ 1 + days + (1 + cdays | subj)))
+        czc = lmm(@formula(reaction ~ 1 + days + zerocorr(1 + cdays | subj)))
+        scaledzc = lmm(@formula(reaction ~ 1 + days + zerocorr(1 + days2 | subj)))
+        zc3 = lmm(@formula(reaction ~ 1 + days + zerocorr(1 + days + dayssq | subj)))
+        block = lmm(
+            @formula(reaction ~ 1 + days + (1 + days | subj) + (0 + dayssq | subj))
+        )
+
+        nested = [
+            int => zc, slope => zc, int => split, slope => split, zc => corr,
+            zc => split, split => zc, split => corr, zc => scaledzc, zc => zc3,
+            # Σ is transformed for a different parameterization
+            zc => ccorr, corr => ccorr, czc => corr, int => czc,
+            # some, but not all correlations
+            corr => block, zc3 => block,
+        ]
+        for (m1, m2) in nested
+            @test isnested(m1, m2)
+        end
+        notnested = [
+            corr => zc, corr => split, corr => zc3, block => zc3,
+            # zero correlation depends on the origin of the covariate
+            zc => czc, slope => czc, corr => czc,
+            split => int, split => slope,
+        ]
+        for (m1, m2) in notnested
+            @test @suppress !isnested(m1, m2)
+        end
+
+        # rank-deficient random effects
+        kb07 = dataset(:kb07)
+        fd = LinearMixedModel(
+            @formula(rt_trunc ~ 1 + zerocorr(1 + fulldummy(spkr) | subj)), kb07
+        )
+        @test isnested(fd, fd)
+        @test isnested(LinearMixedModel(@formula(rt_trunc ~ 1 + (1 | subj)), kb07), fd)
+
+        # more parameters, but not nested
+        m1 = fit!(corr; progress=false)
+        m2 = lmm(
+            @formula(
+                reaction ~ 1 + days + dayssq + dayssq & days + zerocorr(1 + days | subj)
+            )
+        )
+        fit!(m2; progress=false)
+        @test dof(m1) < dof(m2)
+        @test_throws ArgumentError @suppress lrtest(m1, m2)
+        @test lrtest(fit!(zc; progress=false), m1) isa StatsModels.LRTestResult
+    end
 
     # _isnested(x, y) should return true iff column(x) ⊆ column(y). The
     # implementation projects x onto qr(y).Q and checks that the projection
