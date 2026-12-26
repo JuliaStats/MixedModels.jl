@@ -2,11 +2,10 @@ MixedModels v5.15.5 Release Notes
 ================================
 - The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the value of -2 logLik.
   Previously, the column `-2 logLik` showed 2 logLik, i.e. the value with the wrong sign.[#999]
-- `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
+- The Markdown, HTML and LaTeX output for a likelihood-ratio test now show the correct sign of `-2 logLik`. [#999]
   Previously, such a model was not considered nested in any other model.[#999]
-- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now returns `missing` for new levels also on the response scale, the default.
-  Previously, it threw a `MethodError`.
-  The docstring now gives the actual default of `new_re_levels` for these models, `:population`.[#999]
+- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now also works for new levels also on the response scale. Previously, it threw a `MethodError`.
+  The docstring now specifies the correct default of `new_re_levels` for these models, `:population`.[#999]
 - `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
   Previously, they ignored it.[#998]
 
