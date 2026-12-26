@@ -7,6 +7,7 @@ The approach in brief: the objective depends on $\boldsymbol\theta$ only through
 Differentiating $\boldsymbol\Omega_{\boldsymbol\theta} = \mathbf{L}_{\boldsymbol\theta}\mathbf{L}_{\boldsymbol\theta}^\top$ turns each gradient component into a trace (§2) that is the inner product of a derivative matrix $\dot{\boldsymbol\Omega}$ with a single matrix $\mathbf{S}$ shared by all parameters (§3).
 $\dot{\boldsymbol\Omega}$ is sparse and never formed: its contraction with $\mathbf{S}$ reduces to small per-term matrix products (§4).
 The cost is dominated by computing the needed blocks of $\mathbf{L}^{-1}$ and $\mathbf{S}$, which exploits the block structure of $\mathbf{L}$ (§5).
+The gradient of the Laplace approximation for a `GeneralizedLinearMixedModel` builds on the same kernels (§8).
 
 **Notation.** We follow Bates, Alday and Kokandakar (2026), "Mixed-Model Log-Likelihood Evaluation via a Blocked Cholesky Factorization", *Journal of Data Science*, [doi:10.6339/26-JDS1246](https://doi.org/10.6339/26-JDS1246), §§2–3 and §5.2.
 
@@ -397,3 +398,240 @@ $10^{-12}$.
   RFP storage), each also against the path it replaces.
 
 The individual kernels are unit-tested on both sides of the static-size cutoffs.
+
+---
+
+## 8. Generalized linear mixed models
+
+`src/glmmgradient.jl` evaluates the gradient of the objective of a `GeneralizedLinearMixedModel` with the Laplace approximation (`nAGQ=1`).
+In this section $\mathbf{Z}$, $\mathbf{X}$ and $\boldsymbol\Lambda$ (without the fixed-effects block) have their usual meaning, $\mathbf{u}$ are the spherical random effects, and $\boldsymbol\eta = \mathbf{X}\boldsymbol\beta + \mathbf{Z}\boldsymbol\Lambda\mathbf{u}$ is the linear predictor, plus the offset if there is one.
+
+### The objective
+
+With the squared deviance residuals $d_i(\eta_i)$ and the diagonal matrix $\mathbf{W}(\boldsymbol\eta)$ of the working weights $w_i = (d\mu_i/d\eta_i)^2/V(\mu_i)$, times the prior weights,
+
+$$
+f = \underbrace{\sum_{i=1}^n d_i(\eta_i) + \|\mathbf{u}\|^2}_{\text{penalized deviance}}
++ \log|\mathbf{M}|,
+\qquad \mathbf{M} = \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}\mathbf{Z}\boldsymbol\Lambda + \mathbf{I},
+$$
+
+evaluated at the conditional modes $\mathbf{u} = \tilde{\mathbf{u}}$, which minimize the penalized deviance.
+There are two versions of it:
+
+- `fast=false`: $f(\boldsymbol\beta, \boldsymbol\theta)$ with $\tilde{\mathbf{u}}(\boldsymbol\beta,\boldsymbol\theta)$;
+- `fast=true`: $f(\boldsymbol\theta)$, where $\tilde{\mathbf{u}}(\boldsymbol\theta)$ and $\tilde{\boldsymbol\beta}(\boldsymbol\theta)$ jointly minimize the penalized deviance.
+  This $\tilde{\boldsymbol\beta}$ does not minimize $f$, because of the log-determinant.
+
+### Derivatives with respect to the linear predictor
+
+Three derivatives are needed for each observation (`_linkderivs!`).
+With $\kappa = \mu''/\mu'$, where primes denote derivatives of the inverse link with respect to $\eta$, and $\nu = \mu' V'(\mu)/V(\mu)$,
+
+$$
+\begin{aligned}
+s &= -\tfrac12\frac{\partial d}{\partial\eta} = \frac{(y-\mu)\mu'}{V(\mu)}
+  && \text{(score)}, \\
+\frac{\partial\log w}{\partial\eta} &= 2\kappa - \nu, \\
+w^{o} &= -\frac{\partial s}{\partial\eta} = w - s(\kappa - \nu) && \text{(observed information)}.
+\end{aligned}
+$$
+
+For the canonical link $\mu' \propto V(\mu)$, so $\kappa=\nu$ and $w^o = w$: the observed and the expected information coincide.
+For other links $w^o$ depends on $y$ and can be negative.
+GLM.jl provides neither $\kappa$ nor $V'/V$, so they are defined in `src/glmmgradient.jl` for every link and distribution in GLM.jl.
+
+### The total derivative
+
+For any parameter $\phi$, write $\dot{}$ for $\partial/\partial\phi$ and $\dot{\boldsymbol\eta}_0$ for the derivative of $\boldsymbol\eta$ at fixed $\mathbf{u}$, so that $\dot{\boldsymbol\eta} = \dot{\boldsymbol\eta}_0 + \mathbf{Z}\boldsymbol\Lambda\dot{\mathbf{u}}$.
+The penalized deviance is stationary in $\mathbf{u}$ and hence contributes only $-2\mathbf{s}^\top\dot{\boldsymbol\eta}_0$.
+The log-determinant depends on $\phi$ directly through $\boldsymbol\Lambda$ and through the weights,
+
+$$
+\dot f = -2\mathbf{s}^\top\dot{\boldsymbol\eta}_0
++ \operatorname{tr}\bigl(\mathbf{M}^{-1}\dot{\mathbf{M}}\bigr)\big|_{\mathbf{W}}
++ \mathbf{c}^\top\dot{\boldsymbol\eta},
+\qquad
+c_i = h_i\,\frac{\partial\log w_i}{\partial\eta_i},
+\qquad
+\mathbf{h} = \operatorname{diag}\bigl(\mathbf{W}^{1/2}\mathbf{Z}\boldsymbol\Lambda\mathbf{M}^{-1}\boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}^{1/2}\bigr).
+$$
+
+- The second term is $(\star)$ for the working weights and $w_j = 0$ for the fixed effects and the response, i.e. the gradient of §§3–5 with `wx = wy = 0` (`_accumgradient!`).
+- $\mathbf{h}$ are the leverages of the random effects.
+  They need the entries of $\mathbf{M}^{-1} = \mathbf{S}$ on the pattern of $\mathbf{A}$, which are exactly those formed for the second term (`_releverage!`).
+  The only change to §5 is that the `:scalar` and `:scalar3` routes store these entries (`store_scalar=true`) instead of accumulating them directly.
+
+**The change in the conditional modes.**
+Differentiating the stationarity condition $\boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{s} = \mathbf{u}$ gives
+
+$$
+\mathbf{H}\dot{\mathbf{u}} = \dot{\boldsymbol\Lambda}^\top\mathbf{Z}^\top\mathbf{s} - \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}^o\dot{\boldsymbol\eta}_0,
+\qquad
+\mathbf{H} = \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{W}^o\mathbf{Z}\boldsymbol\Lambda + \mathbf{I}.
+$$
+
+As only $\mathbf{c}^\top\mathbf{Z}\boldsymbol\Lambda\dot{\mathbf{u}}$ is needed, a single adjoint solve $\mathbf{H}\mathbf{v} = \boldsymbol\Lambda^\top\mathbf{Z}^\top\mathbf{c}$ serves all the parameters:
+
+$$
+\dot f = \operatorname{tr}\bigl(\mathbf{M}^{-1}\dot{\mathbf{M}}\bigr)\big|_{\mathbf{W}}
++ \mathbf{e}^\top\dot{\boldsymbol\eta}_0 + \mathbf{v}^\top\dot{\boldsymbol\Lambda}^\top\mathbf{Z}^\top\mathbf{s},
+\qquad
+\mathbf{e} = \mathbf{c} - 2\mathbf{s} - \mathbf{W}^o\mathbf{Z}\boldsymbol\Lambda\mathbf{v}.
+$$
+
+For $\boldsymbol\beta$, $\dot{\boldsymbol\Lambda} = \mathbf{0}$ and $\partial f/\partial\boldsymbol\beta = \mathbf{X}^\top\mathbf{e}$.
+For $\boldsymbol\theta$, $\dot{\boldsymbol\eta}_0 = \mathbf{Z}\dot{\boldsymbol\Lambda}\mathbf{u}$, and the last two terms again collect into one $p_i\times p_i$ matrix per random-effects term.
+With $\mathbf{U}_i$, $\mathbf{V}_i$ the $p_i\times\ell_i$ matrices of the elements of $\mathbf{u}$ and $\mathbf{v}$ for term $i$, and $\operatorname{mat}_i$ reshaping a vector to that size,
+
+$$
+\operatorname{mat}_i(\mathbf{Z}_i^\top\mathbf{e})\,\mathbf{U}_i^\top + \operatorname{mat}_i(\mathbf{Z}_i^\top\mathbf{s})\,\mathbf{V}_i^\top .
+$$
+
+**`fast=true`.**
+The fixed effects join the conditional modes: $\mathbf{Z}\boldsymbol\Lambda$ is replaced by $[\mathbf{Z}\boldsymbol\Lambda\ \mathbf{X}]$ in the adjoint solve, the identity in $\mathbf{H}$ applies to the random effects only, and $\mathbf{e}$ includes $-\mathbf{W}^o\mathbf{X}\mathbf{v}_\beta$.
+Everything else is unchanged.
+The leverages remain those of the random effects, as the determinant does not involve $\mathbf{X}$.
+
+### Solving with the observed information
+
+The Cholesky factor $\mathbf{L}$ is that of $\mathbf{M}$, which is $\mathbf{H}$ for the canonical link only.
+$\mathbf{H}$ cannot be factored by the same code, because $w^o_i < 0$ has no square root.
+`_solveobs!` uses conjugate gradients with $\mathbf{L}\mathbf{L}^\top$ as the preconditioner.
+This takes one iteration for the canonical link; the prototype needed 9–17 for the probit, complementary log-log and square-root links on the example data sets.
+Each iteration costs two products with $\mathbf{Z}\boldsymbol\Lambda$ and one solve with $\mathbf{L}$.
+
+### Accuracy of the conditional modes
+
+$f$ is not stationary in $\mathbf{u}$, because of the log-determinant, so an error in $\tilde{\mathbf{u}}$ causes an error of the same order in $f$ and its gradient.
+PIRLS stops when the change in $f$ is small.
+For the canonical link it is Newton's method and converges quadratically, so the modes are then accurate.
+For other links it converges linearly and they are not.
+`_refinemodes!` therefore takes Newton steps, computed by `_solveobs!`, from the result of PIRLS.
+Most of these steps update only $\boldsymbol\eta$ and the derivatives above and reuse $\mathbf{L}$ as the preconditioner; $\mathbf{L}$ is updated once at the end.
+[`conditional-modes.md`](conditional-modes.md) compares the two methods in more detail.
+
+As a consequence, the objective seen by the gradient-based optimizers differs slightly from the usual one.
+After the optimization, `fit!` evaluates the usual objective at the estimates and reports that as `fmin`, so that fits by different optimizers can be compared.
+
+### Scaling the fixed effects
+
+With `fast=false` the optimizer works on $[\boldsymbol\beta; \boldsymbol\theta]$.
+The scale of $\boldsymbol\beta$ depends on the units of the covariates, and LBFGS starts from the identity as the inverse Hessian.
+In the prototype, an unscaled LBFGS fit of the `grouseticks` model stopped with a deviance 68 above the optimum, because the covariate `height` is around 450.
+The NLopt backend therefore passes $\beta_j$ times the root mean square of column $j$ of $\mathbf{X}$ to the optimizer (`_paramscale`).
+As for a `LinearMixedModel`, the objective and the gradient are also divided by $n$.
+
+### When the gradient pays off
+
+The tables compare `LD_LBFGS` with derivative-free optimizers on complete fits (`gradients/glmm_optimizer_benchmark.jl`; Julia 1.10 on Tiger Lake, OpenBLAS with 1 thread).
+Each entry is the number of evaluations, with the time in seconds in parentheses.
+
+- NEWUOA and BOBYQA are `LN_NEWUOA`, the default, and `LN_BOBYQA` from NLopt with their default initial steps.
+- "BOBYQA, step 0.1" is `LN_BOBYQA` with an initial step of 0.1 for $\boldsymbol\theta$ and 0.1 divided by the root mean square of the corresponding column of $\mathbf{X}$ for $\boldsymbol\beta$.
+- The PRIMA versions use their defaults. MixedModels already scales $\boldsymbol\beta$ by the standard deviations of the columns of $\mathbf{X}$ for them.
+- ∇/obj is the time for the gradient, which includes the objective, relative to that for the objective alone.
+- The last two columns are the speed-ups of `LD_LBFGS` over the default NEWUOA and over the fastest derivative-free fit in the row.
+
+The times are the fastest of 3 fits of newly constructed models, but those of a single fit for the `ml*` models.
+`ml1m` has all the ratings of MovieLens 1M, and `ml25m` those of a random sample of 2000 users of MovieLens 25M, with indicators for 19 genres as covariates.
+The response is Bernoulli, for a rating of at least 4 stars.
+The `_poisson` variants instead use the rating (`ml1m`) or the number of half stars (`ml25m`) as a count.
+Ratings are bounded and are not counts, so these are only benchmarks and not sensible models of the data.
+
+With `fast=false` (†: stopped after one hour without converging):
+
+| model | n | parameters | ∇/obj | LBFGS | NEWUOA | BOBYQA | BOBYQA, step 0.1 | PRIMA NEWUOA | PRIMA BOBYQA | vs. NEWUOA | vs. best |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| cbpp | 56 | 5 | 1.2 | 11 (0.0013) | 63 (0.0040) | 74 (0.0047) | 54 (0.0035) | 67 (0.0049) | 67 (0.0057) | 3.1× | 2.7× |
+| contra | 1934 | 8 | 1.3 | 16 (0.0114) | 1634 (0.83) | 229 (0.11) | 123 (0.0617) | 172 (0.0879) | 147 (0.0778) | 73.1× | 5.4× |
+| contra_probit | 1934 | 8 | 2.1 | 18 (0.0254) | 2037 (1.50) | 341 (0.24) | 204 (0.14) | 160 (0.14) | 152 (0.14) | 58.9× | 5.5× |
+| contra_cloglog | 1934 | 8 | 1.3 | 17 (0.13) | 2044 (12.0) | 283 (1.68) | 177 (0.97) | 177 (1.02) | 184 (1.09) | 92.9× | 7.5× |
+| contra_slope | 1934 | 5 | 1.6 | 17 (0.0172) | 93 (0.0513) | 73 (0.0406) | 97 (0.0535) | 115 (0.0627) | 87 (0.0493) | 3.0× | 2.4× |
+| grouseticks | 403 | 7 | 1.0 | 28 (0.68) | 2925 (65.0) | 759 (17.0) | 300 (6.66) | 891 (19.2) | 906 (19.4) | 95.5× | 9.8× |
+| verbagg | 7584 | 8 | 1.3 | 22 (0.0968) | 829 (2.57) | 404 (1.28) | 201 (0.61) | 359 (1.20) | 253 (0.79) | 26.6× | 6.3× |
+| verbagg_probit | 7584 | 8 | 1.8 | 24 (0.25) | 832 (4.61) | 666 (3.90) | 219 (1.26) | 354 (2.01) | 252 (1.51) | 18.7× | 5.1× |
+| verbagg_slope | 7584 | 13 | 3.6 | 21 (0.46) | 1387 (8.26) | 326 (1.94) | 421 (2.47) | 474 (2.82) | 429 (2.68) | 18.1× | 4.3× |
+| simulated | 50000 | 6 | 10.0 | 18 (4.91) | 117 (3.98) | 185 (5.84) | 115 (3.24) | 143 (4.10) | 117 (3.41) | 0.8× | 0.7× |
+| ml1m | 1000209 | 3 | 1.6 | 10 (145) | 40 (313) | 95 (720) | 37 (296) | 76 (585) | 81 (625) | 2.2× | 2.0× |
+| ml1m_poisson | 1000209 | 3 | 1.9 | 20 (235) | 90 (552) | 187 (1234) | 101 (623) | 103 (628) | 71 (444) | 2.3× | 1.9× |
+| ml25m | 310670 | 22 | 1.4 | 15 (35.6) | 389 (525) | 2754 (3604)† | 268 (352) | 515 (842) | 575 (913) | 14.8× | 9.9× |
+| ml25m_poisson | 310670 | 22 | 1.5 | 37 (70.8) | 1952 (2179) | 3211 (3603)† | 684 (777) | 769 (877) | 984 (1114) | 30.8× | 11.0× |
+
+With `fast=true`, where NLopt's `LN_BOBYQA` replaces `LN_NEWUOA` for a single parameter:
+
+| model | n | parameters | ∇/obj | LBFGS | NEWUOA | BOBYQA | BOBYQA, step 0.1 | PRIMA NEWUOA | PRIMA BOBYQA | vs. NEWUOA | vs. best |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| cbpp | 56 | 1 | 1.7 | 6 (0.0012) | – | 22 (0.0018) | 16 (0.0015) | 23 (0.0020) | 19 (0.0019) | – | 1.3× |
+| contra | 1934 | 1 | 1.4 | 9 (0.0077) | – | 16 (0.0098) | 14 (0.0078) | 18 (0.0096) | 19 (0.0103) | – | 1.0× |
+| contra_probit | 1934 | 1 | 2.1 | 11 (0.0198) | – | 17 (0.0150) | 16 (0.0142) | 18 (0.0157) | 17 (0.0151) | – | 0.7× |
+| contra_cloglog | 1934 | 1 | 1.3 | 8 (0.0651) | – | 28 (0.17) | 34 (0.20) | 20 (0.12) | 18 (0.10) | – | 1.6× |
+| contra_slope | 1934 | 3 | 1.9 | 15 (0.0162) | 50 (0.0287) | 44 (0.0256) | 59 (0.0317) | 49 (0.0277) | 47 (0.0276) | 1.8× | 1.6× |
+| grouseticks | 403 | 3 | 1.0 | 12 (0.32) | 69 (1.62) | 52 (1.21) | 67 (1.50) | 72 (1.65) | 56 (1.27) | 5.0× | 3.7× |
+| verbagg | 7584 | 2 | 1.3 | 13 (0.0639) | 36 (0.12) | 41 (0.14) | 35 (0.11) | 37 (0.12) | 44 (0.15) | 1.9× | 1.7× |
+| verbagg_probit | 7584 | 2 | 1.7 | 15 (0.17) | 44 (0.26) | 46 (0.28) | 34 (0.19) | 48 (0.27) | 42 (0.25) | 1.6× | 1.2× |
+| verbagg_slope | 7584 | 7 | 3.6 | 13 (0.28) | 104 (0.67) | 133 (0.96) | 143 (0.83) | 128 (0.79) | 147 (0.90) | 2.4× | 2.4× |
+| simulated | 50000 | 4 | 9.9 | 14 (3.98) | 73 (2.20) | 95 (2.88) | 62 (1.73) | 77 (2.26) | 67 (2.03) | 0.6× | 0.4× |
+| ml1m | 1000209 | 2 | 1.5 | 9 (134) | 39 (301) | 50 (384) | 29 (235) | 40 (309) | 40 (317) | 2.2× | 1.7× |
+| ml1m_poisson | 1000209 | 2 | 2.0 | 18 (215) | 49 (292) | 55 (330) | 71 (433) | 58 (346) | 51 (311) | 1.4× | 1.4× |
+| ml25m | 310670 | 2 | 1.5 | 7 (18.2) | 36 (52.6) | 36 (53.1) | 24 (34.5) | 35 (51.2) | 31 (47.1) | 2.9× | 1.9× |
+| ml25m_poisson | 310670 | 2 | 1.5 | 31 (60.7) | 55 (63.9) | 66 (74.5) | 68 (78.6) | 55 (64.0) | 48 (54.7) | 1.1× | 0.9× |
+
+- **Many fixed effects, `fast=false`:** with 7 or more parameters, LBFGS is 4.3–11× faster than the fastest derivative-free fit and 15–95× faster than the default.
+  It needs 10–37 evaluations in this table, whatever the number of parameters.
+- **Few parameters:** with 3–5 parameters and `fast=false`, LBFGS is 1.9–2.7× faster than the fastest derivative-free fit.
+  With `fast=true` the factor is 0.7–3.7.
+  Both ranges exclude `simulated`.
+- **A costly gradient changes the result:** on `simulated` (crossed factors with 2000 and 100 levels and a random slope), a gradient costs as much as 10 evaluations of the objective, and LBFGS is slower than most of the derivative-free fits.
+  Size and crossing alone do not cause this: the ratio is 1.4–2.0 on the `ml*` models, which are larger and also crossed, but have no random slope.
+- **Accuracy:** LBFGS stops within 5e-5 of the lowest deviance found by any optimizer on every model, and PRIMA with its defaults within 4e-6.
+  The derivative-free fits from NLopt that converged stop up to 4.6e-3 above it.
+  PRIMA stops when the trust region is small and not when the objective changes little, so it spends some of its evaluations on this accuracy.
+
+#### The initial step of the derivative-free optimizers
+
+The poor results of NLopt's BOBYQA on the `ml25m` models are due to its initial steps and not to the algorithm.
+For a parameter without bounds, NLopt's default initial step is the starting value of the parameter, or 1 if that is zero.
+BOBYQA rescales the parameters by these steps, so a coefficient that happens to start close to zero can be changed only slowly.
+NEWUOA uses the smallest of the steps for all parameters and does not rescale them.
+For $\boldsymbol\theta$ the default is harmless, because the elements start at 1 or 0, but with `fast=false` the starting values of $\boldsymbol\beta$ are the estimates from a GLM.
+
+With 22 parameters and `fast=false`:
+
+| optimizer | initial step | evals `ml25m` | s | above best | evals `ml25m_poisson` | s | above best |
+|---|---|--:|--:|--:|--:|--:|--:|
+| NLopt BOBYQA | default | 2754† | 3604 | 4.6 | 3211† | 3603 | 20 |
+| NLopt BOBYQA | 1, scaled | 454 | 751 | 2.1e-4 | 813 | 923 | 7.8e-6 |
+| NLopt BOBYQA | 0.1, scaled | 268 | 352 | 3.3e-6 | 684 | 777 | 3.8e-3 |
+| NLopt NEWUOA | default | 389 | 525 | 4.6e-3 | 1952 | 2179 | 1.1e-4 |
+| NLopt NEWUOA | 0.1, unscaled | 356 | 466 | 2.2e-4 | 1003 | 1121 | 1.0e-4 |
+| PRIMA NEWUOA | 1, scaled (default) | 515 | 842 | 1.4e-8 | 769 | 877 | 0 |
+| PRIMA NEWUOA | 0.1, scaled | 328 | 429 | 1.5e-9 | 762 | 858 | 6.4e-7 |
+| PRIMA BOBYQA | 1, scaled (default) | 575 | 913 | 1.9e-8 | 984 | 1114 | 3.8e-6 |
+| PRIMA BOBYQA | 0.1, scaled | 347 | 454 | 0 | 1303 | 1462 | 8.0e-6 |
+| `LD_LBFGS` | | 15 | 36 | 5.7e-6 | 37 | 71 | 4.7e-5 |
+
+- With `fast=false`, the scaled step of 0.1 reduces the evaluations of BOBYQA on 12 of the 14 models, by factors of 1.4–3.0 on the smaller ones and at least 4.7 and 10 on the `ml25m` models.
+  On `contra_slope` and `verbagg_slope` it increases them by a factor of 1.3.
+- With `fast=true` it matters less and can go either way: BOBYQA needs between 1.7 times fewer and 1.3 times more evaluations.
+- No derivative-free optimizer and no initial step is best on all models.
+- NEWUOA is sensitive to the scaling of the covariates in the same way: on `grouseticks`, standardizing `height` reduces its evaluations from 2925 to 135, and those of BOBYQA from 759 to 213.
+
+All fits were timed with the package code of commit 844414532; ∇/obj for the models other than `ml*` is from commit 282d4f64b.
+
+### Limitations
+
+- Adaptive Gauss-Hermite quadrature (`nAGQ > 1`) has a different objective; its gradient is not implemented.
+- `gradient=:forwarddiff` is not available for GLMMs.
+  The FiniteDiff extension provides a finite-difference gradient, which also supports `nAGQ > 1`, and the Hessian, computed for `nAGQ=1` from first differences of the analytic gradient.
+- The default optimizer remains the derivative-free `:LN_NEWUOA`.
+
+### Validation
+
+`test/glmmgrad.jl` compares the gradient with five-point finite differences of the objective at the refined modes (`rtol` 1e-7) for
+
+- logit, probit and complementary log-log links for scalar, vector-valued, crossed and partially crossed random-effects terms, and the log and square-root links for Poisson models with three terms;
+- both `fast=false` and `fast=true`;
+- RFP storage, prior weights and an offset.
+
+The leverages, the solves with $\mathbf{L}$ and with $\mathbf{H}$, the derivatives with respect to $\eta$ and the stationarity of the refined modes are also tested separately, the leverages and solves against dense matrices.

@@ -3,7 +3,8 @@ module MixedModelsNLoptExt # not actually an extension at the moment
 using ..MixedModels
 using ..MixedModels:
     objective!, _objective!, rectify!, ssqdenom,
-    GradientWorkspace, objective_gradient!, _eval_status
+    GradientWorkspace, GLMMGradientWorkspace, objective_gradient!, _refined_objective!,
+    _paramscale, _eval_status
 # are part of the package's dependencies and will not be part
 # of the extension's dependencies
 using ..MixedModels.ProgressMeter: ProgressMeter, ProgressUnknown
@@ -20,6 +21,9 @@ end
 
 const NLoptBackend = Val{:nlopt}
 
+# does this NLopt optimizer use gradients?
+_gradbased(optimizer::Symbol) = startswith(string(optimizer), "LD")
+
 function MixedModels.optimize!(m::LinearMixedModel, ::NLoptBackend;
     progress::Bool=true,
     kwargs...)
@@ -27,7 +31,7 @@ function MixedModels.optimize!(m::LinearMixedModel, ::NLoptBackend;
     prog = ProgressUnknown(; desc="Minimizing", showspeed=true)
     empty!(optsum.fitlog)
     # gradient workspace, created only for the LD_* optimizers
-    gradws = if !startswith(string(optsum.optimizer), "LD")
+    gradws = if !_gradbased(optsum.optimizer)
         nothing
     elseif optsum.gradient == :analytic
         GradientWorkspace(m)
@@ -118,43 +122,94 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     optsum = m.optsum
     prog = ProgressUnknown(; desc="Minimizing", showspeed=true)
     empty!(optsum.fitlog)
+    # gradient workspace, created only for the LD_* optimizers
+    gradws = if _gradbased(optsum.optimizer)
+        isone(nAGQ) || throw(
+            ArgumentError("gradient-based optimizers are only available for nAGQ=1")
+        )
+        optsum.gradient == :analytic || throw(
+            ArgumentError(
+                "gradient must be :analytic for a GeneralizedLinearMixedModel, got $(optsum.gradient)"
+            ),
+        )
+        GLMMGradientWorkspace(m; fast)
+    else
+        nothing
+    end
+    # the gradient-based optimizers see the per-observation objective, as for a
+    # LinearMixedModel; fitlog etc. remain on the deviance scale
+    scale = isnothing(gradws) ? 1.0 : Float64(length(m.y))
 
-    function obj(x, g)
-        isempty(g) || throw(ArgumentError("g should be empty for this objective"))
+    # Gradient-based optimizers are sensitive to the scaling of the parameters, so for
+    # them the fixed effects are expressed relative to the size of the columns of X.
+    sc = isnothing(gradws) || fast ? nothing : _paramscale(m)
+
+    # The value of the objective where its evaluation fails.  The gradient is set to zero at
+    # such points, so with the initial value of the objective, the gradient-based optimizers
+    # could accept one and stop there.  A larger value makes the line search reject it.
+    finitial = optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
+    failval = isnothing(gradws) ? finitial : finitial + max(abs(finitial), scale)
+
+    function obj(z, g)
+        x = isnothing(sc) ? z : sc .* z
+        isnothing(gradws) && !isempty(g) &&
+            throw(ArgumentError("g should be empty for this objective"))
         status = :ok
         val = try
-            _objective!(m, x, Val(fast); verbose, nAGQ)
+            if isnothing(gradws)
+                _objective!(m, x, Val(fast); verbose, nAGQ)
+            elseif isempty(g)
+                _refined_objective!(gradws.modes, m, x)
+            else
+                val′ = objective_gradient!(gradws, g, m, x)
+                g ./= scale
+                isnothing(sc) || (g .*= sc)
+                val′
+            end
         catch ex
             # this allows us to recover from models where e.g. the link isn't
             # as constraining as it should be
             ex isa Union{PosDefException,DomainError} || rethrow()
             x == optsum.initial && rethrow()
             status = _eval_status(ex)
-            optsum.finitial
+            failval
         end
         # A non-finite value (e.g. NaN when a trial β makes the working weights vanish)
         # poisons the quadratic model of BOBYQA and NEWUOA, so treat it like a failed
         # evaluation.
-        if !isfinite(val)
+        if !(isfinite(val) && all(isfinite, g))
             status = :nonfinite
-            val = optsum.finitial
+            val = failval
         end
+        # a zero gradient is the least harmful signal for the line search
+        status == :ok || fill!(g, false)
         push!(optsum.fitlog, (; θ=copy(x), objective=val, status))
         verbose && println(round(val; digits=5), " ", x)
         progress && ProgressMeter.next!(prog; showvalues=[(:objective, val)])
-        return val
+        return val / scale
     end
 
     opt = Opt(optsum)
     NLopt.min_objective!(opt, obj)
-    optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
-    fmin, xmin, ret = NLopt.optimize(opt, copyto!(optsum.final, optsum.initial))
+    copyto!(optsum.final, optsum.initial)
+    if !isnothing(sc)
+        optsum.final ./= sc
+        NLopt.initial_step!(opt, optsum.initial_step ./ sc)
+    end
+    fmin, xmin, ret = NLopt.optimize(opt, optsum.final)
+    isnothing(sc) || (xmin .*= sc)
+    fmin *= scale
     ProgressMeter.finish!(prog)
     fmin = _best_evaluated!(xmin, fmin, optsum.fitlog)
 
     optsum.feval = opt.numevals
     optsum.returnvalue = ret
     _check_nlopt_return(ret)
+    if !isnothing(gradws)
+        # The gradient is evaluated at more accurate conditional modes than those from PIRLS
+        # alone.  Report the usual value, for comparability with other optimizers.
+        fmin = _objective!(m, xmin, Val(fast); verbose, nAGQ)
+    end
 
     return xmin, fmin
 end
@@ -239,7 +294,7 @@ end
 # the profiling objectives do not evaluate gradients, so profiling a model that was
 # fitted with a gradient-based optimizer falls back to a derivative-free one
 function _derivfree(optimizer::Symbol)
-    return startswith(string(optimizer), "LD") ? :LN_BOBYQA : optimizer
+    return _gradbased(optimizer) ? :LN_BOBYQA : optimizer
 end
 
 function MixedModels.profilevc(obj, optsum::OptSummary, ::NLoptBackend; kwargs...)

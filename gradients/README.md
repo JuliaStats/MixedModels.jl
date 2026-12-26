@@ -1,6 +1,7 @@
-# Gradient of the LMM objective: derivation, prototypes and benchmarks
+# Gradient of the objective: derivation, prototypes and benchmarks
 
 This folder holds the design notes and benchmarks behind the analytic gradient of the profiled objective of a `LinearMixedModel` (`objective_gradient!` in `src/gradient.jl`) and the gradient-based optimizers (`:LD_LBFGS`, `:LD_MMA`, `:LD_SLSQP`) that use it.
+The write-up and one of the benchmarks also cover the gradient for a `GeneralizedLinearMixedModel` (`src/glmmgradient.jl`).
 This is exploration and documentation and not part of the released package.
 
 ## How the files relate
@@ -10,7 +11,7 @@ The work went through three stages, and the files follow them:
 1. **Exploration.** Is gradient-based optimization worth it, and how is the gradient computed?
    `Gradient_based_optimization.qmd` and `GradientEvaluation.qmd` answer this with a prototype gradient, and `gradient.jl` is an early sketch of the same idea.
 2. **Reference write-up.** `gradient-writeup.md` describes the gradient as it is implemented in `src/gradient.jl`, and quotes results from `optimizer_benchmark.jl`.
-3. **Benchmarks of the implementation.** Four scripts measure the shipped gradient: `optimizer_benchmark.jl`, `fd_vs_analytic.jl` and `rfp_benchmark.jl` print tables, and `optimizer_convergence.jl` writes results that `optimizer_convergence.qmd` plots.
+3. **Benchmarks of the implementation.** Five scripts measure the shipped gradient: `optimizer_benchmark.jl`, `glmm_optimizer_benchmark.jl`, `fd_vs_analytic.jl` and `rfp_benchmark.jl` print tables, and `optimizer_convergence.jl` writes results that `optimizer_convergence.qmd` plots.
 
 All Julia code runs in the environment defined here (`Project.toml`), which uses the MixedModels.jl checkout one level up (`[sources]`).
 
@@ -18,7 +19,8 @@ All Julia code runs in the environment defined here (`Project.toml`), which uses
 
 | File | Contents |
 |---|---|
-| `gradient-writeup.md` | The derivation of the analytic gradient as implemented: the objective as a function of $\log \ell_{jj}$, the trace form, the shared matrix $\mathbf{S}$, block-sparse contractions, efficient computation of $\mathbf{K}$ and $\mathbf{S}$, use in optimization, when the gradient pays off, and validation. Start here. |
+| `gradient-writeup.md` | The derivation of the analytic gradient as implemented: the objective as a function of $\log \ell_{jj}$, the trace form, the shared matrix $\mathbf{S}$, block-sparse contractions, efficient computation of $\mathbf{K}$ and $\mathbf{S}$, use in optimization, when the gradient pays off, validation, and the extension to generalized linear mixed models. Start here. |
+| `conditional-modes.md` | Additional notes on the gradient for generalized linear mixed models: PIRLS and Newton's method for the conditional modes, their rates of convergence, and why the gradient needs the refinement. |
 | `GradientEvaluation.qmd` | Earlier derivation of the gradient via the derivative of the Cholesky factor, with worked examples (Dyestuff onward) checked against finite differences and ForwardDiff. |
 | `Gradient_based_optimization.qmd` | Earlier feasibility study: does `LD_LBFGS` with a ForwardDiff or prototype gradient need sufficiently fewer evaluations than `LN_NEWUOA`? |
 | `optimizer_convergence.qmd` | Convergence of every optimizer as a function of the number of parameters $n_\theta$ and the number of observations $n$: per-model traces of the scaled objective against iteration, power-law fits of iterations to tolerance, estimated cost, and sortable summary tables. It reads the results of `optimizer_convergence.jl`. |
@@ -29,11 +31,12 @@ They are kept as a record of the derivation.
 
 ## Scripts
 
-Each benchmark script runs every configuration in a fresh subprocess, so that compilation and peak RSS are charged to the right configuration, and times a `refit!` after a warm-up fit.
+Each benchmark script runs every configuration in a fresh subprocess, so that compilation and peak RSS are charged to the right configuration, and times a `refit!` after a warm-up fit (`glmm_optimizer_benchmark.jl`: fits of newly constructed models, because refitting a GLMM starts from the previous estimates of the fixed effects).
 
 | File | Contents |
 |---|---|
 | `optimizer_benchmark.jl` | Time, evaluations and allocations to fit a suite of 60 to 2.7×10⁶ observations and 1 to 36 parameters with derivative-free and gradient-based optimizers, using the analytic gradient or ForwardDiff; also the cost of one evaluation. `--list` shows the suite. |
+| `glmm_optimizer_benchmark.jl` | The counterpart of `optimizer_benchmark.jl` for `GeneralizedLinearMixedModel`s, with `fast=false` and `fast=true`: accuracy and cost of one gradient evaluation, and evaluations, time and accuracy of complete fits with derivative-free optimizers from NLopt and PRIMA and `LD_LBFGS`. The large MovieLens models run only when they are named in `--models`. `--timings=false` leaves out the columns that depend on the load of the machine. |
 | `optimizer_convergence.jl` | Complete fit logs (objective at every evaluation) for 8 optimizers from NLopt and PRIMA, over ladders of models on every LMM dataset in MixedModelsDatasets plus simulated crossed designs. Writes Arrow files to `optimizer_convergence/`. |
 | `fd_vs_analytic.jl` | `LD_LBFGS` with the analytic gradient against ForwardDiff on kb07 (many parameters) and ml1m (many observations). |
 | `rfp_benchmark.jl` | `LD_LBFGS` and `LN_NEWUOA` with and without RFP (packed) storage of large dense diagonal blocks, on insteval and ml1m. |

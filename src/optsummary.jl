@@ -63,7 +63,8 @@ Similarly, the list of applicable optimization parameters can be inspected with 
 ## MixedModels-specific fields, unrelated to the optimizer
 * `fitlog`: A Tables.jl-compatible table with columns `θ`, `objective` and `status`. The precise type is an implementation detail.
   `status` records whether `objective` was actually computed at `θ`: it is `:ok` when it was.
-  When the evaluation failed, the optimizer was given `finitial` instead and `status` records why:
+  When the evaluation failed, the optimizer was given `finitial` instead (or a larger value, for a GLMM
+  fitted with a gradient-based optimizer) and `status` records why:
   `:posdef` for a `PosDefException`, `:domain` for a `DomainError`, and `:nonfinite` for a `NaN` or infinite value.
   `status` is `:unknown` when it was not recorded, i.e. for a `fitlog` restored from a file saved
   before `status` was introduced; see [`restoreoptsum!`](@ref).
