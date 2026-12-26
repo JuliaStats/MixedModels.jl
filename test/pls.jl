@@ -447,6 +447,41 @@ end
     @test objective(updateL!(setθ!(mv1, θv))) ≈ objective(updateL!(setθ!(mv0, θv)))
 end
 
+@testset "profile keeps the level and term order" begin
+    rng = StableRNG(9)
+    n = 600
+    g = string.("g", rand(rng, 1:60, n))
+    h = string.("h", min.(rand(rng, 1:15, n), rand(rng, 1:15, n)))   # unequal frequencies
+    x = randn(rng, n)
+    bg = Dict(unique(g) .=> randn(rng, 60))
+    bh = Dict(unique(h) .=> 2 .* randn(rng, 15))
+    y = x .+ getindex.(Ref(bg), g) .+ getindex.(Ref(bh), h) .+ randn(rng, n)
+    data = (; y, x, g, h)
+
+    # FeProfile shares refs and levels with the original model and must not reorder them
+    m = fit(MixedModel, @formula(y ~ 1 + x + (1 | g) + (1 | h)), data;
+        sortlevels=false, progress=false)
+    ŷ = fitted(m)
+    refs = [copy(rt.refs) for rt in m.reterms]
+    levels = [copy(rt.levels) for rt in m.reterms]
+    profile(m)
+    @test [rt.refs for rt in m.reterms] == refs
+    @test [rt.levels for rt in m.reterms] == levels
+    @test fitted(m) ≈ ŷ
+    @test predict(m, data) ≈ ŷ
+
+    # The reduced model must have the same terms, and hence order of θ, as the original.
+    # Amalgamating the terms for k (2 × 40 random effects) would move them before g (60).
+    k = string.("k", rand(rng, 1:40, n))
+    bk = Dict(unique(k) .=> 3 .* randn(rng, 40))
+    data = (; y=y .+ getindex.(Ref(bk), k), x, g, k)
+    m = fit(MixedModel, @formula(y ~ 1 + x + (1 | g) + (1 | k) + (0 + x | k)), data;
+        amalgamate=false, progress=false)
+    pr = MixedModels.FeProfile(m, MixedModels.TableColumns(m), 2)
+    @test fnames(pr.m) == fnames(m)
+    @test pr.m.θ ≈ m.θ atol = 1.e-3
+end
+
 @testset "sortlevels" begin
     insteval = dataset(:insteval)
     form = @formula(y ~ 1 + service + (1 | s) + (1 | d))
