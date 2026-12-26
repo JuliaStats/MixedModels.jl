@@ -101,6 +101,9 @@ end
     # looser tolerance than the refit! above: fitting from the default starting values
     # lands on a slightly different point than restarting from the fast=true fit
     @test deviance(gm1) ≈ 2360.8760880739255 atol = 0.01
+    # the loglikelihood of the saturated model is zero for a Bernoulli response
+    @test loglikelihood(gm1) ≈ -deviance(gm1) / 2
+    @test aic(gm1) ≈ deviance(gm1) + 2 * dof(gm1)
     @test gm1.β == gm1.beta
     @test gm1.θ == gm1.theta
     gm1y = gm1.y
@@ -230,6 +233,11 @@ end
             MixedModel, f0, cbpp, Binomial(); weights=wts, nAGQ=7, progress=false
         )
         @test only(gm0agq.θ) ≈ 2.255003 rtol = 1.0e-4
+
+        saturated = sum(logpdf.(Binomial.(cbpp.hsz, cbpp.incid ./ cbpp.hsz), cbpp.incid))
+        for gm in (gm0, gm0fast, gm0agq)
+            @test loglikelihood(gm) ≈ saturated - deviance(gm) / 2
+        end
     end
 end
 

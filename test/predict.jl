@@ -47,6 +47,21 @@ include("modelcache.jl")
         @test y ≈ mc.y
         @test length(simulate!(StableRNG(42), y, m, contra)) == length(mc.y)
     end
+
+    @testset "GLMM with offset" begin
+        rng = StableRNG(42)
+        g = repeat(string.('A':'T'); inner=20)
+        offset = repeat(log.([1, 10, 50, 100]); inner=100)
+        y = float.(rand.(Ref(rng), Poisson.(exp.(offset))))
+        m = fit(
+            MixedModel, @formula(y ~ 1 + (1 | g)), (; y, g), Poisson(); offset,
+            progress=false,
+        )
+        ysim = simulate(StableRNG(42), m)
+        @test ysim == simulate!(StableRNG(42), deepcopy(m)).resp.y
+        @test ysim == simulate!(StableRNG(42), similar(y), m)
+        @test sum(ysim) ≈ sum(y) rtol = 0.1
+    end
 end
 
 @testset "predict" begin
@@ -244,6 +259,10 @@ end
 
     @testset "GLMM" begin
         contra = dataset(:contra)
+        contranew = transform(
+            DataFrame(contra), :dist => ByRow(x -> x == "D01" ? "NEW" : x) => :dist
+        )
+        isnew = contranew.dist .== "NEW"
         for fast in [true, false]
             gm0 = fit(
                 MixedModel, first(gfms[:contra]), contra, Bernoulli(); fast, progress=false
@@ -258,6 +277,11 @@ end
             @test predict(gm0; type=:linpred) ≈ GLM.linkfun.(Ref(Link(gm0)), fitted(gm0))
             @test predict(gm0, contra; type=:linpred) ≈ gm0.resp.eta
             @test predict(gm0, contra; type=:response) ≈ gm0.resp.mu
+            for (type, vals) in (:linpred => gm0.resp.eta, :response => gm0.resp.mu)
+                ymissing = predict(gm0, contranew; type, new_re_levels=:missing)
+                @test ismissing.(ymissing) == isnew
+                @test collect(skipmissing(ymissing)) ≈ vals[.!isnew]
+            end
             # the conditional modes must be those used in the linear predictor
             @test ranef(gm0) == gm0.b
             @test ranef(gm0; uscale=true) == gm0.u
