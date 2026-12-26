@@ -97,7 +97,7 @@ function _markdown(lrt::LikelihoodRatioTest{N}) where {N}
     outrows[2] = [
         string(lrt.formulas[1]),
         string(lrt.dof[1]),
-        string(round(Int, 2 * lrt.loglikelihood[1])),
+        string(round(Int, -2 * lrt.loglikelihood[1])),
         " ",
         " ",
         " ",
@@ -107,7 +107,7 @@ function _markdown(lrt::LikelihoodRatioTest{N}) where {N}
         outrows[i + 1] = [
             string(lrt.formulas[i]),
             string(lrt.dof[i]),
-            string(round(Int, 2 .* lrt.loglikelihood[i])),
+            string(round(Int, -2 * lrt.loglikelihood[i])),
             string(round(Int, chisq[i - 1])),
             string(Δdf[i - 1]),
             string(StatsBase.PValue(lrt.pvalues[i])),

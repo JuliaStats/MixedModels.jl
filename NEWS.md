@@ -1,7 +1,11 @@
 MixedModels v5.15.5 Release Notes
 ================================
-- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
-  Previously, they ignored it.[#998]
+- The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the correct sign of `-2 logLik`.[#999]
+- `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
+  Previously, such a model was not considered nested in any other model.[#999]
+- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now also works for new levels on the response scale.
+  Previously, it threw a `MethodError`.
+  The docstring now specifies the correct default of `new_re_levels` for these models, `:population`.[#999]
 
 MixedModels v5.15.4 Release Notes
 ================================
@@ -1008,3 +1012,4 @@ Package dependencies
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
+[#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999

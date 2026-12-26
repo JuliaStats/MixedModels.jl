@@ -421,7 +421,9 @@ function _isnested(x::AbstractMatrix, y::AbstractMatrix; rtol=1e-8, ranktol=1e-8
         # complement and must be ~0 for x to be nested in y
         top = @view col[firstindex(col):ry]
         tail = @view col[(ry + 1):end]
-        return norm(tail) / norm(top) < rtol
+        # the norms can be zero, so we compare the product of the tolerance
+        # with the norm instead of the quotient of the norms with the tolerance
+        return norm(tail) <= rtol * norm(top)
     end
 
     return all(nested)
