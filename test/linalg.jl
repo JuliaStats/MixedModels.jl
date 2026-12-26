@@ -164,7 +164,7 @@ end
 =#
 
 @testset "lmulλ!" begin
-    levs(ng, tag='S') = string.(tag, lpad.(string.(1:ng), ndigits(ng), '0'))
+    levs(ng, tag=('S')) = string.(tag, lpad.(string.(1:ng), ndigits(ng), '0'))
 
     function gendata(rng::AbstractRNG, n::Integer, ng::Integer, nh::Integer)
         return (

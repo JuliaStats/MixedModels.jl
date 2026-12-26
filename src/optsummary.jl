@@ -70,7 +70,7 @@ Similarly, the list of applicable optimization parameters can be inspected with 
   Further values may be added in the future.
 * `nAGQ`: number of adaptive Gauss-Hermite quadrature points in deviance evaluation for GLMMs
 * `REML`: use the REML criterion for LMM fits
-* `sigma`: a priori value for the residual standard deviation for LMM
+* `sigma`: a priori value for the residual standard deviation for LMM, or for √ϕ for a GLMM with a dispersion parameter ϕ
 
 !!! note
     The internal storage of the parameter values within `fitlog` may change in
