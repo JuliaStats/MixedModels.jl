@@ -306,3 +306,36 @@ end
         @test stderror(m, Vcov.cluster(c.cluster)) ≈ sqrt.(diag(c.CR1S)) rtol = 1e-8
     end
 end
+
+@testset "informationmatrix" begin
+    @testset "$(name)" for (name, m) in lmms
+        (; V, X) = dense_reference(m)
+        kept = pivot(m)[1:rank(m)]
+        info = informationmatrix(m)
+        @test size(info) == size(vcov(m))
+        @test isnan.(info) == isnan.(vcov(m))
+        @test info[kept, kept] ≈ X' * (V \ X) / varest(m)
+        @test inv(info[kept, kept]) ≈ vcov(m)[kept, kept]
+        # β is orthogonal to σ and θ in expectation only, but the β block is the same
+        @test isequal(informationmatrix(m; expected=false), info)
+    end
+
+    @testset "GLMM" begin
+        cbpp = dataset(:cbpp)
+        gmcbpp = fit(MixedModel, @formula((incid / hsz) ~ 1 + period + (1 | herd)), cbpp,
+            Binomial(); weights=float(cbpp.hsz), progress=false)
+        @testset "$(name)" for (name, m) in (("Bernoulli", gm), ("Binomial", gmcbpp))
+            info = informationmatrix(m)
+            @test info ≈ inv(vcov(m))
+            @test_throws ArgumentError informationmatrix(m; expected=false)
+        end
+        # working weights at the conditional modes; the dispersion is fixed at 1
+        (; V, X) = dense_reference(gmcbpp.LMM)
+        @test informationmatrix(gmcbpp) ≈ X' * (V \ X)
+    end
+
+    @testset "no fixed effects" begin
+        m = lmm(@formula(reaction ~ 0 + (1 | subj)), sleepstudy; progress=false)
+        @test size(informationmatrix(m)) == (0, 0)
+    end
+end
