@@ -8,6 +8,8 @@ MixedModels v5.15.5 Release Notes
 - `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now also works for new levels on the response scale.
   Previously, it threw a `MethodError`.
   The docstring now specifies the correct default of `new_re_levels` for these models, `:population`.[#999]
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
 
 MixedModels v5.15.4 Release Notes
 ================================
