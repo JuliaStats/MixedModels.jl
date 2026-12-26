@@ -895,18 +895,13 @@ StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link, GLM.IdentityLi
 GLM.Link(m::GeneralizedLinearMixedModel) = GLM.Link(m.resp)
 
 function StatsAPI.loglikelihood(m::GeneralizedLinearMixedModel{T}) where {T}
-    # `_dispersion` is the single source of ϕ̂, so the loglikelihood, deviance and
-    # dispersion estimate are always evaluated at the same value whichever regime
-    # the model was fit in. For families without a dispersion parameter it returns
-    # 1 and `loglik_obs` ignores the ϕ argument anyway.
-    ϕ = _dispersion(m)
     # The deviance adds the terms for the random effects to those for the data.
     # These terms depend on nAGQ.
     dev = deviance(m)
     # With a dispersion parameter, the data terms in the deviance are already
-    # -2 * _loglik_data(m, ϕ); otherwise they are the deviance residuals.
+    # -2 * _loglik_data(m, ϕ); otherwise they are the deviance residuals and ϕ is 1.
     dispersion_parameter(m) && return -dev / 2
-    return _loglik_data(m, ϕ) - (dev - sum(m.resp.devresid)) / 2
+    return _loglik_data(m, one(T)) - (dev - sum(m.resp.devresid)) / 2
 end
 
 _loglik_data(m::GeneralizedLinearMixedModel, ϕ) = _loglik_data(m.resp, ϕ, m.weighttype)
