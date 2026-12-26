@@ -601,7 +601,7 @@ end
 getθ(m::GeneralizedLinearMixedModel) = copy(m.θ)
 getθ!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T} = copyto!(v, m.θ)
 
-StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link, GLM.IdentityLink)
+StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link(m), GLM.IdentityLink)
 
 GLM.Link(m::GeneralizedLinearMixedModel) = GLM.Link(m.resp)
 
@@ -1025,8 +1025,13 @@ function StatsAPI.weights(m::GeneralizedLinearMixedModel{T}) where {T}
 end
 
 # delegate GLMM method to LMM field
-for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet), :PCA, :rePCA)
+for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet))
     @eval begin
         $f(m::GeneralizedLinearMixedModel) = $f(m.LMM)
+    end
+end
+for f in (:PCA, :rePCA)
+    @eval begin
+        $f(m::GeneralizedLinearMixedModel; corr::Bool=true) = $f(m.LMM; corr)
     end
 end

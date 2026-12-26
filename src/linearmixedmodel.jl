@@ -1311,7 +1311,7 @@ function rectify!(λ::Diagonal)
 end
 
 """
-    rePCA(m::LinearMixedModel; corr::Bool=true)
+    rePCA(m::MixedModel; corr::Bool=true)
 
 Return a named tuple of the normalized cumulative variance of a principal components
 analysis of the random effects covariance matrices or correlation
@@ -1327,7 +1327,7 @@ function rePCA(m::LinearMixedModel; corr::Bool=true)
 end
 
 """
-    PCA(m::LinearMixedModel; corr::Bool=true)
+    PCA(m::MixedModel; corr::Bool=true)
 
 Return a named tuple of the principal components analysis of the random effects
 covariance matrices or correlation matrices when `corr` is `true`.
