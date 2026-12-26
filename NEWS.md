@@ -1,3 +1,24 @@
+MixedModels v5.15.6 Release Notes
+================================
+- Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
+- `updateL!` no longer uses a generic elementwise matrix product for sparsely stored blocks of `L` that are updated from the blocks of an earlier term.
+  This makes models with three or more random-effects terms and nested grouping factors much faster.
+  For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
+
+MixedModels v5.15.5 Release Notes
+================================
+- `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
+  Previously, it always used the Laplace approximation, and so did `aic`, `aicc`, `bic` and the likelihood-ratio test.[#997]
+- `isnested` and `likelihoodratiotest` now reject `GeneralizedLinearMixedModel`s that were fit with different values of `nAGQ`, because their loglikelihoods are not comparable.[#997]
+- The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the correct sign of `-2 logLik`.[#999]
+- `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
+  Previously, such a model was not considered nested in any other model.[#999]
+- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now also works for new levels on the response scale.
+  Previously, it threw a `MethodError`.
+  The docstring now specifies the correct default of `new_re_levels` for these models, `:population`.[#999]
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -13,10 +34,6 @@ MixedModels v5.15.4 Release Notes
   It also no longer throws a `DimensionMismatch` for rank-deficient models.[#969]
 - The properties `stderror`, `vcov`, `pvalues`, `βs`, `betas`, `sigmas` and `sigmarhos` of a `GeneralizedLinearMixedModel` now agree with `stderror(m)`, `vcov(m)`, `coeftable(m)`, `coef(m)`, `m.σs` and `m.σρs`.
   Previously, they returned the values for the internal `LinearMixedModel`.[#969]
-- Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
-- `updateL!` no longer uses a generic elementwise matrix product for sparsely stored blocks of `L` that are updated from the blocks of an earlier term.
-  This makes models with three or more random-effects terms and nested grouping factors much faster.
-  For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
 
 MixedModels v5.15.3 Release Notes
 ================================
@@ -1007,3 +1024,6 @@ Package dependencies
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
+[#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
+[#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
