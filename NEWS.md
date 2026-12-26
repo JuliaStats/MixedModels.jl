@@ -9,6 +9,20 @@ Unreleased
 - The FiniteDiff.jl extension now supports `GeneralizedLinearMixedModel`s: `FiniteDiff.finite_difference_gradient` and `FiniteDiff.finite_difference_hessian` evaluate the gradient and the Hessian of the objective with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`).
   Both also support adaptive Gauss-Hermite quadrature. [#986]
 
+MixedModels v5.15.5 Release Notes
+================================
+- `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
+  Previously, it always used the Laplace approximation, and so did `aic`, `aicc`, `bic` and the likelihood-ratio test.[#997]
+- `isnested` and `likelihoodratiotest` now reject `GeneralizedLinearMixedModel`s that were fit with different values of `nAGQ`, because their loglikelihoods are not comparable.[#997]
+- The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the correct sign of `-2 logLik`.[#999]
+- `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
+  Previously, such a model was not considered nested in any other model.[#999]
+- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now also works for new levels on the response scale.
+  Previously, it threw a `MethodError`.
+  The docstring now specifies the correct default of `new_re_levels` for these models, `:population`.[#999]
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1014,3 +1028,6 @@ Package dependencies
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#986]: https://github.com/JuliaStats/MixedModels.jl/issues/986
+[#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
+[#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
+[#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
