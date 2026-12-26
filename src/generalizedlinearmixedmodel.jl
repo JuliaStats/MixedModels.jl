@@ -359,7 +359,8 @@ function StatsAPI.fit!(
 
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
-    lb = fast ? lowerbd(m) : vcat(zero(β), lowerbd(m))
+    # β is not bounded, so small coefficients must not be set to zero
+    lb = fast ? lowerbd(m) : vcat(fill(T(-Inf), length(β)), lowerbd(m))
     for i in eachindex(xmin_)
         if iszero(lb[i]) && zero(T) < xmin_[i] < optsum.xtol_zero_abs
             xmin_[i] = zero(T)

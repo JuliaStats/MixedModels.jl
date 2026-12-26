@@ -491,6 +491,30 @@ end
     @test isapprox(last(gm5.β), -0.034414458364713504, atol=1.e-3)
 end
 
+# see #958
+@testset "small θ set to zero (fast = $fast)" for fast in (true, false)
+    rng = StableRNG(28)
+    z = randn(rng, 400)
+    g = repeat(string.('a':'t'), 20)   # no between-group variability
+    y = [rand(rng, Poisson(exp(1 + 0.5 * zi))) for zi in z]
+    form = @formula(y ~ 1 + x + (1 | g))
+    # the units of the covariate, and hence the size of its coefficient, do not matter
+    for scale in (1, 1000)
+        gm = fit(MixedModel, form, (; y, x=scale .* z, g), Poisson(); fast, progress=false)
+        @test only(gm.θ) == 0
+        @test last(gm.optsum.final) == 0
+        @test issingular(gm)
+        @test last(gm.β) * scale ≈ 0.5 atol = 0.1
+    end
+    # with extreme tolerances, θ is always set to zero, but β never is
+    gm = GeneralizedLinearMixedModel(form, (; y, x=z, g), Poisson())
+    gm.optsum.xtol_zero_abs = 10
+    gm.optsum.ftol_zero_abs = 1e6
+    fit!(gm; fast, progress=false)
+    @test only(gm.θ) == 0
+    @test all(>(0.1), gm.β)
+end
+
 @testset "GLMM saveoptsum" begin
     cbpp = dataset(:cbpp)
     gm_original = GeneralizedLinearMixedModel(
