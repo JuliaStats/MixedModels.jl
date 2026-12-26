@@ -103,6 +103,9 @@ end
     # lands on a slightly different point than restarting from the fast=true fit
     @test deviance(gm1) ≈ 2360.8760880739255 atol = 0.01
     @test deviance(gm0) ≈ deviance(gm1) atol = 0.01
+    # the loglikelihood of the saturated model is zero for a Bernoulli response
+    @test loglikelihood(gm1) ≈ -deviance(gm1) / 2
+    @test aic(gm1) ≈ deviance(gm1) + 2 * dof(gm1)
     @test gm1.β == gm1.beta
     @test gm1.θ == gm1.theta
     gm1y = gm1.y
@@ -232,6 +235,11 @@ end
             MixedModel, f0, cbpp, Binomial(); weights=wts, nAGQ=7, progress=false
         )
         @test only(gm0agq.θ) ≈ 2.255003 rtol = 1.0e-4
+
+        saturated = sum(logpdf.(Binomial.(cbpp.hsz, cbpp.incid ./ cbpp.hsz), cbpp.incid))
+        for gm in (gm0, gm0fast, gm0agq)
+            @test loglikelihood(gm) ≈ saturated - deviance(gm) / 2
+        end
     end
 end
 
@@ -910,17 +918,15 @@ end
         @test dispersion_parameter(gm)
         @test gm.optsum.nAGQ == 5
 
-        # Regression refs (captured from this fit). loglikelihood is Laplace-
-        # only, so it differs from deviance by the AGQ correction.
+        # Regression refs (captured from this fit).
         @test deviance(gm) ≈ 1767.1545 rtol = 1.0e-4
         @test gm.β ≈ [5.533943, 0.033845] rtol = 1.0e-3
         @test only(gm.θ) ≈ 1.289160 rtol = 1.0e-2
         @test sdest(gm) ≈ 0.096642 rtol = 1.0e-3
 
-        # Laplace logLik at the AGQ-converged params should agree with
-        # `_laplace_deviance`: both read the fitted ϕ̂ (here the free outer
-        # parameter) through `_dispersion`.
-        @test -2 * loglikelihood(gm) ≈ MixedModels._laplace_deviance(gm) atol = 1.0e-8
+        # The loglikelihood uses the same quadrature as the deviance, and both read
+        # the fitted ϕ̂ (here the free outer parameter) through `_dispersion`.
+        @test -2 * loglikelihood(gm) ≈ MixedModels._agq_deviance(gm, 5) atol = 1.0e-8
     end
 
     @testset "Gamma + LogLink, nAGQ > 1, fast=true plugs ϕ in" begin
@@ -934,7 +940,7 @@ end
         @test deviance(gm) ≈ MixedModels._agq_deviance(gm, 5)
         @test MixedModels._agq_deviance(gm, 1) ≈ MixedModels._laplace_deviance(gm) atol =
             1.0e-9
-        @test -2 * loglikelihood(gm) ≈ MixedModels._laplace_deviance(gm) atol = 1.0e-8
+        @test -2 * loglikelihood(gm) ≈ MixedModels._agq_deviance(gm, 5) atol = 1.0e-8
     end
 end
 

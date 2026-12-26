@@ -145,6 +145,9 @@ simulated values. The weights of `m` do not apply to `newdata`; instead, the wei
 `newdata` can be specified with the keyword argument `weights`. They are required for a
 `Binomial` model.
 
+The offset of a `GeneralizedLinearMixedModel` is included in the simulation.
+Offsets are not supported for new data.
+
 !!! note
     Note that `simulate!` methods with a `y::AbstractVector` as the first argument
     (besides the RNG) and `simulate` methods return the simulated response. This is
@@ -315,7 +318,12 @@ function _simulate!(
     resc = dispersion_parameter(m) ? σ : one(T)
     mul!(η, fullrankx(lm), β, one(T), resc)
 
-    μ = resp === nothing ? linkinv.(Link(m), η) : GLM.updateμ!(resp, η).mu
+    if resp === nothing
+        isempty(m.resp.offset) || (η .+= m.resp.offset)
+        μ = linkinv.(Link(m), η)
+    else
+        μ = GLM.updateμ!(resp, η).mu # this adds the offset
+    end
 
     # convert to the distribution / add in noise
     @inbounds for (idx, val) in enumerate(μ)

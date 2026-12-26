@@ -29,6 +29,20 @@ Unreleased
 - Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.[#914]
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.[#914]
 
+MixedModels v5.15.5 Release Notes
+================================
+- `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
+  Previously, it always used the Laplace approximation, and so did `aic`, `aicc`, `bic` and the likelihood-ratio test.[#997]
+- `isnested` and `likelihoodratiotest` now reject `GeneralizedLinearMixedModel`s that were fit with different values of `nAGQ`, because their loglikelihoods are not comparable.[#997]
+- The Markdown, HTML and LaTeX output for a likelihood-ratio test now shows the correct sign of `-2 logLik`.[#999]
+- `isnested` and `likelihoodratiotest` now support models in which a column of the fixed-effects model matrix is zero, e.g. because of an empty cell in an interaction.
+  Previously, such a model was not considered nested in any other model.[#999]
+- `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now also works for new levels on the response scale.
+  Previously, it threw a `MethodError`.
+  The docstring now specifies the correct default of `new_re_levels` for these models, `:population`.[#999]
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1034,3 +1048,6 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
+[#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
+[#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999

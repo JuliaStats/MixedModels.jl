@@ -900,9 +900,13 @@ function StatsAPI.loglikelihood(m::GeneralizedLinearMixedModel{T}) where {T}
     # the model was fit in. For families without a dispersion parameter it returns
     # 1 and `loglik_obs` ignores the ϕ argument anyway.
     ϕ = _dispersion(m)
-    ll = _loglik_data(m, ϕ)
-    uss = sum(u -> sum(abs2, u), m.u)
-    return ll - (uss / ϕ + logdet(m)) / 2
+    # The deviance adds the terms for the random effects to those for the data.
+    # These terms depend on nAGQ.
+    dev = deviance(m)
+    # With a dispersion parameter, the data terms in the deviance are already
+    # -2 * _loglik_data(m, ϕ); otherwise they are the deviance residuals.
+    dispersion_parameter(m) && return -dev / 2
+    return _loglik_data(m, ϕ) - (dev - sum(m.resp.devresid)) / 2
 end
 
 _loglik_data(m::GeneralizedLinearMixedModel, ϕ) = _loglik_data(m.resp, ϕ, m.weighttype)
