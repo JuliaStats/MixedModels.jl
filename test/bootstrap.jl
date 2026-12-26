@@ -337,6 +337,34 @@ end
         @test sum(issingular(bs)) == 0
     end
 
+    # see #961
+    @testset "amalgamate = false" begin
+        m = fit(
+            MixedModel,
+            @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+            dataset(:sleepstudy);
+            amalgamate=false,
+            progress=false,
+        )
+        bs = parametricbootstrap(StableRNG(1), 5, m; progress=false)
+        nms = (:subj, Symbol("subj.2"))
+        @test keys(bs.fcnames) == nms
+        tidy = DataFrame(bs.σs)
+        @test unique(tidy.group) == collect(nms)
+        @test bs.tbl.σ1 ≈ filter(:group => ==(:subj), tidy).σ
+        @test bs.tbl.σ2 ≈ filter(:group => ==(Symbol("subj.2")), tidy).σ
+        @test issubset(string.(nms), skipmissing(bs.allpars.group))
+        @test all(isfinite, confint(bs).lower)
+
+        io = IOBuffer()
+        savereplicates(io, bs)
+        for args in ((), (m,))
+            restored = restorereplicates(seekstart(io), args...)
+            @test restored.fcnames == bs.fcnames
+            @test DataFrame(restored.σs) == tidy
+        end
+    end
+
     # see #963
     @testset "GLMM bootstrap with zerocorr" begin
         gm = fit(

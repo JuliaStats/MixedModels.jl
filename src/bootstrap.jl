@@ -142,7 +142,7 @@ function restorereplicates(
         map(vv -> T.(vv), m.λ), # also does a deepcopy if no type conversion is necessary
         getfield.(m.reterms, :inds),
         T.(lowerbd(m)),
-        NamedTuple{Symbol.(fnames(m))}(map(t -> Tuple(t.cnames), m.reterms)),
+        NamedTuple{_unique_fnames(m)}(map(t -> Tuple(t.cnames), m.reterms)),
     )
 end
 
@@ -411,7 +411,7 @@ function parametricbootstrap(
         map(vv -> ftype.(vv), morig.λ), # also does a deepcopy if no type conversion is necessary
         getfield.(morig.reterms, :inds),
         ftype.(lowerbd(morig)),
-        NamedTuple{Symbol.(fnames(morig))}(map(t -> Tuple(t.cnames), morig.reterms)),
+        NamedTuple{_unique_fnames(morig)}(map(t -> Tuple(t.cnames), morig.reterms)),
     )
 end
 

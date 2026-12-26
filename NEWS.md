@@ -35,6 +35,12 @@ MixedModels v5.16.0 Release Notes
   Likewise, `isapprox` now returns `false` instead of throwing a `DimensionMismatch` for collections from models with different random-effects structures.[#942]
 - The properties `σs` and `allpars` of a `MixedModelFitCollection` no longer modify its `λ`.
   Previously, a collection was no longer equal to a copy of itself, or to the restored replicates, after one of these properties was used.[#942]
+- Several functions now support models constructed with `amalgamate=false` that have more than one term for a grouping factor.[#985]
+  - `condVar` and `condVartables` no longer return the values of the first term for all terms with the same grouping factor.
+    `condVar(m, fname)` accepts the names used by `raneftables` for the additional terms, e.g. `Symbol("subj.2")`.
+  - `parametricbootstrap` and `restorereplicates` no longer throw an error about duplicate field names.
+    The bootstrap uses the same names for the additional terms.
+  - Constructing a `GeneralizedLinearMixedModel` with two scalar terms for the same grouping factor, or changing the weights of such a `LinearMixedModel`, no longer throws an `AssertionError`.
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1094,6 +1100,7 @@ Package dependencies
 [#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
 [#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
 [#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
+[#985]: https://github.com/JuliaStats/MixedModels.jl/issues/985
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
