@@ -111,6 +111,27 @@ include("modelcache.jl")
         # y is nested in itself
         @test MixedModels._isnested(y, y)
     end
+
+    @testset "column of zeros" begin
+        x = [1.0 0.0 0.0
+            1.0 1.0 0.0
+            1.0 0.0 0.0
+            1.0 1.0 0.0]
+        @test MixedModels._isnested(x, x)
+        @test MixedModels._isnested(x[:, [1, 3]], x)
+        @test !MixedModels._isnested([0.0 1.0; 0.0 0.0; 0.0 0.0; 0.0 0.0], x)
+
+        # the interaction column is zero because one cell of the design is empty
+        kb07 = filter(DataFrame(dataset(:kb07))) do row
+            return row.spkr != "old" || row.prec != "maintain"
+        end
+        m1 = LinearMixedModel(@formula(rt_trunc ~ 1 + spkr * prec + (1 | subj)), kb07)
+        m2 = LinearMixedModel(
+            @formula(rt_trunc ~ 1 + spkr * prec + (1 + prec | subj)), kb07
+        )
+        @test any(iszero, eachcol(m1.X))
+        @test isnested(m1, m2)
+    end
 end
 
 @testset "likelihoodratio test" begin
