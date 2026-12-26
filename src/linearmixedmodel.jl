@@ -1763,7 +1763,7 @@ function updateL!(A::Vector, L::Vector, reterms::Vector)
         for i in (j + 1):(k + 1)
             Lij = L[block(i, j)]
             for jj in 1:(j - 1)
-                mul!(Lij, L[block(i, jj)], L[block(j, jj)]', -one(T), one(T))
+                _downdate!(Lij, L[block(i, jj)], L[block(j, jj)])
             end
             rdiv!(Lij, Ljj')
         end
