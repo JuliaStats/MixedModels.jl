@@ -14,6 +14,10 @@ MixedModels v5.15.6 Release Notes
   Previously, `θ` was assigned to the wrong grouping factors in this case, without an error if the terms had the same number of parameters.[#973]
 - `simulate` and `simulate!` with `newdata` now support models with `zerocorr` terms and models constructed with `amalgamate=false`.
   Previously, `zerocorr` was dropped, which led to a `DimensionMismatch`.[#973]
+- `simulate(m; θ)` and `simulate!(y, m; θ)` no longer change the covariance parameters of `m`.
+  Previously, `m.θ` was overwritten without updating the rest of the model, so that e.g. `fitted(m)` was wrong afterwards.
+  For a `GeneralizedLinearMixedModel` fit with `fast=false`, `β` was overwritten as well.[#978]
+- These methods now throw a `DimensionMismatch` if `θ` has the wrong length for a `GeneralizedLinearMixedModel`, as they already did for a `LinearMixedModel`.[#978]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1039,6 +1043,7 @@ Package dependencies
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#975]: https://github.com/JuliaStats/MixedModels.jl/issues/975
 [#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
+[#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
