@@ -41,7 +41,9 @@ end
 Base.:(==)(a::MixedModelFitCollection{T}, b::MixedModelFitCollection{S}) where {T,S} = false
 
 function Base.:(==)(a::MixedModelFitCollection{T}, b::MixedModelFitCollection{T}) where {T}
-    return a.fits == b.fits &&
+    # the fits of GLMMs without a dispersion parameter have σ = missing, for which
+    # `==` returns `missing`; `isequal` treats two `missing` values as equal
+    return coalesce(a.fits == b.fits, isequal(a.fits, b.fits)) &&
            a.λ == b.λ &&
            a.inds == b.inds &&
            a.lowerbd == b.lowerbd &&
@@ -50,10 +52,21 @@ end
 
 function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
     atol::Real=0, rtol::Real=atol > 0 ? 0 : √eps())
+    # check the structure first: `zip` stops at the shorter argument and `isapprox`
+    # throws a `DimensionMismatch` for arrays of different sizes
+    length(a.fits) == length(b.fits) &&
+        size.(a.λ) == size.(b.λ) &&
+        # Vector{Vector{Int}} so no need for isapprox
+        a.inds == b.inds &&
+        length(a.lowerbd) == length(b.lowerbd) &&
+        a.fcnames == b.fcnames ||
+        return false
+
     fits = all(zip(a.fits, b.fits)) do (x, y)
-        return isapprox(x.objective, y.objective; atol, rtol) &&
+        return length(x.β) == length(y.β) &&
+               isapprox(x.objective, y.objective; atol, rtol) &&
                isapprox(x.θ, y.θ; atol, rtol) &&
-               isapprox(x.σ, y.σ; atol, rtol) &&
+               _isapproxσ(x.σ, y.σ; atol, rtol) &&
                all(isapprox(a, b; atol, rtol) for (a, b) in zip(x.β, y.β))
     end
 
@@ -61,11 +74,15 @@ function Base.isapprox(a::MixedModelFitCollection, b::MixedModelFitCollection;
         return isapprox(x, y; atol, rtol)
     end
 
-    return fits && λ &&
-           # Vector{Vector{Int}} so no need for isapprox
-           a.inds == b.inds &&
-           isapprox(a.lowerbd, b.lowerbd; atol, rtol) &&
-           a.fcnames == b.fcnames
+    return fits && λ && isapprox(a.lowerbd, b.lowerbd; atol, rtol)
+end
+
+# σ is missing for GLMMs without a dispersion parameter
+function _isapproxσ(x, y; atol::Real, rtol::Real)
+    if ismissing(x) || ismissing(y)
+        return ismissing(x) && ismissing(y)
+    end
+    return isapprox(x, y; atol, rtol)
 end
 
 const _BOOTSTRAP_METADATA_MIN_VERSION = v"5.14"
@@ -415,6 +432,7 @@ of `iter`, `type`, `group`, `name` and `value`.
 """
 function allpars(bsamp::MixedModelFitCollection{T}) where {T}
     (; fits, λ, fcnames) = bsamp
+    λcp = copy.(λ)
     npars = 2 + length(first(fits).β) + sum(map(k -> (k * (k + 1)) >> 1, size.(bsamp.λ, 2)))
     nresrow = length(fits) * npars
     cols = (
@@ -454,6 +472,7 @@ function allpars(bsamp::MixedModelFitCollection{T}) where {T}
         end
         r.σ === missing || push!.(cols, (i, "σ", "residual", missing, r.σ))
     end
+    _restoreλ!(λ, λcp)
     return (
         iter=cols[1],
         type=PooledArray(cols[2]),
@@ -576,6 +595,15 @@ function Base.propertynames(bsamp::MixedModelFitCollection)
         :fcnames,
         :tbl,
     ]
+end
+
+# Functions that install the θ of each replicate in `bsamp.λ` must restore the original
+# contents afterwards, because `λ` is compared by `==` and `isapprox`.
+function _restoreλ!(λ, λcp)
+    for k in eachindex(λ, λcp)
+        copyto!(λ[k], λcp[k])
+    end
+    return λ
 end
 
 """
@@ -723,6 +751,7 @@ function tidyσs(bsamp::MixedModelFitCollection{T}) where {T}
     fits = bsamp.fits
     fcnames = bsamp.fcnames
     λ = bsamp.λ
+    λcp = copy.(λ)
     colnms = (:iter, :group, :column, :σ)
     result = sizehint!(
         NamedTuple{colnms,Tuple{Int,Symbol,Symbol,T}}[], length(fits) * sum(length, fcnames)
@@ -736,6 +765,7 @@ function tidyσs(bsamp::MixedModelFitCollection{T}) where {T}
             end
         end
     end
+    _restoreλ!(λ, λcp)
     return result
 end
 
@@ -827,8 +857,6 @@ function pbstrtbl(bsamp::MixedModelFitCollection{T}) where {T}
         append!(v, θ)
     end
     m = permutedims(reshape(v, (m, n)), (2, 1)) # equivalent to collect(transpose(...))
-    for k in eachindex(λ, λcp)   # restore original contents of λ
-        copyto!(λ[k], λcp[k])
-    end
+    _restoreλ!(λ, λcp)
     return Table(Tables.table(m; header=syms))
 end
