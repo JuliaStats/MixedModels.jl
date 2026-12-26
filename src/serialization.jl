@@ -1,8 +1,7 @@
 # the first version whose objective for families with a dispersion parameter is correct
-# TODO: set this to the version of the release that includes the corrected objective; until then
-# it must not exceed the version in Project.toml. Earlier releases do not record their version
-# in the file, so files saved by them are rejected in any case.
-const _DISPERSION_OBJECTIVE_VERSION = v"5.15.4"
+# Earlier releases do not record their version in the file, so files saved by them are rejected
+# in any case.
+const _DISPERSION_OBJECTIVE_VERSION = v"5.16.0"
 
 """
     restoreoptsum!(m::MixedModel, io::IO; atol::Real=0, rtol::Real=atol>0 ? 0 : √eps)
