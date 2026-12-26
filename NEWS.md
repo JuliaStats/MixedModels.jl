@@ -1,3 +1,8 @@
+MixedModels v5.15.5 Release Notes
+================================
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1002,3 +1007,4 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
