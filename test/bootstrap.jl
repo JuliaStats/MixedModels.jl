@@ -290,6 +290,26 @@ end
         @test sum(issingular(bs)) == 0
     end
 
+    # see #963
+    @testset "GLMM bootstrap with zerocorr" begin
+        gm = fit(
+            MixedModel,
+            @formula(use ~ 1 + age + urban + zerocorr(1 + urban | dist)),
+            dataset(:contra),
+            Bernoulli();
+            fast=true,
+            progress=false,
+        )
+        bs = parametricbootstrap(StableRNG(1), 5, gm; progress=false)
+        # σ is treated as 1 for models without a dispersion parameter
+        tidy = DataFrame(bs.σs)
+        @test bs.tbl.σ1 ≈ filter(:column => ==(Symbol("(Intercept)")), tidy).σ
+        @test bs.tbl.σ2 ≈ filter(:column => !=(Symbol("(Intercept)")), tidy).σ
+        ci = confint(bs)
+        @test all(isfinite, ci.lower)
+        @test all(isfinite, ci.upper)
+    end
+
     @testset "GLMM replicates keep fast = $fast" for fast in (true, false)
         # see #955
         cbpp = dataset(:cbpp)

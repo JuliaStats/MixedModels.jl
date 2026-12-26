@@ -767,7 +767,9 @@ function _syms(bsamp::MixedModelBootstrap)
     return append!(syms, _generatesyms('θ', length(θ)))
 end
 
-function σρ!(v::AbstractVector, d::Diagonal, σ)
+function σρ!(v::AbstractVector, d::Diagonal{T}, σ) where {T}
+    # see the method for LowerTriangular
+    σ = coalesce(σ, one(T))
     return append!(v, σ .* d.diag)
 end
 

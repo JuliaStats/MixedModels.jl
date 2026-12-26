@@ -24,6 +24,10 @@ MixedModels v5.16.0 Release Notes
 - `fit!` for a `GeneralizedLinearMixedModel` with `fast=false` no longer treats the fixed-effects coefficients as bounded below by zero when it checks whether very small elements of `θ` can be set to zero.
   Previously, small positive coefficients, e.g. of a covariate with large values, were set to zero together with `θ`.
   This usually increased the objective, so that the change was rejected and `θ` kept a tiny nonzero value, e.g. `6.6e-7`; `issingular` then returned `false` for a singular fit.[#983]
+- `zerocorr` terms with a single column, e.g. `zerocorr(0 + x | g)`, are now supported and equivalent to the term without `zerocorr`.
+  Previously, constructing a model with such a term failed with `type Diagonal has no field data`.[#984]
+- The standard deviations of the random effects in `tbl` of a bootstrap are no longer `missing` for `zerocorr` terms in models without a dispersion parameter, e.g. `Bernoulli` models.
+  Previously, `confint` threw a `MethodError` for such a bootstrap.[#984]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1081,6 +1085,7 @@ Package dependencies
 [#981]: https://github.com/JuliaStats/MixedModels.jl/issues/981
 [#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
 [#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
+[#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
