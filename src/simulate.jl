@@ -103,6 +103,8 @@ end
 Simulate a new response vector, optionally overwriting a pre-allocated vector.
 
 New data can be optionally provided in tabular format.
+`θ` is always specified in the order used by `m`, even if the random-effects terms are
+sorted differently for `newdata` because the relative numbers of levels differ.
 
 This simulation includes sampling new values for the random effects. Thus in
 contrast to `predict`, there is no distinction in between "new" and
@@ -141,7 +143,8 @@ function simulate!(
     # (as part of the applied schema)
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
-    mnew = LinearMixedModel(f, newdata; contrasts=contr)
+    mnew = LinearMixedModel(f, newdata; contrasts=contr, amalgamate=_isamalgamated(m))
+    θ = _permuteθ(θ, m, mnew)
     # XXX why not do simulate!(rng, y, mnew; β=β, σ=σ, θ=θ)
     # instead of simulating the model and then copying?
     # Well, it turns out that the call to randn!(rng, y)
@@ -191,7 +194,10 @@ function simulate!(
     # (as part of the applied schema)
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
-    mnew = GeneralizedLinearMixedModel(f, newdata, m.resp.d, Link(m.resp); contrasts=contr)
+    mnew = GeneralizedLinearMixedModel(
+        f, newdata, m.resp.d, Link(m.resp); contrasts=contr, amalgamate=_isamalgamated(m)
+    )
+    θ = _permuteθ(θ, m, mnew)
     # XXX why not do simulate!(rng, y, mnew; β, σ, θ)
     # instead of simulating the model and then copying?
     # Well, it turns out that the call to randn!(rng, y)
@@ -288,6 +294,31 @@ function simulate!(rng::AbstractRNG, y::AbstractVector, m::MixedModel, newdata; 
 end
 function simulate!(y::AbstractVector, m::MixedModel, newdata; kwargs...)
     return simulate!(Random.GLOBAL_RNG, y, m, Tables.columntable(newdata); kwargs...)
+end
+
+# whether each grouping factor has only one term, as is always the case for amalgamate=true
+_isamalgamated(m::MixedModel) = allunique(fname.(m.reterms))
+
+"""
+    _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
+
+Return `θ`, given in the order used by `m`, in the order used by `mnew`.
+
+`mnew` must have the same random-effects terms as `m`, but these may be in a different
+order: they are sorted by their number of random effects, which depends on the data.
+The terms are matched by the names of their grouping factor and columns.
+"""
+function _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
+    length(θ) == length(m.θ) || throw(
+        DimensionMismatch("length(θ) = $(length(θ)) should be $(length(m.θ))")
+    )
+    key(trm) = (string(fname(trm)), trm.cnames)
+    perm = Vector{Int}(undef, length(m.reterms))
+    perm[sortperm(mnew.reterms; by=key)] = sortperm(m.reterms; by=key)
+    stops = cumsum(nθ.(m.reterms))
+    return mapreduce(vcat, perm) do i
+        return θ[(stops[i] - nθ(m.reterms[i]) + 1):stops[i]]
+    end
 end
 
 """
