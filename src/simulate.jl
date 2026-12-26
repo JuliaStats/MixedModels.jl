@@ -59,7 +59,7 @@ function simulate!(
     # unlike LMM, GLMM stores the truncated, pivoted vector directly
     β = _pivotbeta(m, β; truncate=true)
     isempty(θ) || setθ!(m, θ)
-    length(m.θ) == length(m.optsum.final) || setβ!(m, β)  # i.e. fast=false
+    m.optsum.fast || setβ!(m, β)
 
     _simulate!(rng, y, η, m, fullrankx(m), β, σ, m.resp)
 
