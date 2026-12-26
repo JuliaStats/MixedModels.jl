@@ -352,6 +352,10 @@ end
 # whether each grouping factor has only one term, as is always the case for amalgamate=true
 _isamalgamated(m::MixedModel) = allunique(fname.(m.reterms))
 
+# sort key to match the random-effects terms of models with the same formula but different data;
+# the column names distinguish terms with the same grouping factor for amalgamate=false
+_retermkey(trm::AbstractReMat) = (string(fname(trm)), trm.cnames)
+
 """
     _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
 
@@ -365,9 +369,8 @@ function _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
     length(θ) == length(m.θ) || throw(
         DimensionMismatch("length(θ) = $(length(θ)) should be $(length(m.θ))")
     )
-    key(trm) = (string(fname(trm)), trm.cnames)
     perm = Vector{Int}(undef, length(m.reterms))
-    perm[sortperm(mnew.reterms; by=key)] = sortperm(m.reterms; by=key)
+    perm[sortperm(mnew.reterms; by=_retermkey)] = sortperm(m.reterms; by=_retermkey)
     stops = cumsum(nθ.(m.reterms))
     return mapreduce(vcat, perm) do i
         return θ[(stops[i] - nθ(m.reterms[i]) + 1):stops[i]]
