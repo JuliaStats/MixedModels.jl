@@ -7,6 +7,8 @@ MixedModels v5.15.5 Release Notes
 - `predict` for a `GeneralizedLinearMixedModel` with `new_re_levels=:missing` now returns `missing` for new levels also on the response scale, the default.
   Previously, it threw a `MethodError`.
   The docstring now gives the actual default of `new_re_levels` for these models, `:population`.[#999]
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
 
 MixedModels v5.15.4 Release Notes
 ================================
@@ -1012,4 +1014,5 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999

@@ -47,6 +47,21 @@ include("modelcache.jl")
         @test y ≈ mc.y
         @test length(simulate!(StableRNG(42), y, m, contra)) == length(mc.y)
     end
+
+    @testset "GLMM with offset" begin
+        rng = StableRNG(42)
+        g = repeat(string.('A':'T'); inner=20)
+        offset = repeat(log.([1, 10, 50, 100]); inner=100)
+        y = float.(rand.(Ref(rng), Poisson.(exp.(offset))))
+        m = fit(
+            MixedModel, @formula(y ~ 1 + (1 | g)), (; y, g), Poisson(); offset,
+            progress=false,
+        )
+        ysim = simulate(StableRNG(42), m)
+        @test ysim == simulate!(StableRNG(42), deepcopy(m)).resp.y
+        @test ysim == simulate!(StableRNG(42), similar(y), m)
+        @test sum(ysim) ≈ sum(y) rtol = 0.1
+    end
 end
 
 @testset "predict" begin
