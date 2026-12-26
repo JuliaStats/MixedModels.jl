@@ -5,6 +5,11 @@ MixedModels v5.16.0 Release Notes
   If one of the two variance components is estimated as zero, the correlation is undefined, and the estimate and both limits are `NaN`. [#993]
   Profiling a model with vector-valued random effects takes correspondingly longer.
 
+MixedModels v5.15.5 Release Notes
+================================
+- `simulate(m)` and `simulate!(y, m)` for a `GeneralizedLinearMixedModel` now include the offset of the model, as `simulate!(m)` does.
+  Previously, they ignored it.[#998]
+
 MixedModels v5.15.4 Release Notes
 ================================
 - `fit!` for a `GeneralizedLinearMixedModel` now starts from the θ in `m.optsum.initial` also when `fast=false`, the default.
@@ -1010,3 +1015,4 @@ Package dependencies
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#993]: https://github.com/JuliaStats/MixedModels.jl/issues/993
+[#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
