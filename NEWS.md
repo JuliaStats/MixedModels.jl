@@ -1,9 +1,7 @@
 MixedModels v5.16.0 Release Notes
 ================================
 - `condVar` and `condVartables` now support `GeneralizedLinearMixedModel`.
-  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, as for `ranef(model, condVar = TRUE)` in lme4.
-  Previously, both functions threw a `MethodError`.
-  Note that `condVar(m.LMM)` is not a substitute: it scales the result by the residual variance of the local linear approximation, which is not a parameter of the GLMM.[#977]
+  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, same as `ranef(model, condVar = TRUE)` in lme4.[PR]
 
 MixedModels v5.15.6 Release Notes
 ================================
