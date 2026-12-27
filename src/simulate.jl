@@ -313,8 +313,7 @@ function _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
         DimensionMismatch("length(θ) = $(length(θ)) should be $(length(m.θ))")
     )
     key(trm) = (string(fname(trm)), trm.cnames)
-    perm = Vector{Int}(undef, length(m.reterms))
-    perm[sortperm(mnew.reterms; by=key)] = sortperm(m.reterms; by=key)
+    perm = sortperm(m.reterms; by=key)[invperm(sortperm(mnew.reterms; by=key))]
     stops = cumsum(nθ.(m.reterms))
     return mapreduce(vcat, perm) do i
         return θ[(stops[i] - nθ(m.reterms[i]) + 1):stops[i]]
