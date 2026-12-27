@@ -394,14 +394,16 @@ end
     )
 
     @testset "non-finite objective values are treated as failed evaluations" begin
-        # BOBYQA scales its initial step per coordinate, so its first probe along β₀
-        # is β₀ = 0, where the working weights of the SqrtLink vanish and the objective
-        # is NaN. Passed through, the NaN poisoned the quadratic model and the fit
-        # stalled at a deviance of 94121.05 after 32 evaluations.
-        gm = @test_logs (:warn, r"dispersion parameter") match_mode = :any fit(
-            MixedModel, form, dat, Normal(), SqrtLink(); optimizer=:LN_BOBYQA,
-            progress=false,
+        # BOBYQA scales its initial step per coordinate, so with a step equal to the
+        # starting value (NLopt's default), its first probe along β₀ is β₀ = 0, where the
+        # working weights of the SqrtLink vanish and the objective is NaN. Passed through,
+        # the NaN poisoned the quadratic model and the fit stalled at a deviance of
+        # 94121.05 after 32 evaluations.
+        gm = @test_logs (:warn, r"dispersion parameter") match_mode = :any GeneralizedLinearMixedModel(
+            form, dat, Normal(), SqrtLink()
         )
+        gm.optsum.initial_step = vcat(abs.(gm.β), ones(length(gm.θ)))
+        fit!(gm; optimizer=:LN_BOBYQA, progress=false)
         fitlog = gm.optsum.fitlog
         @test all(isfinite, fitlog.objective)
         # the guard was exercised, and the replaced values are flagged as such
@@ -573,6 +575,46 @@ end
         # there are several local optima, so only check that the fit has improved
         @test deviance(gm) < 190
     end
+end
+
+@testset "GLMM initial steps" begin
+    # height is not centered, so the columns of X differ greatly in size
+    (; ticks, year, height, index, brood, location) = dataset(:grouseticks)
+    f = @formula(ticks ~ 1 + year + height + (1 | index) + (1 | brood) + (1 | location))
+    data = (; ticks, year, height, index, brood, location)
+    build(data=data) = GeneralizedLinearMixedModel(f, data, Poisson())
+
+    m = build()
+    sc = MixedModels._paramscale(m)
+    initial = vcat(m.β, m.θ)
+    fit!(m; progress=false)
+    @test m.optsum.optimizer == :LN_NEWUOA
+    @test m.optsum.returnvalue in (:SUCCESS, :FTOL_REACHED)
+    # with unscaled parameters, this took almost 3000 evaluations
+    @test m.optsum.feval < 1000
+    # steps and parameters are recorded on the original scale
+    @test m.optsum.initial_step ≈ 0.1 .* sc
+    @test first(m.optsum.fitlog.θ) ≈ initial
+    @test m.optsum.final == vcat(m.β, m.θ)
+
+    # the units of a covariate do not matter
+    km = build(merge(data, (; height=height ./ 1000)))
+    fit!(km; progress=false)
+    @test deviance(km) ≈ deviance(m) atol = 0.01
+    @test km.β ./ [1, 1, 1, 1000] ≈ m.β rtol = 1e-2
+
+    # steps set by the user are kept
+    user = build()
+    step = 0.5 .* sc
+    user.optsum.initial_step = copy(step)
+    user.optsum.maxfeval = 20
+    @test_logs (:warn, r"MAXEVAL_REACHED") match_mode = :any fit!(user; progress=false)
+    @test user.optsum.initial_step == step
+
+    # θ alone is not rescaled and has NLopt's default steps
+    fast = build()
+    fit!(fast; fast=true, progress=false)
+    @test fast.optsum.initial_step == ones(3)
 end
 
 @testset "GLMM storage keywords" begin
