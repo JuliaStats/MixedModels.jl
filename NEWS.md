@@ -1,7 +1,7 @@
 MixedModels v5.16.0 Release Notes
 ================================
 - `condVar` and `condVartables` now support `GeneralizedLinearMixedModel`.
-  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, same as `ranef(model, condVar = TRUE)` in lme4. [#PR]
+  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, same as `ranef(model, condVar = TRUE)` in lme4. [#977]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1054,6 +1054,7 @@ Package dependencies
 [#973]: https://github.com/JuliaStats/MixedModels.jl/issues/973
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
+[#977]: https://github.com/JuliaStats/MixedModels.jl/issues/977
 [#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
 [#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
