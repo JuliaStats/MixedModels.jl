@@ -1321,6 +1321,20 @@ function unfit!(model::GeneralizedLinearMixedModel)
 end
 
 """
+    _paramscale(m::GeneralizedLinearMixedModel)
+
+Return the scale of each element of `[β; θ]`, or of `[β; θ; log ϕ]` if `ϕ` is a free
+parameter: the inverse of the root mean square of the column of the model matrix for `β` and
+one for `θ` and `log ϕ`.
+"""
+function _paramscale(m::GeneralizedLinearMixedModel{T}) where {T}
+    X = fullrankx(m)
+    rms = [sqrt(sum(abs2, c) / length(c)) for c in eachcol(X)]
+    nother = length(m.θ) + !isnothing(m.ϕ[])
+    return [ifelse.(iszero.(rms), one(T), inv.(rms)); ones(T, nother)]
+end
+
+"""
     _unfit_optsum!(model::GeneralizedLinearMixedModel)
 
 Mark `model` as unfitted and reset its initial parameter vector to the default, without

@@ -29,6 +29,21 @@ MixedModels v5.16.0 Release Notes
 - Simulating from new data is now possible for a `Binomial` GLMM by specifying the number of trials with the keyword argument `weights`.[#914]
 - Relatedly, the simulated random effects are now scaled by σ on the GLMM path, as they already were for `LinearMixedModel`.  `b = σΛu` with `u ~ N(0, I)` is required by the same relative parameterization as above; previously the GLMM path drew `b = Λu` regardless of family, which for a dispersion family produced random effects too large by a factor of `1/σ`.[#914]
 
+MixedModels v5.15.6 Release Notes
+================================
+- Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
+- `updateL!` no longer uses a generic elementwise matrix product for sparsely stored blocks of `L` that are updated from the blocks of an earlier term.
+  This makes models with three or more random-effects terms and nested grouping factors much faster.
+  For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
+- `profile` no longer reorders the levels of the grouping factors of a `LinearMixedModel` constructed with `sortlevels=false`.
+  Previously, `fitted` and `predict` returned wrong values for such a model after it was profiled.[#974]
+- `profile` now keeps separate random-effects terms for the same grouping factor separate for a `LinearMixedModel` constructed with `amalgamate=false`.
+  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#974]
+- With `fast=false`, the default, the derivative-free NLopt optimizers for `GeneralizedLinearMixedModel`s now work on internally scaled fixed-effects parameters, with an initial step of 0.1 on that scale instead of NLopt's default.
+  For models with several fixed effects, `:LN_NEWUOA`, the default optimizer, often needs several times fewer evaluations of the objective, and it stops closer to the optimum.
+  Estimates can change slightly as a result.
+  Values of `optsum.initial_step` set by the user still refer to the unscaled parameters. [#1001]
+
 MixedModels v5.15.5 Release Notes
 ================================
 - `loglikelihood` for a `GeneralizedLinearMixedModel` fit with `nAGQ > 1` now uses adaptive Gauss-Hermite quadrature, as `deviance` does.
@@ -1048,6 +1063,9 @@ Package dependencies
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
+[#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
+[#1001]: https://github.com/JuliaStats/MixedModels.jl/issues/1001
