@@ -1,4 +1,4 @@
-- Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#PR]
+- Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#1002]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1034,3 +1034,4 @@ Package dependencies
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
+[#1002]: https://github.com/JuliaStats/MixedModels.jl/issues/1002
