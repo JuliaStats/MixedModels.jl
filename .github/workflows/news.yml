@@ -1,0 +1,69 @@
+# Replace the placeholder [#PR] in NEWS.md with the number of the pull request
+# and update the cross-references at the end of the file.
+name: NEWS references
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+on:
+  # no restriction on the base branch, so that this also runs for stacked PRs
+  pull_request:
+    paths:
+      - 'NEWS.md'
+permissions: {}
+jobs:
+  news:
+    name: Update references
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to push to the PR branch; always read-only for forks
+    env:
+      SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # the branch itself instead of the merge commit, so that we can push to it;
+          # for forks, we can't push and use the default
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+          # the merge base and the base branch are needed
+          fetch-depth: 0
+          # for the push in the last step
+          persist-credentials: true
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - name: Update NEWS.md
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          julia --startup-file=no docs/NEWS-pr-number.jl "$PR_NUMBER" "origin/$BASE_REF"
+          julia --startup-file=no docs/NEWS-update.jl
+      - name: Check for changes
+        id: changes
+        run: |
+          if git diff --quiet -- NEWS.md; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff -- NEWS.md
+          fi
+      - name: Request a manual update
+        if: steps.changes.outputs.changed == 'true' && env.SAME_REPO != 'true'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "::error file=NEWS.md::This workflow can't push to forks. Please replace [#PR] with [#$PR_NUMBER] in your NEWS.md entries and run 'julia docs/NEWS-update.jl'. The previous step shows the expected changes."
+          exit 1
+      # The CI runs for a commit pushed with GITHUB_TOKEN have to be approved on the PR page
+      # by someone with write access. A deploy key would avoid this, but we don't want to
+      # expose a long-lived key here.
+      # https://docs.github.com/en/actions/concepts/security/github_token
+      - name: Commit and push
+        if: steps.changes.outputs.changed == 'true' && env.SAME_REPO == 'true'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update references in NEWS.md" -- NEWS.md
+          git push origin "HEAD:refs/heads/$HEAD_REF"

@@ -158,12 +158,12 @@ function LinearMixedModel(
     y, Xs = modelcols(form, tbl)
 
     return LinearMixedModel(
-        y, Xs, form, weights, σ, amalgamate, RFPthreshold, sortlevels, densethreshold
+        y, Xs, form, weights; σ, amalgamate, RFPthreshold, sortlevels, densethreshold
     )
 end
 
 """
-    LinearMixedModel(y, Xs, form, weights=[], σ=nothing, amalgamate=true)
+    LinearMixedModel(y, Xs, form, weights=[]; σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
 
 Private constructor for a LinearMixedModel.
 
@@ -179,7 +179,7 @@ function LinearMixedModel(
     y::AbstractArray,
     Xs::Tuple, # can't be more specific here without stressing the compiler
     form::FormulaTerm,
-    weights=[],
+    weights=[];
     σ=nothing,
     amalgamate=true,
     RFPthreshold=1000,
@@ -191,8 +191,8 @@ function LinearMixedModel(
     reterms, feterms = _split_re_fe_terms(Xs, form, T)
     isempty(reterms) && throw(_MISSING_RE_ERROR)
     return LinearMixedModel(
-        convert(Array{T}, y), only(feterms), reterms, form, weights, σ, amalgamate,
-        RFPthreshold, sortlevels, densethreshold,
+        convert(Array{T}, y), only(feterms), reterms, form, weights;
+        σ, amalgamate, RFPthreshold, sortlevels, densethreshold,
     )
 end
 
@@ -230,7 +230,7 @@ function _split_re_fe_terms(Xs::Tuple, form::FormulaTerm, ::Type{T}) where {T}
 end
 
 """
-    LinearMixedModel(y, feterm, reterms, form, weights=[], σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
+    LinearMixedModel(y, feterm, reterms, form, weights=[]; σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
 
 Private constructor for a `LinearMixedModel` given already assembled fixed and random effects.
 
@@ -257,7 +257,7 @@ function LinearMixedModel(
     feterm::FeTerm{T},
     reterms::AbstractVector{<:AbstractReMat{T}},
     form::FormulaTerm,
-    weights=[],
+    weights=[];
     σ=nothing,
     amalgamate=true,
     RFPthreshold=1000,
@@ -1754,7 +1754,7 @@ function updateL!(A::Vector, L::Vector, reterms::Vector)
         for i in (j + 1):(k + 1)
             Lij = L[block(i, j)]
             for jj in 1:(j - 1)
-                mul!(Lij, L[block(i, jj)], L[block(j, jj)]', -one(T), one(T))
+                _downdate!(Lij, L[block(i, jj)], L[block(j, jj)])
             end
             rdiv!(Lij, Ljj')
         end

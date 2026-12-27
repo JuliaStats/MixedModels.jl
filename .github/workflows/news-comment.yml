@@ -1,0 +1,63 @@
+# Comment on PRs from forks that still contain the placeholder [#PR] in NEWS.md.
+# For branches in this repository, news.yml replaces the placeholder, but it can't push to
+# forks. It can't comment there either, because its token is read-only for PRs from forks.
+#
+# SECURITY: pull_request_target runs with a token that can write to this repository's PRs.
+# This workflow must never check out or execute anything from the PR.
+# It only searches the text of NEWS.md, which it reads via the API.
+name: NEWS comment
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] nothing from the PR is checked out or executed
+    paths:
+      - 'NEWS.md'
+permissions: {}
+jobs:
+  comment:
+    name: Comment on leftover placeholders
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Create or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          marker='<!-- news-placeholder -->'
+          news="$RUNNER_TEMP/NEWS.md"
+          body="$RUNNER_TEMP/body.md"
+
+          # commits of forks are also accessible via the base repository
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/NEWS.md?ref=$HEAD_SHA" > "$news"
+          comment_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" \
+            | sed -n 1p)"
+
+          if grep -qF '[#PR]' "$news"; then
+            cat > "$body" <<EOT
+          $marker
+          \`NEWS.md\` still contains the placeholder \`[#PR]\`. CI can't push to forks, so please update it yourself:
+
+          1. Replace \`[#PR]\` with \`[#$PR_NUMBER]\` in your entries in \`NEWS.md\`.
+          2. Run \`julia docs/NEWS-update.jl\` from the root of the repository.
+          3. Commit and push the changes to \`NEWS.md\`.
+          EOT
+          elif [ -n "$comment_id" ]; then
+            printf '%s\n' "$marker" "The placeholder in \`NEWS.md\` has been replaced. Thanks!" > "$body"
+          else
+            echo "No placeholder and no earlier comment: nothing to do."
+            exit 0
+          fi
+
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" -F "body=@$body" --silent
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -F "body=@$body" --silent
+          fi

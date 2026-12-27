@@ -96,8 +96,8 @@ lrt = likelihoodratiotest(fm0, fm1)
         @test sprint(show, mime, lrt) == """
 |                                          | model-dof | -2 logLik |  χ² | χ²-dof | P(>χ²) |
 |:---------------------------------------- | ---------:| ---------:| ---:| ------:|:------ |
-| reaction ~ 1 + days + (1 \\| subj)        |         4 |     -1794 |     |        |        |
-| reaction ~ 1 + days + (1 + days \\| subj) |         6 |     -1752 |  42 |      2 | <1e-09 |
+| reaction ~ 1 + days + (1 \\| subj)        |         4 |      1794 |     |        |        |
+| reaction ~ 1 + days + (1 + days \\| subj) |         6 |      1752 |  42 |      2 | <1e-09 |
 """
     end
 

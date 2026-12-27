@@ -48,9 +48,12 @@ function FeProfile(m::LinearMixedModel, tc::TableColumns, j::Integer)
         ret.wtz = ret.z
     end
     # the columns of Xy are pivoted, so use fixef (pivoted) and not coef (unpivoted)
+    # The terms are already amalgamated and their levels sorted as requested for m.
+    # The shallow copies share refs and levels with m, so sorting them would corrupt m.
     mnew = fit!(
         LinearMixedModel(
-            y₀ - xⱼ * fixef(m)[j], feterm, reterms, m.formula, abs2.(m.sqrtwts)
+            y₀ - xⱼ * fixef(m)[j], feterm, reterms, m.formula, abs2.(m.sqrtwts);
+            σ=m.optsum.sigma, amalgamate=false, sortlevels=false,
         );
         progress=false,
     )

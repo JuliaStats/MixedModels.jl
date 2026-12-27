@@ -23,9 +23,15 @@ jobs:
       matrix:
         julia-version: [1]
         # julia-arch: [x64]
-        os:
-         - ubuntu-24.04
-         - macOS-15 # apple silicon!
+        # Only 5 macOS jobs can run concurrently, so for stacked PRs we only test on macOS
+        # at the bottom (based on main) and the top of the stack.
+        # NB: github.base_ref is the base of the whole stack, not of the individual PR.
+        os: >-
+          ${{ fromJSON((
+            github.event_name != 'pull_request'
+            || github.event.pull_request.base.ref == 'main'
+            || github.event.pull_request.stack.position == github.event.pull_request.stack.size
+            ) && '["ubuntu-24.04", "macOS-15"]' || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3

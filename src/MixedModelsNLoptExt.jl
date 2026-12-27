@@ -3,7 +3,7 @@ module MixedModelsNLoptExt # not actually an extension at the moment
 using ..MixedModels
 using ..MixedModels:
     objective!, _objective!, rectify!, ssqdenom,
-    GradientWorkspace, objective_gradient!, _eval_status
+    GradientWorkspace, objective_gradient!, _paramscale, _eval_status
 # are part of the package's dependencies and will not be part
 # of the extension's dependencies
 using ..MixedModels.ProgressMeter: ProgressMeter, ProgressUnknown
@@ -111,6 +111,12 @@ function _objective_gradient!(w, g, m::LinearMixedModel, x)
     return MixedModels.fd_objective_gradient!(w, g, m, x)
 end
 
+# Default initial step of the optimizers for the scaled parameters of a GLMM with
+# `fast=false`.  NLopt's default is the starting value of each parameter, which for the
+# fixed effects can be close to zero.  LN_BOBYQA then hardly changes such a parameter, and
+# LN_NEWUOA uses the smallest of the steps for all parameters.
+const GLMM_INITIAL_STEP = 0.1
+
 function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     progress::Bool=true,
     fast::Bool=false, verbose::Bool=false, nAGQ=1,
@@ -119,7 +125,15 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     prog = ProgressUnknown(; desc="Minimizing", showspeed=true)
     empty!(optsum.fitlog)
 
-    function obj(x, g)
+    # The optimizers are sensitive to the scaling of the parameters, so they see the fixed
+    # effects relative to the size of the columns of X.
+    sc = fast ? nothing : _paramscale(m)
+    if !isnothing(sc) && isempty(optsum.initial_step)
+        optsum.initial_step = GLMM_INITIAL_STEP .* sc
+    end
+
+    function obj(z, g)
+        x = isnothing(sc) ? z : sc .* z
         isempty(g) || throw(ArgumentError("g should be empty for this objective"))
         status = :ok
         val = try
@@ -148,7 +162,17 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     opt = Opt(optsum)
     NLopt.min_objective!(opt, obj)
     optsum.finitial = _objective!(m, optsum.initial, Val(fast); verbose, nAGQ)
-    fmin, xmin, ret = NLopt.optimize(opt, copyto!(optsum.final, optsum.initial))
+    copyto!(optsum.final, optsum.initial)
+    if !isnothing(sc)
+        optsum.final ./= sc
+        # `optsum` has the tolerances and steps for the unscaled parameters
+        NLopt.initial_step!(opt, optsum.initial_step ./ sc)
+        if length(optsum.xtol_abs) == length(sc)
+            NLopt.xtol_abs!(opt, optsum.xtol_abs ./ sc)
+        end
+    end
+    fmin, xmin, ret = NLopt.optimize(opt, optsum.final)
+    isnothing(sc) || (xmin .*= sc)
     ProgressMeter.finish!(prog)
     fmin = _best_evaluated!(xmin, fmin, optsum.fitlog)
 

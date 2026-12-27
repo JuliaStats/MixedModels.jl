@@ -2,7 +2,7 @@
     StatsAPI.predict(m::LinearMixedModel, newdata;
                     new_re_levels=:missing, β=coef(m))
     StatsAPI.predict(m::GeneralizedLinearMixedModel, newdata;
-                    new_re_levels=:missing, type=:response, β=coef(m))
+                    new_re_levels=:population, type=:response, β=coef(m))
 
 Predict response for new data.
 
@@ -97,7 +97,9 @@ function StatsAPI.predict(
         m.LMM, newdata, _pivotbeta(m, β; truncate=false); new_re_levels, ranefs=ranef(m)
     )
 
-    return type == :linpred ? y : broadcast!(Base.Fix1(linkinv, Link(m)), y, y)
+    type == :linpred && return y
+    link = Link(m)
+    return broadcast!(η -> ismissing(η) ? missing : linkinv(link, η), y, y)
 end
 
 function StatsAPI.predict(m::GeneralizedLinearMixedModel; type=:response)

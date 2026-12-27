@@ -624,7 +624,9 @@ function StatsAPI.loglikelihood(m::GeneralizedLinearMixedModel{T}) where {T}
             accum += GLM.loglik_obs(d, y[i], mu[i], 1, ϕ)
         end
     end
-    return accum - (mapreduce(u -> sum(abs2, u), +, m.u) + logdet(m)) / 2
+    # The deviance adds the terms for the random effects to the deviance residuals.
+    # These terms depend on nAGQ.
+    return accum - (deviance(m) - sum(r.devresid)) / 2
 end
 
 """
@@ -956,6 +958,18 @@ end
 
 function unfit!(model::GeneralizedLinearMixedModel)
     return _initial_pirls!(_unfit_optsum!(model))
+end
+
+"""
+    _paramscale(m::GeneralizedLinearMixedModel)
+
+Return the scale of each element of `[β; θ]`: the inverse of the root mean square of the
+column of the model matrix for `β` and one for `θ`.
+"""
+function _paramscale(m::GeneralizedLinearMixedModel{T}) where {T}
+    X = fullrankx(m)
+    rms = [sqrt(sum(abs2, c) / length(c)) for c in eachcol(X)]
+    return [ifelse.(iszero.(rms), one(T), inv.(rms)); ones(T, length(m.θ))]
 end
 
 """

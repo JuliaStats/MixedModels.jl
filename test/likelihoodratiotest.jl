@@ -111,6 +111,27 @@ include("modelcache.jl")
         # y is nested in itself
         @test MixedModels._isnested(y, y)
     end
+
+    @testset "column of zeros" begin
+        x = [1.0 0.0 0.0
+            1.0 1.0 0.0
+            1.0 0.0 0.0
+            1.0 1.0 0.0]
+        @test MixedModels._isnested(x, x)
+        @test MixedModels._isnested(x[:, [1, 3]], x)
+        @test !MixedModels._isnested([0.0 1.0; 0.0 0.0; 0.0 0.0; 0.0 0.0], x)
+
+        # the interaction column is zero because one cell of the design is empty
+        kb07 = filter(DataFrame(dataset(:kb07))) do row
+            return row.spkr != "old" || row.prec != "maintain"
+        end
+        m1 = LinearMixedModel(@formula(rt_trunc ~ 1 + spkr * prec + (1 | subj)), kb07)
+        m2 = LinearMixedModel(
+            @formula(rt_trunc ~ 1 + spkr * prec + (1 + prec | subj)), kb07
+        )
+        @test any(iszero, eachcol(m1.X))
+        @test isnested(m1, m2)
+    end
 end
 
 @testset "likelihoodratio test" begin
@@ -199,6 +220,19 @@ end
 
     lrt = likelihoodratiotest(gm0, gm1)
     @test 2 * only(diff(collect(lrt.loglikelihood))) ≈ 38.0713 atol = 0.0001
+
+    # mismatched nAGQ
+    gm0agq, gm1agq = map((gm0, gm1)) do gm
+        return refit!(deepcopy(gm); nAGQ=7, progress=false)
+    end
+    @suppress @test !isnested(gm0, gm1agq)
+    @suppress @test !isnested(gm0agq, gm1)
+    @suppress @test_throws ArgumentError likelihoodratiotest(gm0, gm1agq)
+    @suppress @test_throws ArgumentError likelihoodratiotest(gm0agq, gm1)
+    # the same nAGQ for all mixed models is fine, also in comparisons with a GLM
+    @test isnested(gm0agq, gm1agq)
+    lrt = likelihoodratiotest(gmf, gm0agq, gm1agq)
+    @test collect(lrt.loglikelihood) ≈ loglikelihood.([gmf, gm0agq, gm1agq])
 
     # mismatched links
     gm_probit = fit(
