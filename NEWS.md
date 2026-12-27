@@ -1,3 +1,5 @@
+- Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#PR]
+
 MixedModels v5.15.6 Release Notes
 ================================
 - Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
