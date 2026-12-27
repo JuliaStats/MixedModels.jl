@@ -45,7 +45,7 @@ fm_rankdef = lmm(
 fm_wts = lmm(
     @formula(reaction ~ 1 + days + (1 + days | subj)),
     sleepstudy;
-    wts=sleepstudy.wts,
+    weights=sleepstudy.wts,
     progress=false,
 )
 fm_crossed = lmm(
