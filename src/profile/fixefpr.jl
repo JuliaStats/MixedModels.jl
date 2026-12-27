@@ -47,7 +47,7 @@ function FeProfile(m::LinearMixedModel, tc::TableColumns, j::Integer)
     end
     # The terms are already amalgamated and their levels sorted as requested for m.
     # The shallow copies share refs and levels with m, so sorting them would corrupt m.
-    σ, amalgamate, RFPthreshold, sortlevels = nothing, false, 1000, false
+    σ, amalgamate, RFPthreshold, sortlevels = m.optsum.sigma, false, 1000, false
     # the columns of Xy are pivoted, so use fixef (pivoted) and not coef (unpivoted)
     mnew = fit!(
         LinearMixedModel(
