@@ -61,7 +61,7 @@ function simulate!(
     isempty(θ) || setθ!(m, θ)
     length(m.θ) == length(m.optsum.final) || setβ!(m, β)  # i.e. fast=false
 
-    _simulate!(rng, y, η, m, β, σ, m.resp)
+    _simulate!(rng, y, η, m, fullrankx(m), β, σ, m.resp)
 
     # the check of the initial values in `unfit!` is left to `refit!`
     return _unfit_optsum!(m)
@@ -112,6 +112,9 @@ New data can be optionally provided in tabular format.
 `θ` is always specified in the order used by `m`, even if the random-effects terms are
 sorted differently for `newdata` because the relative numbers of levels differ.
 
+As for [`predict`](@ref), coefficients that were not estimable in the original fit are
+treated as zero, while all other coefficients are used even if `newdata` is rank deficient.
+
 This simulation includes sampling new values for the random effects. Thus in
 contrast to `predict`, there is no distinction in between "new" and
 "old" / previously observed random-effects levels.
@@ -153,15 +156,15 @@ function simulate!(
     f, contr = _abstractify_grouping(m.formula)
     mnew = LinearMixedModel(f, newdata; contrasts=contr, amalgamate=_isamalgamated(m))
     θ = _permuteθ(θ, m, mnew)
-    # XXX why not do simulate!(rng, y, mnew; β=β, σ=σ, θ=θ)
-    # instead of simulating the model and then copying?
+    # XXX why not simulate into y instead of simulating into mnew.y and then copying?
     # Well, it turns out that the call to randn!(rng, y)
     # gives different results at the tail end of the array
     # for y <: view(::Matrix{Float64}, :, 3) than y <: Vector{Float64}
     # I don't know why, but this doesn't actually incur an
     # extra computation and gives consistent results at the price
     # of an allocationless copy
-    simulate!(rng, mnew; β, σ, θ)
+    setθ!(mnew, θ)
+    _simulate!(rng, mnew.y, mnew, mnew.feterm.x, _repivotβ(β, m, mnew), σ)
     return copy!(y, mnew.y)
 end
 
@@ -169,20 +172,30 @@ function simulate!(
     rng::AbstractRNG, y::AbstractVector, m::LinearMixedModel{T}; β=fixef(m), σ=m.σ, θ=m.θ
 ) where {T}
     β = _pivotbeta(m, β; truncate=true)
-    σ = T(σ)
+    return _withθ(m, θ) do
+        return _simulate!(rng, y, m, fullrankx(m), β, σ)
+    end
+end
 
+# simulate from `m` with its current θ and the fixed-effects contribution `X * β`
+function _simulate!(
+    rng::AbstractRNG,
+    y::AbstractVector,
+    m::LinearMixedModel{T},
+    X::AbstractMatrix,
+    β::AbstractVector,
+    σ,
+) where {T}
     # initialize y to standard normal
     randn!(rng, y)
 
     # add the unscaled random effects
-    _withθ(m, θ) do
-        for trm in m.reterms
-            unscaledre!(rng, y, trm)
-        end
+    for trm in m.reterms
+        unscaledre!(rng, y, trm)
     end
 
     # scale by σ and add fixed-effects contribution
-    return mul!(y, fullrankx(m), β, one(T), σ)
+    return mul!(y, X, β, one(T), T(σ))
 end
 
 function simulate!(
@@ -206,16 +219,18 @@ function simulate!(
         f, newdata, m.resp.d, Link(m.resp); contrasts=contr, amalgamate=_isamalgamated(m)
     )
     θ = _permuteθ(θ, m, mnew)
-    # XXX why not do simulate!(rng, y, mnew; β, σ, θ)
-    # instead of simulating the model and then copying?
+    # XXX why not simulate into y instead of simulating into mnew.y and then copying?
     # Well, it turns out that the call to randn!(rng, y)
     # gives different results at the tail end of the array
     # for y <: view(::Matrix{Float64}, :, 3) than y <: Vector{Float64}
     # I don't know why, but this doesn't actually incur an
     # extra computation and gives consistent results at the price
     # of an allocationless copy
-    simulate!(rng, mnew; β, σ, θ)
-    return copy!(y, mnew.y)
+    setθ!(mnew, θ)
+    ynew = mnew.resp.y
+    η = zero(ynew)
+    _simulate!(rng, ynew, η, mnew, mnew.LMM.feterm.x, _repivotβ(β, m, mnew), σ)
+    return copy!(y, ynew)
 end
 
 function simulate!(
@@ -231,18 +246,18 @@ function simulate!(
     copyto!(y, η)
     β = _pivotbeta(m, β; truncate=true)
     return _withθ(m, θ) do
-        return _simulate!(rng, y, η, m, β, σ)
+        return _simulate!(rng, y, η, m, fullrankx(m), β, σ)
     end
 end
 
-# simulate from `m` with its current θ and the pivoted and truncated `β`
-
+# simulate from `m` with its current θ and the fixed-effects contribution `X * β`
 function _simulate!(
     rng::AbstractRNG,
     y::AbstractVector,
     η::AbstractVector,
     m::GeneralizedLinearMixedModel{T},
-    β,
+    X::AbstractMatrix,
+    β::AbstractVector,
     σ,
     resp=nothing,
 ) where {T}
@@ -259,7 +274,6 @@ function _simulate!(
     end
 
     d = m.resp.d
-    lm = m.LMM
 
     # assemble the linear predictor
 
@@ -273,7 +287,7 @@ function _simulate!(
     # add fixed-effects contribution
     # note that unit scaling may not be correct for
     # families with a dispersion parameter
-    mul!(η, fullrankx(lm), β, one(T), one(T))
+    mul!(η, X, β, one(T), one(T))
 
     if resp === nothing
         isempty(m.resp.offset) || (η .+= m.resp.offset)
@@ -296,6 +310,21 @@ function simulate!(rng::AbstractRNG, y::AbstractVector, m::MixedModel, newdata; 
 end
 function simulate!(y::AbstractVector, m::MixedModel, newdata; kwargs...)
     return simulate!(Random.GLOBAL_RNG, y, m, Tables.columntable(newdata); kwargs...)
+end
+
+"""
+    _repivotβ(β::AbstractVector, m::MixedModel, mnew::MixedModel)
+
+Return the coefficients `β` for `m` in the order of the columns of `mnew.feterm.x`.
+
+The rank and the pivoting of the fixed-effects model matrix depend on the data, so `β`, which
+may be specified as for [`simulate!`](@ref), cannot be used with `fullrankx(mnew)`.
+The result has an element for each column, including those that are redundant in `mnew`.
+The coefficients of the columns that are redundant in `m` are zero.
+"""
+function _repivotβ(β::AbstractVector, m::MixedModel, mnew::MixedModel)
+    βpiv = _pivotbeta(m, β; truncate=false)
+    return βpiv[invperm(pivot(m))[pivot(mnew)]]
 end
 
 """
