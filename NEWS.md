@@ -12,6 +12,7 @@ MixedModels v5.16.0 Release Notes
   For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#971]
 - `predict` with `newdata` now supports models in which a grouping factor occurs in more than one random-effects term, e.g. `(1 | g) + (0 + x | g)`.
   Previously, it threw a `DimensionMismatch`, for models constructed with `amalgamate=false` only if the terms had different numbers of columns.[#980]
+- Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#1002]
 
 MixedModels v5.15.6 Release Notes
 ================================
@@ -1073,3 +1074,4 @@ Package dependencies
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
 [#1001]: https://github.com/JuliaStats/MixedModels.jl/issues/1001
+[#1002]: https://github.com/JuliaStats/MixedModels.jl/issues/1002

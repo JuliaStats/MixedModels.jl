@@ -510,7 +510,7 @@ end
                 @formula((incid / hsz) ~ 1 + period + (1 | herd)),
                 cbpp,
                 Binomial();
-                wts=float(cbpp.hsz),
+                weights=float(cbpp.hsz),
                 fast,
                 progress=false,
             )
