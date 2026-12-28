@@ -256,7 +256,12 @@ end
             fast=false,
             progress=false,
         )
-        bs = parametricbootstrap(StableRNG(42), 100, gm0; progress=false)
+        # use fast=true for the replicates to save time
+        bs = parametricbootstrap(
+            StableRNG(42), 100, gm0; progress=false, optsum_overrides=(; fast=true)
+        )
+        # the original model isn't changed by the override
+        @test !gm0.optsum.fast
         # make sure we're not copying
         @test length(bs.lowerbd) == length(gm0.θ)
         bsci = confint(bs)
@@ -283,6 +288,41 @@ end
         @test_throws ArgumentError parametricbootstrap(StableRNG(42), 100, gm0;
             σ=2, progress=false)
         @test sum(issingular(bs)) == 0
+    end
+
+    @testset "GLMM replicates keep fast = $fast" for fast in (true, false)
+        # see #955
+        cbpp = dataset(:cbpp)
+        gm = fit(
+            MixedModel,
+            first(gfms[:cbpp]),
+            cbpp,
+            Binomial();
+            weights=float(cbpp.hsz),
+            fast,
+            progress=false,
+        )
+        npar = length(gm.optsum.final)
+        @test npar == length(gm.θ) + (fast ? 0 : length(gm.β))
+
+        gmsim = simulate!(StableRNG(42), deepcopy(gm))
+        # `simulate!` leaves the model unfitted but keeps the option
+        @test !isfitted(gmsim)
+        @test gmsim.optsum.fast == fast
+        reference = refit!(deepcopy(gmsim); fast, progress=false)
+        other = refit!(deepcopy(gmsim); fast=(!fast), progress=false)
+        # the comparison below is only informative if the two options differ
+        @test !isapprox(objective(reference), objective(other); atol=1e-3)
+        refit!(gmsim; progress=false)
+        @test length(gmsim.optsum.final) == npar
+        @test objective(gmsim) == objective(reference)
+
+        bs = parametricbootstrap(StableRNG(42), 2, gm; progress=false)
+        @test first(bs.objective) == objective(reference)
+        bs = parametricbootstrap(
+            StableRNG(42), 1, gm; progress=false, optsum_overrides=(; fast=(!fast))
+        )
+        @test only(bs.objective) ≈ objective(other)
     end
 
     @testset "Rank deficient" begin

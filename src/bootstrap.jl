@@ -339,6 +339,9 @@ reduces the convergence criterion, which can greatly speed up the bootstrap fits
 Taking advantage of this speed up to increase `n` can often lead to better estimates
 of coverage intervals.
 
+Each replicate of a `GeneralizedLinearMixedModel` is fit with the same `fast` option as `m`.
+For models fit with `fast=false`, the default, `optsum_overrides=(; fast=true)` can greatly
+reduce the time needed, at the cost of using a slightly different estimator than the original fit.
 
 !!! note
     All coefficients are bootstrapped. In the rank deficient case, the inestimatable coefficients are
