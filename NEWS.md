@@ -1,3 +1,5 @@
+MixedModels v5.15.7 Release Notes
+================================
 - Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#1002]
 
 MixedModels v5.15.6 Release Notes
