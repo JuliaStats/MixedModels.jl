@@ -1,5 +1,17 @@
-MixedModels v5.15.7 Release Notes
+MixedModels v5.16.0 Release Notes
 ================================
+- `condVar` and `condVartables` now support `GeneralizedLinearMixedModel`.
+  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, same as `ranef(model, condVar = TRUE)` in lme4. [#977]
+- `refit!` for a `GeneralizedLinearMixedModel` now uses the `fast` option of the previous fit also after `simulate!` or `unfit!`.
+  Previously, `fast=true` was used in this case, even for models fit with `fast=false`, the default.
+  In particular, `parametricbootstrap` always fit the replicates with `fast=true` and hence with a different estimator than the original model.[#971]
+- **The parametric bootstrap of models fit with `fast=false` therefore takes much longer than before.**
+  Use `parametricbootstrap(...; optsum_overrides=(; fast=true))` to fit the replicates with `fast=true`, as before.[#971]
+- The `fast` option is stored in the new field `fast` of `OptSummary`, which is also saved by `saveoptsum`.
+  `restoreoptsum!` infers it for files saved by earlier versions.
+  For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#971]
+- `predict` with `newdata` now supports models in which a grouping factor occurs in more than one random-effects term, e.g. `(1 | g) + (0 + x | g)`.
+  Previously, it threw a `DimensionMismatch`, for models constructed with `amalgamate=false` only if the terms had different numbers of columns.[#980]
 - Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#1002]
 
 MixedModels v5.15.6 Release Notes
@@ -11,11 +23,24 @@ MixedModels v5.15.6 Release Notes
 - `profile` no longer reorders the levels of the grouping factors of a `LinearMixedModel` constructed with `sortlevels=false`.
   Previously, `fitted` and `predict` returned wrong values for such a model after it was profiled.[#974]
 - `profile` now keeps separate random-effects terms for the same grouping factor separate for a `LinearMixedModel` constructed with `amalgamate=false`.
-  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#974]
+  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#959] [#974]
 - With `fast=false`, the default, the derivative-free NLopt optimizers for `GeneralizedLinearMixedModel`s now work on internally scaled fixed-effects parameters, with an initial step of 0.1 on that scale instead of NLopt's default.
   For models with several fixed effects, `:LN_NEWUOA`, the default optimizer, often needs several times fewer evaluations of the objective, and it stops closer to the optimum.
   Estimates can change slightly as a result.
   Values of `optsum.initial_step` set by the user still refer to the unscaled parameters. [#1001]
+- `profile` no longer throws an `AssertionError` for models with more than one covariance parameter in which a variance component is estimated as zero.
+  Previously, the optimization for the profile of that variance component started from an infinite residual standard deviation, which led to `NaN`s in the profile. [#976]
+- `simulate` and `simulate!` with `newdata` now apply `θ` to the correct random-effects terms when the terms are sorted differently for `newdata`, e.g. because the original data have more subjects than items and `newdata` has more items than subjects.
+  Previously, `θ` was assigned to the wrong grouping factors in this case, without an error if the terms had the same number of parameters.[#973]
+- `simulate` and `simulate!` with `newdata` now support models with `zerocorr` terms and models constructed with `amalgamate=false`.
+  Previously, `zerocorr` was dropped, which led to a `DimensionMismatch`.[#973]
+- `simulate(m; θ)` and `simulate!(y, m; θ)` no longer change the covariance parameters of `m`.
+  Previously, `m.θ` was overwritten without updating the rest of the model, so that e.g. `fitted(m)` was wrong afterwards.
+  For a `GeneralizedLinearMixedModel` fit with `fast=false`, `β` was overwritten as well.[#978]
+- These methods now throw a `DimensionMismatch` if `θ` has the wrong length for a `GeneralizedLinearMixedModel`, as they already did for a `LinearMixedModel`.[#978]
+- `simulate` and `simulate!` with `newdata` now use the correct fixed effects when `newdata` is rank deficient, e.g. because a covariate is constant.
+  Previously, the coefficients of columns that are redundant only in `newdata` were ignored.
+  If the original data were rank deficient as well, coefficients could also be applied to the wrong columns or an `ArgumentError` was thrown.[#979]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1034,9 +1059,17 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
+[#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971
+[#973]: https://github.com/JuliaStats/MixedModels.jl/issues/973
 [#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
+[#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
+[#977]: https://github.com/JuliaStats/MixedModels.jl/issues/977
+[#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
+[#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
+[#980]: https://github.com/JuliaStats/MixedModels.jl/issues/980
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999

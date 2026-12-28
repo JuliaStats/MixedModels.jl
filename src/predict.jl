@@ -144,6 +144,10 @@ function _prediction_design(m::MixedModel{T}, newdata) where {T}
     form = schematize(f, newdata, contr)
     _, Xs = modelcols(form, newdata)
     reterms, feterms = _split_re_fe_terms(Xs, form, T)
+    # the terms must correspond to those in m, which are amalgamated by default
+    if _isamalgamated(m)
+        reterms = amalgamate(reterms)
+    end
     return PredictionDesign{T}(only(feterms), reterms)
 end
 
@@ -175,11 +179,11 @@ function _predict(
     # ranef(m) for the BLUPs from the original fit
 
     # because the reterms are sorted during model construction by
-    # number of levels and that number may not be the same for the
+    # number of random effects and that number may not be the same for the
     # new data, we need to permute the reterms from both models to be
     # in the same order
-    newreperm = sortperm(pdesign.reterms; by=x -> string(x.trm))
-    oldreperm = sortperm(m.reterms; by=x -> string(x.trm))
+    newreperm = sortperm(pdesign.reterms; by=_retermkey)
+    oldreperm = sortperm(m.reterms; by=_retermkey)
     newre = view(pdesign.reterms, newreperm)
     oldre = view(m.reterms, oldreperm)
     grps = fname.(oldre)

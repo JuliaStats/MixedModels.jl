@@ -10,16 +10,7 @@ function _abstractify_grouping(f::FormulaTerm)
     fe = filter(x -> !isa(x, AbstractReTerm), f.rhs)
     re = filter(x -> isa(x, AbstractReTerm), f.rhs)
     contr = Dict{Symbol,AbstractContrasts}()
-    re = map(re) do trm
-        if trm.rhs isa InteractionTerm
-            rhs = mapreduce(&, trm.rhs.terms) do tt
-                return StatsModels.term(tt.sym)
-            end
-        else
-            rhs = StatsModels.term(trm.rhs.sym)
-        end
-        return trm.lhs | rhs
-    end
+    re = map(_abstractify_grouping, re)
     return (f.lhs ~ sum(fe) + sum(re)), contr
 end
 
