@@ -118,8 +118,15 @@ include("modelcache.jl")
         fd = LinearMixedModel(
             @formula(rt_trunc ~ 1 + zerocorr(1 + fulldummy(spkr) | subj)), kb07
         )
-        @test isnested(fd, fd)
-        @test isnested(LinearMixedModel(@formula(rt_trunc ~ 1 + (1 | subj)), kb07), fd)
+        @test @test_logs isnested(fd, fd)
+        fdwarning = (:warn, r"model matrix of the outer model is rank deficient")
+        int = LinearMixedModel(@formula(rt_trunc ~ 1 + (1 | subj)), kb07)
+        @test @test_logs fdwarning isnested(int, fd)
+        # fd cannot represent a negative covariance between the levels of spkr, but
+        # positive semidefiniteness is not considered in the rank-deficient case
+        corr2 = LinearMixedModel(@formula(rt_trunc ~ 1 + (1 + spkr | subj)), kb07)
+        @test_broken @suppress !isnested(corr2, fd)
+        @test_logs fdwarning isnested(corr2, fd)
 
         # more parameters, but not nested
         m1 = fit!(corr; progress=false)

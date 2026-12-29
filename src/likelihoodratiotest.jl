@@ -215,6 +215,8 @@ This check is conservative for `MixedModel`s and may reject nested models with d
 
 For the random effects, both the columns of the model matrices and the correlations are considered.
 For example, a model with `(1 + x | g)` is not nested in a model with `zerocorr(1 + x | g)`.
+If the random-effects model matrix of `m2` is rank deficient, e.g. because of `fulldummy`, and some correlations are fixed at zero,
+then some models that are not nested may be accepted. A warning is issued in this case.
 """
 function StatsModels.isnested(m1::MixedModel, m2::MixedModel; atol::Real=0.0)
     try
@@ -458,46 +460,43 @@ Test whether the covariance structure of `A` is nested within that of `B`.
 `A` and `B` must have the same grouping factor and the column span of the model matrix of `A`
 must be a subspace of that of `B`, see [`_isnested`](@ref).
 
-Let `C` be the matrix that expresses the columns of `A` in terms of those of `B`.
-Random effects with covariance matrix `Σ` for `A` are then equivalent to random effects with
-covariance matrix `C * Σ * C'` for `B`. The structures are nested if, for all `Σ` allowed by `A`,
-the elements of this matrix that are fixed at zero by `B` (e.g. due to `zerocorr`) are zero.
+Random effects with covariance matrix `Σ` contribute `z * Σ * z'` to the covariance matrix of the
+observations in each group. This is linear in `Σ`, so the covariance matrices allowed by each structure
+lie in the span of `z[:, a] * z[:, b]' + z[:, b] * z[:, a]'` for the elements `(a, b)` of `Σ` that are
+not fixed at zero (e.g. due to `zerocorr`). The structures are nested if the span for `A` is a subspace
+of the span for `B`. The columns are expressed in the basis given by the QR decomposition of the model
+matrix of `B`, so that the size of these matrices does not depend on the number of observations.
 
 !!! note
-    If the model matrix of `B` is rank deficient, e.g. because of `fulldummy`, then `C` is not unique.
-    Only one choice is tested, so nested structures may be rejected in this case.
+    The restriction that `Σ` is positive semidefinite is not considered. This does not matter if the
+    model matrix of `B` has full column rank, because `Σ` is then unique. If it is rank deficient, e.g.
+    because of `fulldummy`, then some structures that are not nested may be accepted, with a warning.
 """
 function _isnestedcov(A::AbstractReMat, B::AbstractReMat; rtol=1e-8)
     patA = _covpattern(A)
     patB = _covpattern(B)
     all(patB) && return true
+    # trivially nested, even if the model matrix is rank deficient
+    A.z == B.z && all(patA .≤ patB) && return true
 
-    # use columns of unit length because the tolerance is relative to the elements of C
-    zA = _unitcols(A.z')
-    zB = _unitcols(B.z')
-    qrB = pivoted_qr(zB)
-    C = zeros(eltype(zB), size(zB, 2), size(zA, 2))
-    for (a, col) in enumerate(eachcol(zA))
-        # prefer the same column to a combination of others in the rank-deficient case
-        b = findfirst(x -> isapprox(x, col; rtol) || isapprox(-x, col; rtol), eachcol(zB))
-        if b === nothing
-            C[:, a] = qrB \ col
-        else
-            C[b, a] = dot(view(zB, :, b), col)
-        end
-    end
+    # use columns of unit length so that the rank does not depend on their scale
+    qrB = qr(_unitcols(B.z'))
+    rB = qrB.R
+    rA = (qrB.Q' * _unitcols(A.z'))[axes(rB, 1), :]
+    _isnested(_covbasis(rA, patA), _covbasis(rB, patB); rtol) || return false
 
-    # the matrices allowed by A are spanned by those with a single pair of nonzeros
-    for b in axes(patA, 2), a in 1:b
-        patA[a, b] || continue
-        ca, cb = view(C, :, a), view(C, :, b)
-        tol = rtol * norm(ca) * norm(cb)
-        for j in axes(patB, 2), i in 1:(j - 1)
-            patB[i, j] && continue
-            abs(ca[i] * cb[j] + cb[i] * ca[j]) ≤ tol || return false
-        end
+    if statsrank(rB).rank < size(rB, 2)
+        @warn "Random-effects model matrix of the outer model is rank deficient; the models may not be nested."
     end
     return true
+end
+
+# the vectorized matrices that span the r * Σ * r' for Σ with the given pattern of nonzeros
+function _covbasis(r::AbstractMatrix, pat::AbstractMatrix{Bool})
+    return stack(
+        vec(r[:, a] * r[:, b]' + r[:, b] * r[:, a]') for
+        b in axes(pat, 2) for a in 1:b if pat[a, b]
+    )
 end
 
 function _unitcols(z::AbstractMatrix)
