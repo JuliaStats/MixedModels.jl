@@ -498,7 +498,7 @@ end
     rng = StableRNG(28)
     x = randn(rng, 400)
     g = repeat(string.('a':'t'), 20)   # no between-group variability
-    y = [rand(rng, Poisson(exp(1 + 0.5 * zi))) for zi in z]
+    y = [rand(rng, Poisson(exp(1 + 0.5 * zi))) for zi in x]
     form = @formula(y ~ 1 + x + (1 | g))
     # with extreme tolerances, θ is always set to zero, but β never is
     gm = GeneralizedLinearMixedModel(form, (; y, x, g), Poisson())
