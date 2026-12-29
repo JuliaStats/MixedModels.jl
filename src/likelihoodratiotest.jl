@@ -501,5 +501,5 @@ function _isnestedcov(A::AbstractReMat, B::AbstractReMat; rtol=1e-8)
 end
 
 function _unitcols(z::AbstractMatrix)
-    return mapslices(col -> iszero(col) ? col : normalize(col), z; dims=1)
+    return stack(col -> iszero(col) ? col : normalize(col), eachcol(z))
 end
