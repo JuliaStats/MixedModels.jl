@@ -493,7 +493,7 @@ end
 
 # the vectorized matrices that span the r * Σ * r' for Σ with the given pattern of nonzeros
 function _covbasis(r::AbstractMatrix, pat::AbstractMatrix{Bool})
-    return stack(
+    return @views stack(
         vec(r[:, a] * r[:, b]' + r[:, b] * r[:, a]') for
         b in axes(pat, 2) for a in 1:b if pat[a, b]
     )
