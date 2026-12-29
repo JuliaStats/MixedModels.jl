@@ -1,5 +1,6 @@
 using DataFrames
 using Distributions
+using JSON
 using MixedModels
 using PooledArrays
 using SparseArrays: SparseMatrixCSC
@@ -130,6 +131,19 @@ end
     @test !issingular(gm_slope)
     @test issingular(gm_slope, zeros(5))
 
+    @testset "condVar with a vector-valued term" begin
+        # reference values from lme4 for
+        # ranef(glmer(use ~ 1 + urban + (1 + urban | dist), contra, binomial),
+        #       condVar = TRUE)
+        cv = only(condVar(gm_slope))
+        @test size(cv) == (2, 2, 60)
+        @test first(only(gm_slope.reterms).levels) == "D01"
+        @test cv[:, :, 1] ≈ [0.0927974 -0.0953944; -0.0953944 0.1489537] rtol = 1.0e-3
+        cvt = only(condVartables(gm_slope))
+        @test collect(first(cvt.σ)) ≈ sqrt.([cv[1, 1, 1], cv[2, 2, 1]])
+        @test only(first(cvt.ρ)) ≈ cv[2, 1, 1] / sqrt(cv[1, 1, 1] * cv[2, 2, 1])
+    end
+
     @testset "nAGQ > 1 requires a single scalar random-effects term" begin
         agqerr = ArgumentError(
             "nAGQ > 1 requires a single, scalar random-effects term, e.g. (1 | g)"
@@ -174,6 +188,33 @@ end
     @test sdest(gm2) === missing
     @test varest(gm2) === missing
     @test gm2.σ === missing
+
+    # https://github.com/JuliaStats/MixedModels.jl/issues/868
+    @testset "condVar" begin
+        cv = condVar(gm2)
+        @test size(only(cv)) == (1, 1, 15)
+        @test condVar(gm2, :herd) == only(cv)
+        @test_throws ArgumentError condVar(gm2, :period)
+
+        # for a single scalar term the conditional variances have a closed form
+        # in terms of the working weights
+        herd = only(gm2.reterms)
+        sumwt = zeros(length(herd.levels))
+        for (r, w) in zip(herd.refs, gm2.resp.wrkwt)
+            sumwt[r] += w
+        end
+        @test vec(only(cv)) ≈ inv.(sumwt .+ inv(abs2(only(gm2.θ))))
+
+        # reference values from lme4 for
+        # ranef(glmer(cbind(incid, hsz - incid) ~ 1 + period + (1 | herd), cbpp, binomial),
+        #       condVar = TRUE)
+        @test herd.levels[1:3] == ["H01", "H02", "H03"]
+        @test only(cv)[1:3] ≈ [0.1212885, 0.1336328, 0.0883983] rtol = 1.0e-3
+
+        cvt = only(condVartables(gm2))
+        @test cvt.herd == herd.levels
+        @test only.(cvt.σ) ≈ sqrt.(vec(only(cv)))
+    end
 
     @testset "GLMM refit" begin
         gm2r = deepcopy(gm2)
@@ -301,6 +342,17 @@ end
     @test isapprox(sum(x -> sum(abs2, x), gm3.u), 273.29646346940785, rtol=1e-3)
     @test sum(gm3.resp.devresid) ≈ 7156.550941446312 rtol = 1e-4
 
+    @testset "condVar with crossed terms" begin
+        # reference values from lme4, as for cbpp
+        cvsubj, cvitem = condVar(gm3)
+        @test size(cvsubj) == (1, 1, 316)
+        @test size(cvitem) == (1, 1, 24)
+        @test [first(t.levels) for t in gm3.reterms] == ["S001", "S1DoCurse"]
+        @test first(cvsubj) ≈ 0.1942175 rtol = 1.0e-3
+        @test first(cvitem) ≈ 0.0214458 rtol = 1.0e-3
+        @test keys(condVartables(gm3)) == (:subj, :item)
+    end
+
     # the optimizer ends with a negative diagonal element of λ for item, which must be
     # rectified in the reported θ and not only in λ
     @testset "θ is rectified (fast = $fast)" for fast in (true, false)
@@ -394,14 +446,16 @@ end
     )
 
     @testset "non-finite objective values are treated as failed evaluations" begin
-        # BOBYQA scales its initial step per coordinate, so its first probe along β₀
-        # is β₀ = 0, where the working weights of the SqrtLink vanish and the objective
-        # is NaN. Passed through, the NaN poisoned the quadratic model and the fit
-        # stalled at a deviance of 94121.05 after 32 evaluations.
-        gm = @test_logs (:warn, r"dispersion parameter") match_mode = :any fit(
-            MixedModel, form, dat, Normal(), SqrtLink(); optimizer=:LN_BOBYQA,
-            progress=false,
+        # BOBYQA scales its initial step per coordinate, so with a step equal to the
+        # starting value (NLopt's default), its first probe along β₀ is β₀ = 0, where the
+        # working weights of the SqrtLink vanish and the objective is NaN. Passed through,
+        # the NaN poisoned the quadratic model and the fit stalled at a deviance of
+        # 94121.05 after 32 evaluations.
+        gm = @test_logs (:warn, r"dispersion parameter") match_mode = :any GeneralizedLinearMixedModel(
+            form, dat, Normal(), SqrtLink()
         )
+        gm.optsum.initial_step = vcat(abs.(gm.β), ones(length(gm.θ)))
+        fit!(gm; optimizer=:LN_BOBYQA, progress=false)
         fitlog = gm.optsum.fitlog
         @test all(isfinite, fitlog.objective)
         # the guard was exercised, and the replaced values are flagged as such
@@ -439,6 +493,22 @@ end
     @test isapprox(last(gm5.β), -0.034414458364713504, atol=1.e-3)
 end
 
+# see #958
+@testset "small θ set to zero (fast = $fast)" for fast in (true, false)
+    rng = StableRNG(28)
+    x = randn(rng, 400)
+    g = repeat(string.('a':'t'), 20)   # no between-group variability
+    y = [rand(rng, Poisson(exp(1 + 0.5 * zi))) for zi in x]
+    form = @formula(y ~ 1 + x + (1 | g))
+    # with extreme tolerances, θ is always set to zero, but β never is
+    gm = GeneralizedLinearMixedModel(form, (; y, x, g), Poisson())
+    gm.optsum.xtol_zero_abs = 10
+    gm.optsum.ftol_zero_abs = 1e6
+    fit!(gm; fast, progress=false)
+    @test only(gm.θ) == 0
+    @test all(>(0.1), gm.β)
+end
+
 @testset "GLMM saveoptsum" begin
     cbpp = dataset(:cbpp)
     gm_original = GeneralizedLinearMixedModel(
@@ -467,6 +537,18 @@ end
     restoreoptsum!(gm_restored, seekstart(io))
     @test gm_original.optsum == gm_restored.optsum
     @test deviance(gm_original) ≈ deviance(gm_restored)
+
+    # `fast` is inferred for files saved before it was stored
+    for fast in (true, false)
+        refit!(gm_original; progress=false, fast)
+        io = IOBuffer()
+        saveoptsum(io, gm_original)
+        dict = JSON.parse(String(take!(io)))
+        delete!(dict, "fast")
+        gm_restored.optsum.fast = !fast
+        restoreoptsum!(gm_restored, IOBuffer(JSON.json(dict)))
+        @test gm_restored.optsum.fast == fast
+    end
 end
 
 @testset "Bad initial value" begin
@@ -573,6 +655,46 @@ end
         # there are several local optima, so only check that the fit has improved
         @test deviance(gm) < 190
     end
+end
+
+@testset "GLMM initial steps" begin
+    # height is not centered, so the columns of X differ greatly in size
+    (; ticks, year, height, index, brood, location) = dataset(:grouseticks)
+    f = @formula(ticks ~ 1 + year + height + (1 | index) + (1 | brood) + (1 | location))
+    data = (; ticks, year, height, index, brood, location)
+    build(data=data) = GeneralizedLinearMixedModel(f, data, Poisson())
+
+    m = build()
+    sc = MixedModels._paramscale(m)
+    initial = vcat(m.β, m.θ)
+    fit!(m; progress=false)
+    @test m.optsum.optimizer == :LN_NEWUOA
+    @test m.optsum.returnvalue in (:SUCCESS, :FTOL_REACHED)
+    # with unscaled parameters, this took almost 3000 evaluations
+    @test m.optsum.feval < 1000
+    # steps and parameters are recorded on the original scale
+    @test m.optsum.initial_step ≈ 0.1 .* sc
+    @test first(m.optsum.fitlog.θ) ≈ initial
+    @test m.optsum.final == vcat(m.β, m.θ)
+
+    # the units of a covariate do not matter
+    km = build(merge(data, (; height=height ./ 1000)))
+    fit!(km; progress=false)
+    @test deviance(km) ≈ deviance(m) atol = 0.01
+    @test km.β ./ [1, 1, 1, 1000] ≈ m.β rtol = 1e-2
+
+    # steps set by the user are kept
+    user = build()
+    step = 0.5 .* sc
+    user.optsum.initial_step = copy(step)
+    user.optsum.maxfeval = 20
+    @test_logs (:warn, r"MAXEVAL_REACHED") match_mode = :any fit!(user; progress=false)
+    @test user.optsum.initial_step == step
+
+    # θ alone is not rescaled and has NLopt's default steps
+    fast = build()
+    fit!(fast; fast=true, progress=false)
+    @test fast.optsum.initial_step == ones(3)
 end
 
 @testset "GLMM storage keywords" begin

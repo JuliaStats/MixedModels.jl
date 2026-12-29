@@ -158,12 +158,12 @@ function LinearMixedModel(
     y, Xs = modelcols(form, tbl)
 
     return LinearMixedModel(
-        y, Xs, form, weights, σ, amalgamate, RFPthreshold, sortlevels, densethreshold
+        y, Xs, form, weights; σ, amalgamate, RFPthreshold, sortlevels, densethreshold
     )
 end
 
 """
-    LinearMixedModel(y, Xs, form, weights=[], σ=nothing, amalgamate=true)
+    LinearMixedModel(y, Xs, form, weights=[]; σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
 
 Private constructor for a LinearMixedModel.
 
@@ -179,7 +179,7 @@ function LinearMixedModel(
     y::AbstractArray,
     Xs::Tuple, # can't be more specific here without stressing the compiler
     form::FormulaTerm,
-    weights=[],
+    weights=[];
     σ=nothing,
     amalgamate=true,
     RFPthreshold=1000,
@@ -191,8 +191,8 @@ function LinearMixedModel(
     reterms, feterms = _split_re_fe_terms(Xs, form, T)
     isempty(reterms) && throw(_MISSING_RE_ERROR)
     return LinearMixedModel(
-        convert(Array{T}, y), only(feterms), reterms, form, weights, σ, amalgamate,
-        RFPthreshold, sortlevels, densethreshold,
+        convert(Array{T}, y), only(feterms), reterms, form, weights;
+        σ, amalgamate, RFPthreshold, sortlevels, densethreshold,
     )
 end
 
@@ -229,7 +229,7 @@ function _split_re_fe_terms(Xs::Tuple, form::FormulaTerm, ::Type{T}) where {T}
 end
 
 """
-    LinearMixedModel(y, feterm, reterms, form, weights=[], σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
+    LinearMixedModel(y, feterm, reterms, form, weights=[]; σ=nothing, amalgamate=true, RFPthreshold=1000, sortlevels=true, densethreshold=0.25)
 
 Private constructor for a `LinearMixedModel` given already assembled fixed and random effects.
 
@@ -256,7 +256,7 @@ function LinearMixedModel(
     feterm::FeTerm{T},
     reterms::AbstractVector{<:AbstractReMat{T}},
     form::FormulaTerm,
-    weights=[],
+    weights=[];
     σ=nothing,
     amalgamate=true,
     RFPthreshold=1000,
@@ -434,7 +434,8 @@ function StatsAPI.coeftable(
 end
 
 """
-    condVar(m::LinearMixedModel)
+    condVar(m::MixedModel)
+    condVar(m::MixedModel, fname)
 
 Return the conditional variances matrices of the random effects.
 
@@ -449,20 +450,34 @@ This function returns an array of `k` three dimensional arrays,
 where the `i`th array is of size `vᵢ × vᵢ × ℓᵢ`.  These are the
 diagonal blocks from the conditional variance-covariance matrix,
 
-    s² Λ(Λ'Z'ZΛ + I)⁻¹Λ'
+    s² Λ(Λ'Z'WZΛ + I)⁻¹Λ'
+
+where `s` is `dispersion(m)` and `W` is the diagonal matrix of weights.
+If `fname`, the name of a grouping factor as a `Symbol`, is given, then only the array for
+the corresponding term is returned.
+
+For a `GeneralizedLinearMixedModel`, `W` contains the working weights at the conditional
+modes, and `s` is 1 for distribution families without a dispersion parameter, e.g.
+`Bernoulli`, `Binomial` and `Poisson`.  The conditional distribution of the random effects
+is not Gaussian in this case and the result is the covariance of its Gaussian (Laplace)
+approximation at the conditional modes.
+
+!!! note
+    The conditional variances are evaluated at the parameter estimates and do not take
+    the uncertainty in these estimates into account.
 """
-function condVar(m::LinearMixedModel{T}) where {T}
+function condVar(m::MixedModel{T}) where {T}
     return [condVar(m, fnm) for fnm in fnames(m)]
 end
 
-function condVar(m::LinearMixedModel{T}, fname) where {T}
+function condVar(m::MixedModel{T}, fname) where {T}
     blk = findfirst(isequal(fname), fnames(m))
     if isnothing(blk)
         throw(ArgumentError("fname = $fname is not the name of a grouping factor"))
     end
     L = m.L
     k = length(m.reterms)
-    λt = Array(m.λ[blk]') .* sdest(m)
+    λt = Array(m.λ[blk]') .* dispersion(m)
     vsz = size(λt, 2)
     ℓ = length(m.reterms[blk].levels)
     val = Array{T}(undef, (vsz, vsz, ℓ))
@@ -547,7 +562,7 @@ function _cvtbl(arr::Array{T,3}, trm) where {T}
 end
 
 """
-    condVartables(m::LinearMixedModel)
+    condVartables(m::MixedModel)
 
 Return the conditional covariance matrices of the random effects as a `NamedTuple` of columntables
 """
@@ -1763,7 +1778,7 @@ function updateL!(A::Vector, L::Vector, reterms::Vector)
         for i in (j + 1):(k + 1)
             Lij = L[block(i, j)]
             for jj in 1:(j - 1)
-                mul!(Lij, L[block(i, jj)], L[block(j, jj)]', -one(T), one(T))
+                _downdate!(Lij, L[block(i, jj)], L[block(j, jj)])
             end
             rdiv!(Lij, Ljj')
         end

@@ -350,6 +350,7 @@ function StatsAPI.fit!(
     end
     optsum.final = copy(optsum.initial)
 
+    optsum.fast = fast
     optsum.backend = backend
     optsum.optimizer = optimizer
 
@@ -361,7 +362,8 @@ function StatsAPI.fit!(
 
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
-    lb = fast ? lowerbd(m) : vcat(zero(β), lowerbd(m))
+    # β is not bounded, so small coefficients must not be set to zero
+    lb = fast ? lowerbd(m) : vcat(fill(T(-Inf), length(β)), lowerbd(m))
     for i in eachindex(xmin_)
         if iszero(lb[i]) && zero(T) < xmin_[i] < optsum.xtol_zero_abs
             xmin_[i] = zero(T)
@@ -796,7 +798,7 @@ LinearAlgebra.rank(m::GeneralizedLinearMixedModel) = m.LMM.feterm.rank
 
 """
     refit!(m::GeneralizedLinearMixedModel[, y::Vector];
-           fast::Bool = (length(m.θ) == length(m.optsum.final)),
+           fast::Bool = m.optsum.fast,
            nAGQ::Integer = m.optsum.nAGQ,
            kwargs...)
 
@@ -809,7 +811,7 @@ If not specified, the `fast` and `nAGQ` options from the previous fit are used.
 """
 function refit!(
     m::GeneralizedLinearMixedModel;
-    fast::Bool=(length(m.θ) == length(m.optsum.final)),
+    fast::Bool=m.optsum.fast,
     nAGQ::Integer=m.optsum.nAGQ,
     kwargs...,
 )
@@ -954,6 +956,18 @@ end
 
 function unfit!(model::GeneralizedLinearMixedModel)
     return _initial_pirls!(_unfit_optsum!(model))
+end
+
+"""
+    _paramscale(m::GeneralizedLinearMixedModel)
+
+Return the scale of each element of `[β; θ]`: the inverse of the root mean square of the
+column of the model matrix for `β` and one for `θ`.
+"""
+function _paramscale(m::GeneralizedLinearMixedModel{T}) where {T}
+    X = fullrankx(m)
+    rms = [sqrt(sum(abs2, c) / length(c)) for c in eachcol(X)]
+    return [ifelse.(iszero.(rms), one(T), inv.(rms)); ones(T, length(m.θ))]
 end
 
 """

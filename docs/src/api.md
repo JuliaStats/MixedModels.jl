@@ -66,7 +66,7 @@ The following are `MixedModels.jl`-specific functions and not simply methods for
 ```julia
 coefpvalues
 condVar
-condVarTables
+condVartables
 fitted!
 fixef
 fixefnames

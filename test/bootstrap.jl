@@ -161,6 +161,38 @@ end
         # are expressed differently
         @test length(vcat(zc1, zc2)) == 4
         @test length(reduce(vcat, [zc1, zc2])) == 4
+
+        # isapprox checks the number of replicates and the structure
+        zc12 = vcat(zc1, zc2)
+        @test zc12 ≈ zc12
+        @test !isapprox(zc12, zc1)
+        @test !isapprox(zc1, zc12)
+        @test !isapprox(sleep, zc1)
+        scalar = quickboot(first(models(:sleepstudy)))
+        @test !isapprox(scalar, sleep)
+        @test !isapprox(sleep, scalar)
+        # the same replicates with fewer fixed-effects coefficients
+        short = MixedModelBootstrap{Float64}(
+            map(f -> merge(f, (; β=NamedTuple{(first(keys(f.β)),)}(f.β))), scalar.fits),
+            scalar.λ, scalar.inds, scalar.lowerbd, scalar.fcnames,
+        )
+        @test !isapprox(short, scalar)
+        @test !isapprox(scalar, short)
+    end
+
+    @testset "properties do not modify λ" begin
+        for m in models(:sleepstudy)[1:2]   # correlated or scalar, and zerocorr
+            bs = quickboot(m)
+            ref = deepcopy(bs)
+            for s in (:σs, :allpars, :tbl)
+                getproperty(bs, s)
+                @test bs.λ == ref.λ
+                @test bs == ref
+                @test bs ≈ ref
+            end
+            confint(bs)
+            @test bs == ref
+        end
     end
 
     @testset "save and restore replicates" begin
@@ -256,9 +288,29 @@ end
             fast=false,
             progress=false,
         )
-        bs = parametricbootstrap(StableRNG(42), 100, gm0; progress=false)
+        # use fast=true for the replicates to save time
+        bs = parametricbootstrap(
+            StableRNG(42), 100, gm0; progress=false, optsum_overrides=(; fast=true)
+        )
+        # the original model isn't changed by the override
+        @test !gm0.optsum.fast
         # make sure we're not copying
         @test length(bs.lowerbd) == length(gm0.θ)
+
+        # σ is missing for families without a dispersion parameter
+        @test all(ismissing, bs.σ)
+        @test bs == bs
+        @test bs == deepcopy(bs)
+        @test bs ≈ bs
+        @test isapprox(bs, deepcopy(bs); atol=1e-8)
+        bs2 = parametricbootstrap(StableRNG(1), 100, gm0; progress=false)
+        @test bs != bs2
+        @test !isapprox(bs, bs2)
+        io = IOBuffer()
+        savereplicates(io, bs)
+        @test bs == restorereplicates(seekstart(io))
+        @test bs == restorereplicates(seekstart(io), gm0)
+        @test bs ≈ restorereplicates(seekstart(io), gm0, Float32) rtol = 1e-6
         bsci = confint(bs)
         waldci = confint(gm0)
 
@@ -283,6 +335,41 @@ end
         @test_throws ArgumentError parametricbootstrap(StableRNG(42), 100, gm0;
             σ=2, progress=false)
         @test sum(issingular(bs)) == 0
+    end
+
+    @testset "GLMM replicates keep fast = $fast" for fast in (true, false)
+        # see #955
+        cbpp = dataset(:cbpp)
+        gm = fit(
+            MixedModel,
+            first(gfms[:cbpp]),
+            cbpp,
+            Binomial();
+            weights=float(cbpp.hsz),
+            fast,
+            progress=false,
+        )
+        npar = length(gm.optsum.final)
+        @test npar == length(gm.θ) + (fast ? 0 : length(gm.β))
+
+        gmsim = simulate!(StableRNG(42), deepcopy(gm))
+        # `simulate!` leaves the model unfitted but keeps the option
+        @test !isfitted(gmsim)
+        @test gmsim.optsum.fast == fast
+        reference = refit!(deepcopy(gmsim); fast, progress=false)
+        other = refit!(deepcopy(gmsim); fast=(!fast), progress=false)
+        # the comparison below is only informative if the two options differ
+        @test !isapprox(objective(reference), objective(other); atol=1e-3)
+        refit!(gmsim; progress=false)
+        @test length(gmsim.optsum.final) == npar
+        @test objective(gmsim) == objective(reference)
+
+        bs = parametricbootstrap(StableRNG(42), 2, gm; progress=false)
+        @test first(bs.objective) == objective(reference)
+        bs = parametricbootstrap(
+            StableRNG(42), 1, gm; progress=false, optsum_overrides=(; fast=(!fast))
+        )
+        @test only(bs.objective) ≈ objective(other)
     end
 
     @testset "Rank deficient" begin

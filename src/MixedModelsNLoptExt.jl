@@ -115,6 +115,12 @@ function _objective_gradient!(w, g, m::LinearMixedModel, x)
     return MixedModels.fd_objective_gradient!(w, g, m, x)
 end
 
+# Default initial step of the optimizers for the scaled parameters of a GLMM with
+# `fast=false`.  NLopt's default is the starting value of each parameter, which for the
+# fixed effects can be close to zero.  LN_BOBYQA then hardly changes such a parameter, and
+# LN_NEWUOA uses the smallest of the steps for all parameters.
+const GLMM_INITIAL_STEP = 0.1
+
 function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     progress::Bool=true,
     fast::Bool=false, verbose::Bool=false, nAGQ=1,
@@ -140,9 +146,12 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     # LinearMixedModel; fitlog etc. remain on the deviance scale
     scale = isnothing(gradws) ? 1.0 : Float64(length(m.y))
 
-    # Gradient-based optimizers are sensitive to the scaling of the parameters, so for
-    # them the fixed effects are expressed relative to the size of the columns of X.
-    sc = isnothing(gradws) || fast ? nothing : _paramscale(m)
+    # The optimizers are sensitive to the scaling of the parameters, so they see the fixed
+    # effects relative to the size of the columns of X.
+    sc = fast ? nothing : _paramscale(m)
+    if !isnothing(sc) && isempty(optsum.initial_step)
+        optsum.initial_step = GLMM_INITIAL_STEP .* sc
+    end
 
     # The value of the objective where its evaluation fails.  The gradient is set to zero at
     # such points, so with the initial value of the objective, the gradient-based optimizers
@@ -194,7 +203,11 @@ function MixedModels.optimize!(m::GeneralizedLinearMixedModel, ::NLoptBackend;
     copyto!(optsum.final, optsum.initial)
     if !isnothing(sc)
         optsum.final ./= sc
+        # `optsum` has the tolerances and steps for the unscaled parameters
         NLopt.initial_step!(opt, optsum.initial_step ./ sc)
+        if length(optsum.xtol_abs) == length(sc)
+            NLopt.xtol_abs!(opt, optsum.xtol_abs ./ sc)
+        end
     end
     fmin, xmin, ret = NLopt.optimize(opt, optsum.final)
     isnothing(sc) || (xmin .*= sc)
