@@ -994,6 +994,7 @@ end
             # make sure that everything is not default in our test case
             for (k, v) in pairs(settings)
                 @test getfield(m.optsum, k) != v
+                setproperty!(m.optsum, k, v)
             end
             io = IOBuffer()
             saveoptsum(io, m)
