@@ -991,9 +991,9 @@ end
                 nAGQ=3,
                 fast=true,
             )
+            # make sure that everything is not default in our test case
             for (k, v) in pairs(settings)
-                @test getfield(newmodel().optsum, k) != v
-                setproperty!(m.optsum, k, v)
+                @test getfield(m.optsum, k) != v
             end
             io = IOBuffer()
             saveoptsum(io, m)
