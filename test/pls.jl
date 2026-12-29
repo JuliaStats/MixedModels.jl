@@ -723,6 +723,35 @@ end
     # amalgamate should set these to -0.0 to indicate structural zeros
     @test all(ρs_intercept .=== -0.0)
 
+    # see #963
+    @testset "zerocorr with a single column" begin
+        slp = dataset(:sleepstudy)
+        for (f, fzc) in (
+            (
+                @formula(reaction ~ 1 + days + (0 + days | subj)),
+                @formula(reaction ~ 1 + days + zerocorr(0 + days | subj)),
+            ),
+            (
+                @formula(reaction ~ 1 + days + (1 | subj)),
+                @formula(reaction ~ 1 + days + zerocorr(1 | subj)),
+            ),
+            # amalgamated with another term
+            (
+                @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+                @formula(reaction ~ 1 + days + (1 | subj) + zerocorr(0 + days | subj)),
+            ),
+        )
+            m = fit(MixedModel, f, slp; progress=false)
+            mzc = fit(MixedModel, fzc, slp; progress=false)
+            @test objective(mzc) ≈ objective(m)
+            @test mzc.θ ≈ m.θ
+            @test only(mzc.σs) == only(m.σs)
+            @test only(ranef(mzc)) ≈ only(ranef(m))
+            @test predict(mzc, slp) ≈ fitted(mzc)
+            @test sprint(show, VarCorr(mzc)) == sprint(show, VarCorr(m))
+        end
+    end
+
     @testset "diagonal λ in zerocorr" begin
         # explicit zerocorr
         fmzc = models(:sleepstudy)[2]
