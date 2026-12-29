@@ -7,6 +7,11 @@ MixedModels v5.16.1 Release Notes
   Likewise, `isapprox` now returns `false` instead of throwing a `DimensionMismatch` for collections from models with different random-effects structures.[#942]
 - The properties `σs` and `allpars` of a `MixedModelFitCollection` no longer modify its `λ`.
   Previously, a collection was no longer equal to a copy of itself, or to the restored replicates, after one of these properties was used.[#942]
+- `isnested`, and hence `lrtest` and `likelihoodratiotest`, now consider the correlations of the random effects.
+  Previously, e.g. a model with `(1 + x | g)` was accepted as nested in a model with `zerocorr(1 + x | g)` if the latter had more parameters elsewhere.
+  Similarly, `zerocorr(1 + x | g)` is not nested in a model in which `x` is centered differently, unless that model estimates the correlation.[#982]
+- `isnested` now supports models constructed with `amalgamate=false`.
+  Previously, only one of the terms for a grouping factor was considered.[#982]
 
 MixedModels v5.16.0 Release Notes
 ================================
@@ -1081,6 +1086,7 @@ Package dependencies
 [#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
 [#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
 [#980]: https://github.com/JuliaStats/MixedModels.jl/issues/980
+[#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
