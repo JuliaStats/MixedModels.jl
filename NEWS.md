@@ -1,3 +1,8 @@
+MixedModels Unreleased Changes
+==============================
+- `profile` displays the current parameter and the number of parameters still to start.
+  Set `progress=false` to hide these messages.[#PR]
+
 MixedModels v5.17.0 Release Notes
 ================================
 - New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.

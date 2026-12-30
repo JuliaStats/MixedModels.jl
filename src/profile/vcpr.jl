@@ -59,7 +59,7 @@ function _objective_vczero!(
 end
 
 """
-     profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T}
+     profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4, startparameter=identity) where {T}
 
 Profile the variance components.
 
@@ -70,7 +70,9 @@ grid, the point at which the variance component is zero is added.
     This method is called by `profile` and currently considered internal.
     As such, it may change or disappear in a future release without being considered breaking.
 """
-function profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T}
+function profileσs!(
+    val::NamedTuple, tc::TableColumns{T}; threshold=4, startparameter=identity
+) where {T}
     m = val.m
     (; optsum, reterms) = m
     isnothing(optsum.sigma) || throw(ArgumentError("Can't profile vc's when σ is fixed"))
@@ -91,6 +93,7 @@ function profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T
             σ̂ = σstart = m.σ
             ind += 1
             sym = vcnms[ind]
+            startparameter(sym)
             gpsym = getproperty(sym)          # extractor function
             estimate = gpsym(zetazero)
             pnm = (; p=sym)

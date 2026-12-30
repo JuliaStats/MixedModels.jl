@@ -23,19 +23,22 @@ include("thetapr.jl")
 include("vcpr.jl")
 
 """
-    profile(m::LinearMixedModel; threshold = 4)
+    profile(m::LinearMixedModel; threshold=4, progress::Bool=true)
 
-Return a `MixedModelProfile` for the objective of `m` with respect to the fixed-effects coefficients.
+Return a `MixedModelProfile` for the objective of `m`.
 
 `m` is `refit!` if `!isfitted(m)`.
 
 Profiling starts at the parameter estimate and continues until reaching a parameter bound or the absolute
 value of ζ exceeds `threshold`.
 
+Before each profile, print the parameter and the number still to start to standard error.
+Set `progress=false` to hide these messages. The individual refits run quietly in either case.
+
 For models fit by REML, the fixed-effects coefficients are not profiled because they are
 integrated out of the REML criterion. Refit the model by maximum likelihood to profile them.
 """
-function profile(m::LinearMixedModel; threshold=4)
+function profile(m::LinearMixedModel; threshold=4, progress::Bool=true)
     isfitted(m) || refit!(m; progress=false)
     REML = m.optsum.REML
     REML && @warn(
@@ -45,12 +48,22 @@ function profile(m::LinearMixedModel; threshold=4)
     # profiling refits m and modifies m.optsum, so save all of it to restore afterwards
     saved = deepcopy(m.optsum)
     final = copy(saved.final)
+    tc = TableColumns(m)
+    pos = tc.positions
+    remaining = 1 + length(pos[:θ]) + length(pos[:σs]) + (REML ? 0 : length(pos[:β]))
+    function startparameter(sym)
+        progress || return nothing
+        remaining -= 1
+        println(stderr, "Profiling $sym ($remaining left)")
+        return nothing
+    end
     profile = try
-        tc = TableColumns(m)
+        startparameter(:σ)
         val = profileσ(m, tc; threshold) # FIXME: defer creating the splines until the whole table is constructed
         objective!(m, final)   # restore the parameter estimates
         if !REML
             for s in filter(s -> startswith(string(s), 'β'), keys(first(val.tbl)))
+                startparameter(s)
                 profileβj!(val, tc, s; threshold)
             end
         end
@@ -58,9 +71,10 @@ function profile(m::LinearMixedModel; threshold=4)
         m.optsum.fmin = objective!(m, final)
         m.optsum.finitial = saved.finitial   # used by _profileobjective!
         for s in filter(s -> startswith(string(s), 'θ'), keys(first(val.tbl)))
+            startparameter(s)
             profileθj!(val, s, tc; threshold)
         end
-        profileσs!(val, tc; threshold)
+        profileσs!(val, tc; threshold, startparameter)
         MixedModelProfile(m, Table(val.tbl), val.fwd, val.rev)
     catch ex
         @error "Exception occurred in profiling; aborting..."
