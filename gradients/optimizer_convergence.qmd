@@ -7,6 +7,7 @@ date: last-modified
 date-format: iso
 toc: true
 number-sections: true
+bibliography: bibliography.bib
 engine: julia
 julia:
   exeflags:
@@ -23,7 +24,10 @@ format:
 
 ## Introduction {#sec-intro}
 
-This document compares how the optimizers available for a `LinearMixedModel` converge as the number of covariance parameters, $n_\theta$, and the number of observations, $n$, grow.
+This document compares how the optimizers available for a `LinearMixedModel` converge as the complexity of the model and the size of the data grow.
+Model complexity is measured by the number of covariance parameters, $n_\theta$.
+The size of the data is described by the number of observations, $n$, and by $q_2$, the number of random effects in the second and subsequent random-effects terms, i.e. the number of levels of each grouping factor times the number of random effects per level.
+The distinction matters because the cost of evaluating the objective depends on the sizes of the blocks of `L`, which $n$ does not enter directly [@bates2025mixed]; see @sec-cost.
 The derivative-free optimizers are NLopt's `LN_NEWUOA` (the default), `LN_BOBYQA` and `LN_COBYLA`, and PRIMA's `newuoa` and `bobyqa`.
 The gradient-based optimizers are NLopt's `LD_LBFGS`, `LD_MMA` and `LD_SLSQP`, all driven by the analytic gradient (`objective_gradient!`).
 
@@ -59,7 +63,7 @@ function readall(suffix)
         [DataFrame(Arrow.Table(f); copycols=true) for f in files])
 end
 
-summaries = readall(".summary.arrow")
+summaries = leftjoin(readall(".summary.arrow"), readall("structure.arrow"); on=:model)
 traces = readall(".trace.arrow")
 
 # a stable order: derivative-free first, then gradient-based
@@ -224,13 +228,14 @@ isempty(nonpositive) ? "No model has a non-positive optimum." :
 ## The model suite {#sec-suite}
 
 The real-data models are ladders of increasing complexity on each dataset: one or more intercepts, then `zerocorr` terms, then full covariance matrices.
-The `elp_ldt_s*` models fit one model to nested subject subsamples of the English Lexicon Project lexical-decision data, so that $n$ grows at fixed structure.
+The `elp_ldt_s*` models fit one model to nested subject subsamples of the English Lexicon Project lexical-decision data, so that $n$ and the number of subjects grow together at fixed $n_\theta$.
 The simulated models `sim_k{k}_m{m}_r{r}` are crossed designs of $m$ subjects × $m$ items with $r$ observations per cell and $k$-dimensional random effects on both factors ($n_\theta = k(k+1)$): along $m$ both $n$ and $q$ grow, along $r$ only $n$ grows.
+The `levels` are those of the grouping factors in the order the model uses, by decreasing number of random effects, `q2` is $q_2$ and `L (MiB)` is the memory used by `L`.
 
 ```{julia}
 #| label: suite
 suite = unique(select(summaries, :model, :dataset, :family, :n, :p, :ntheta, :nterms, :q,
-    :note))
+    :levels, :q2, :Lbytes => ByRow(b -> b / 2^20) => "L (MiB)", :note))
 sort!(suite, [:family, :dataset, :ntheta, :n])
 sortable(suite)
 ```
@@ -346,7 +351,7 @@ end
 
 hits = reduce(vcat, (hitting(traces, τ) for τ in TAUS))
 hits = leftjoin(hits,
-    select(summaries, :model, :optimizer, :dataset, :family, :n, :ntheta, :q,
+    select(summaries, :model, :optimizer, :dataset, :family, :n, :ntheta, :q, :q2,
         :gradient, :tobj, :tgrad, :singular);
     on=[:model, :optimizer])
 hits.fit = ifelse.(hits.singular, "singular", "nonsingular")
@@ -430,7 +435,7 @@ data(dat) *
                  tellwidth=false))
 ```
 
-This is a somewhat simplified assumption, as the relative evaluation time depends on both the number of observations and the structure of L.
+This is a somewhat simplified assumption, as the relative evaluation time depends on the structure of `L`, i.e. the sizes and sparsity of its blocks (see @sec-cost).
 Additionally, the computation of the gradient takes considerably more memory, which itself may also have a time cost in constrained systems.
 
 ## Singular fits {#sec-singular}
@@ -495,13 +500,66 @@ A plausible explanation, not verified here, is how each method handles the activ
 COBYLA treats the bounds as general linear constraints and MMA approaches them through conservative approximations; both can creep slowly toward an active bound.
 In absolute terms the gradient-based optimizers remain far cheaper on singular models: tens of iterations against hundreds to thousands.
 
-## Cost to convergence versus n {#sec-n}
+## Cost to convergence {#sec-cost}
 
-Iteration counts depend mostly on $n_\theta$ and the shape of the objective, but the cost of one evaluation depends on $n$ and on the structure of `L`.
+### Cost of one evaluation {#sec-evalcost}
+
+Iteration counts depend mostly on $n_\theta$ (i.e. the size of the parameter space) and the shape of the objective, but the cost of one evaluation depends on the structure of `L`.
+The objective is evaluated from the cross-products in `A`, which are computed once, when the model is constructed.
+The observations themselves are not revisited, so $n$ does not enter directly into the size of any block [@bates2025mixed].
+There is a correlation -- the number of nonzeros in a sparse off-diagonal block cannot exceed a multiple of $n$, and larger datasets tend to have more levels -- but the dominant cost arises in crossing.
+
+The first grouping factor, the one with the most random effects, contributes a diagonal or block-diagonal block, whose cost grows only linearly with the number of levels.
+The blocks for the second and subsequent factors generally fill in, so their total size $q_2$ has the most effect on both the time per evaluation and the memory footprint, with fill-in resulting in quadratic growth in memory use and computational cost.!
+The exception is nested factors, for which these blocks remain (block-)diagonal.
+
+```{julia}
+#| label: fig-evalcost
+#| fig-cap: "Cost of one evaluation at the optimum against n and against q₂, for models with at least two random-effects terms."
+costs = combine(groupby(summaries, [:model, :family, :dataset, :n, :ntheta, :q, :q2, :Lbytes]),
+    :tobj => median => :tobj, :tgrad => median => :tgrad)
+multiterm = filter(r -> r.q2 > 0, costs)
+evalcosts = stack(rename(multiterm, :tobj => "objective", :tgrad => "gradient"),
+    ["objective", "gradient"]; variable_name=:evaluation, value_name=:seconds)
+evalcosts = stack(rename(evalcosts, :q2 => "q₂"), ["n", "q₂"];
+    variable_name=:measure, value_name=:size)
+plt = data(evalcosts) *
+      mapping(:size => "", :seconds => "seconds per evaluation"; color=:family,
+          col=:measure => sorter("n", "q₂"), row=:evaluation => sorter("objective", "gradient")) *
+      visual(Scatter; markersize=8, alpha=0.7)
+draw(plt; axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
+    facet=(; linkxaxes=:none), figure=(; size=(900, 650)))
+```
+
+The table gives the share of the variance, on the log scale, explained by a power law in $n$ alone, in $q_2$ alone and in both, for the same models.
+
+```{julia}
+#| label: tbl-evalcost
+function logr2(y, xs...)
+    X = hcat(ones(length(y)), (log.(x) for x in xs)...)
+    ly = log.(y)
+    return 1 - sum(abs2, ly - X * (X \ ly)) / sum(abs2, ly .- sum(ly) / length(ly))
+end
+
+sortable(DataFrame([
+    (; family=k.family, quantity=label, models=nrow(g),
+        var"R², n"=logr2(g[!, col], g.n), var"R², q₂"=logr2(g[!, col], g.q2),
+        var"R², both"=logr2(g[!, col], g.n, g.q2), var"exponent of q₂ alone"=powerfit(g.q2, g[!, col]).b)
+    for (k, g) in pairs(groupby(multiterm, :family))
+    for (col, label) in (:tobj => "time, objective", :tgrad => "time, gradient", :Lbytes => "memory, L")]))
+```
+
+In the simulated designs, where $n$ and $q_2$ vary separately, $q_2$ accounts for nearly all of the variation and $n$ for very little: along $r$, a 64-fold increase in $n$ leaves the cost essentially unchanged.
+In the real data the two are confounded, because the larger datasets also have more levels and more nonzeros in their sparse blocks, so there $n$ alone predicts the cost about as well as $q_2$ alone.
+That should not be read as an effect of $n$ itself.
+
+### Estimated time to convergence {#sec-time}
+
 The estimated time to reach $\tau = 10^{-6}$ is the number of evaluations times the cost of one evaluation at the optimum (`tobj` for the derivative-free optimizers, `tgrad` for the gradient-based ones, which includes the objective).
 The simulated ladders separate the two kinds of growth.
 A simulated design crosses $m$ subjects with $m$ items, with $r$ observations per subject × item cell and $k$-dimensional random effects on both factors, so $n = r m^2$ and $q = 2km$.
-Along $r$ ($m = 50$; $r = 1, 4, 16, 64$) only $n$ grows; along $m$ ($r = 1$; $m = 25, 50, 100, 200$) both $n$ and $q$ grow.
+Along $r$ ($m = 50$; $r = 1, 4, 16, 64$) only $n$ grows; along $m$ ($r = 1$; $m = 25, 50, 100, 200$) both $n$ and $q$ grow, with $q_2 = q/2 = km$.
+The time is therefore nearly flat along $r$, apart from differences in the number of evaluations, and the growth along $m$ is due to $q_2$ rather than $n$.
 Crosses mark singular fits, whose optimum lies on the boundary of the parameter space.
 These converge slowly, so for $k \ge 4$ the smallest design ($m = 25$, too few levels to support a $k \times k$ covariance matrix) can take longer than $m = 50$.
 
@@ -513,10 +571,10 @@ if isempty(sim)
     "No simulated model has reached τ = 1e-6 in the results so far."
 else
 sim.k = parse.(Int, getindex.(match.(r"_k(\d+)_", sim.model), 1))
-sim.ladder = ifelse.(occursin.("_r1", sim.model) .& .!occursin.("m50_r1", sim.model),
+sim.ladder = ifelse.(endswith.(sim.model, "_r1") .& .!endswith.(sim.model, "m50_r1"),
     "m grows (r = 1)", "r grows (m = 50)")
 # m = 50, r = 1 belongs to both ladders
-both = filter(r -> occursin("m50_r1", r.model), sim)
+both = filter(r -> endswith(r.model, "m50_r1"), sim)
 both.ladder .= "m grows (r = 1)"
 sim = sort!(vcat(sim, both), [:optimizer, :k, :ladder, :n])  # lines join points in row order
 sim.k = string.("k = ", sim.k)
@@ -532,14 +590,14 @@ end
 ```
 
 ```{julia}
-#| label: fig-cost-n-real
-#| fig-cap: "Estimated time to relative excess 10⁻⁶ against n, real-data models."
-realhits = filter(r -> r.tau == 1e-6 && r.family == "real", reached)
+#| label: fig-cost-q2-real
+#| fig-cap: "Estimated time to relative excess 10⁻⁶ against q₂, real-data models with at least two random-effects terms."
+realhits = filter(r -> r.tau == 1e-6 && r.family == "real" && r.q2 > 0, reached)
 if isempty(realhits)
-    "No real-data model has reached τ = 1e-6 in the results so far."
+    "No real-data model with two or more terms has reached τ = 1e-6 in the results so far."
 else
 plt = data(realhits) *
-      mapping(:n => "n", :work => "estimated seconds to τ = 1e-6";
+      mapping(:q2 => "q₂", :work => "estimated seconds to τ = 1e-6";
           color=:optimizer => optsorter => "optimizer",
           col=:gradient => renamer(false => "derivative-free", true => "gradient-based"),
           marker=:fit => "fit") *
@@ -550,16 +608,14 @@ draw(plt, scales(; Color=(; palette=:tab10), Marker=FITMARKERS);
 end
 ```
 
-The break-even between the two families is set by the ratio of the cost of a gradient evaluation to the cost of an objective evaluation, which depends on the structure of `L` rather than on $n$ alone.
+The break-even between the two families is set by the ratio of the cost of a gradient evaluation to the cost of an objective evaluation, which also depends on the structure of `L` rather than on $n$.
 
 ```{julia}
 #| label: fig-gradratio
-#| fig-cap: "Cost of one gradient evaluation relative to one objective evaluation, at the optimum."
-costs = combine(groupby(summaries, [:model, :family, :dataset, :n, :ntheta, :q]),
-    :tobj => median => :tobj, :tgrad => median => :tgrad)
-costs.ratio = costs.tgrad ./ costs.tobj
-plt = data(costs) *
-      mapping(:n => "n", :ratio => "t(gradient) / t(objective)";
+#| fig-cap: "Cost of one gradient evaluation relative to one objective evaluation, at the optimum, for models with at least two random-effects terms."
+multiterm.ratio = multiterm.tgrad ./ multiterm.tobj
+plt = data(multiterm) *
+      mapping(:q2 => "q₂", :ratio => "t(gradient) / t(objective)";
           color=:ntheta => log10 => "log₁₀ nθ", marker=:family) *
       visual(Scatter; markersize=9)
 draw(plt; axis=(; xscale=log10, yscale=log10, xticks=DECADES, yticks=DECADES),
@@ -586,7 +642,7 @@ sortable(speedup)
 
 ## The fixed cost of an LBFGS fit {#sec-overhead}
 
-The estimated times in @sec-n and @sec-speedup count only evaluations, so they leave out the fixed cost of starting the optimizer.
+The estimated times in @sec-cost and @sec-speedup count only evaluations, so they leave out the fixed cost of starting the optimizer.
 For `LD_LBFGS` that cost depends on the vector storage, the number of previous updates that NLopt allocates room for.
 NLopt's default allocates megabytes for every fit, so MixedModels.jl limits the storage to 256 updates (`LBFGS_VECTOR_STORAGE`).
 This does not affect the iteration counts and estimated times elsewhere in this document; only a measured `time` of an `LD_LBFGS` run from before the change includes the overhead.
