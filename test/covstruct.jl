@@ -4,6 +4,8 @@ using MixedModels
 using Random
 using StableRNGs
 using StatsModels
+using StatsModels: isnested
+using Suppressor
 using Test
 
 using MixedModels: Autoregressive, CompoundSymmetry, HetAR1, HomAR1, ScaledIdentity
@@ -357,6 +359,105 @@ end
             @test 4 ≤ maximum(ζ) < 6
         end
     end
+end
+
+@testset "isnested with structured terms" begin
+    rng = StableRNG(1)
+    d = (;
+        g=repeat(string.('a':'j'); inner=16),
+        t=repeat(["t1", "t2", "t3", "t4"]; outer=40),
+        x=randn(rng, 160),
+        y=randn(rng, 160),
+    )
+    d = merge(d, (;
+        A=[t in ("t1", "t3") ? "a1" : "a2" for t in d.t],
+        B=[t in ("t1", "t2") ? "b1" : "b2" for t in d.t],
+    ))
+    lmm(f; kwargs...) = LMM(f, d; kwargs...)
+    int = lmm(@formula(y ~ 1 + (1 | g)))
+    slope = lmm(@formula(y ~ 1 + (0 + x | g)))
+    un = lmm(@formula(y ~ 1 + (0 + t | g)))
+    zc = lmm(@formula(y ~ 1 + zerocorr(0 + t | g)))
+    hd = lmm(@formula(y ~ 1 + homdiag(0 + t | g)))
+    hcs = lmm(@formula(y ~ 1 + homcs(0 + t | g)))
+    hetcs = lmm(@formula(y ~ 1 + cs(0 + t | g)))
+    har = lmm(@formula(y ~ 1 + homar1(0 + t | g)))
+    ar = lmm(@formula(y ~ 1 + ar1(0 + t | g)))
+    htp = lmm(@formula(y ~ 1 + homtoep(0 + t | g)))
+    tp = lmm(@formula(y ~ 1 + toep(0 + t | g)))
+    kr = lmm(@formula(y ~ 1 + kronhomcs(0 + A & B | g)))
+    r1 = lmm(@formula(y ~ 1 + rr(0 + t | g, 1)))
+    r2 = lmm(@formula(y ~ 1 + rr(0 + t | g, 2)))
+    un2 = lmm(@formula(y ~ 1 + (1 + x | g)))
+    cs2 = lmm(@formula(y ~ 1 + cs(1 + x | g)))
+
+    nested = Dict(
+        int => [int, un, hcs, hetcs, har, ar, htp, tp, kr, r1, r2, un2, cs2],
+        slope => [slope, un2, cs2],
+        un => [un],
+        zc => [zc, un, hetcs, ar, tp],
+        hd => [hd, zc, un, hcs, hetcs, har, ar, htp, tp, kr],
+        hcs => [hcs, hetcs, htp, tp, un],
+        hetcs => [hetcs, tp, un],
+        har => [har, ar, htp, tp, un],
+        ar => [ar, tp, un],
+        htp => [htp, tp, un],
+        tp => [tp, un],
+        kr => [kr, un],
+        r1 => [r1, r2, un],
+        r2 => [r2, un],
+        # with two random effects, there is only one correlation
+        un2 => [un2, cs2],
+        cs2 => [un2, cs2],
+    )
+    for (m1, outer) in nested, m2 in keys(nested)
+        expected = any(m -> m === m2, outer)
+        @test @suppress(isnested(m1, m2)) == expected
+        @test @suppress(isnestedcov(StableRNG(42), m1, m2)) == expected
+    end
+
+    # more than one term for a grouping factor
+    split = lmm(
+        @formula(y ~ 1 + (1 | g) + ar1(0 + fulldummy(t) | g)); amalgamate=false
+    )
+    splitcs = lmm(
+        @formula(y ~ 1 + (0 + x | g) + cs(0 + fulldummy(t) | g)); amalgamate=false
+    )
+    for f in (isnested, isnestedcov)
+        for m1 in (int, har, ar, split)
+            @test @test_logs f(m1, split)
+        end
+        @test @test_logs f(hetcs, splitcs)
+        @test @test_logs f(slope, splitcs)
+        @test @suppress !f(split, ar)
+        @test @suppress !f(un, splitcs)
+        @test @suppress !f(un2, splitcs)
+    end
+
+    # the types of the structures are only sufficient if the columns are the same
+    approximate = (:warn, r"may not be nested.*isnestedcov")
+    recoded = lmm(@formula(y ~ 1 + cs(1 + t | g)))
+    homcsx = lmm(@formula(y ~ 1 + homcs(1 + x | g)))
+    for (m1, m2) in ((recoded, hetcs), (slope, homcsx))
+        @test @test_logs approximate isnested(m1, m2)
+        @test @suppress !isnestedcov(m1, m2)
+    end
+    # nested, but the intercept is not one of the columns
+    @test @test_logs approximate isnested(int, hcs)
+    @test @test_logs isnestedcov(int, hcs)
+    # no warning
+    @test @test_logs isnested(hcs, hetcs)
+    @test @test_logs isnested(slope, cs2)
+    @test @test_logs isnested(recoded, un)
+
+    # the default is the global random number generator
+    @test_throws ArgumentError isnestedcov(hcs, hetcs; nsamples=0)
+    @test isnestedcov(hcs, hetcs; nsamples=1)
+    state = copy(Random.default_rng())
+    isnestedcov(StableRNG(1), hcs, hetcs)
+    @test state == Random.default_rng()
+    isnestedcov(hcs, hetcs)
+    @test state != Random.default_rng()
 end
 
 @testset "new data keep the covariance structure" begin

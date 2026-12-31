@@ -72,6 +72,7 @@ fitted!
 fixef
 fixefnames
 glmm
+isnestedcov
 likelihoodratiotest # not exported
 lmm
 parametricbootstrap

@@ -449,7 +449,9 @@ The structures are nested: `homdiag` is a special case of both `zerocorr` and `h
 Likewise, `homdiag` is a special case of `homar1` (at $\rho = 0$), `homar1` of `ar1`, and `zerocorr` and `ar1` are special cases of the unstructured covariance matrix.
 `homar1` and `homcs` are special cases of `homtoep`, `ar1` and `cs` of `toep`, `homtoep` of `toep`, and `toep` of the unstructured covariance matrix.
 `homdiag` is a special case of `kronhomcs` (at $\alpha_A = \alpha_B = \pi/4$), and `kronhomcs` of the unstructured covariance matrix; `kronhomcs` and `homcs` are not nested.
-Nested models can be compared with likelihood-ratio tests:
+Nested models can be compared with likelihood-ratio tests, which use these rules to check that the models are nested.
+If the columns of the random-effects terms differ, e.g. for different codings, then there is a warning that the models may not be nested.
+[`isnestedcov`](@ref) is a stricter check that compares the covariance structures numerically.
 ```@example CovStruct
 lrtest(fm_hd, fm_hcs, fm_cs, fm_un)
 ```

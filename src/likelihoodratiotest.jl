@@ -217,8 +217,51 @@ For the random effects, both the columns of the model matrices and the correlati
 For example, a model with `(1 + x | g)` is not nested in a model with `zerocorr(1 + x | g)`.
 If the random-effects model matrix of `m2` is rank deficient, e.g. because of `fulldummy`, and some correlations are fixed at zero,
 then some models that are not nested may be accepted. A warning is issued in this case.
+
+Constrained covariance structures such as [`cs`](@ref) are compared by their type.
+For example, a model with `homcs(0 + x | g)` is nested in a model with `cs(0 + x | g)`, but not vice versa.
+This does not consider how the columns of the random-effects model matrices are related.
+If they differ, then some models that are not nested may be accepted, with a warning.
+See [`isnestedcov`](@ref) for a stricter check.
 """
 function StatsModels.isnested(m1::MixedModel, m2::MixedModel; atol::Real=0.0)
+    return _isnestedmodel(_isnestedcov, m1, m2)
+end
+
+"""
+    isnestedcov([rng::AbstractRNG,] m1::MixedModel, m2::MixedModel; nsamples::Integer=40)
+
+Indicate whether model `m1` is nested in model `m2`, comparing the random-effects covariance structures numerically.
+
+This performs the same checks as [`isnested`](@ref), except for the covariance structures.
+Instead of comparing their types, it draws `nsamples` random values of the covariance parameters of `m1` and
+tests whether `m2` can represent each of the resulting covariance matrices.
+This considers how the columns of the random-effects model matrices are related, e.g. for different contrasts.
+
+The default random number generator is `Random.GLOBAL_RNG`.
+
+A result of `true` is not a proof, but covariance structures that are not nested are unlikely to be accepted.
+Some nested models may be rejected:
+
+- if the random-effects model matrix of `m2` for a grouping factor is rank deficient, because only one of the equivalent
+  representations of the random effects of `m1` is tested; or
+- if `m2` has a [`toep`](@ref) or [`homtoep`](@ref) term and `m1` has only some of its random effects, with gaps between them.
+"""
+function isnestedcov(
+    rng::AbstractRNG, m1::MixedModel, m2::MixedModel; nsamples::Integer=40
+)
+    nsamples > 0 || throw(ArgumentError("nsamples must be positive, got $nsamples"))
+    return _isnestedmodel(m1, m2) do re1, re2
+        return _samplenestedcov(rng, re1, re2, nsamples)
+    end
+end
+
+function isnestedcov(m1::MixedModel, m2::MixedModel; kwargs...)
+    return isnestedcov(Random.GLOBAL_RNG, m1, m2; kwargs...)
+end
+
+# `covnested(re1, re2)` compares the covariance structures of the terms for a grouping factor
+function _isnestedmodel(covnested, m1::MixedModel, m2::MixedModel)
     try
         _iscomparable(m1, m2)
     catch e
@@ -248,19 +291,18 @@ function StatsModels.isnested(m1::MixedModel, m2::MixedModel; atol::Real=0.0)
     end
     # check that every intercept/slope for a grouping var occurs in the
     # same grouping
-    # amalgamate so that there is only one term per grouping variable, which is
-    # already the case unless the model was constructed with amalgamate=false
+    # there can be more than one term per grouping variable if the model was
+    # constructed with amalgamate=false
     # note that this will fail if a grouping variable was renamed
-    re1 = Dict(fname(re) => re for re in amalgamate(m1.reterms))
-    re2 = Dict(fname(re) => re for re in amalgamate(m2.reterms))
-
-    for key in keys(re1)
+    for key in unique(grpng1)
+        re1 = filter(re -> fname(re) == key, m1.reterms)
+        re2 = filter(re -> fname(re) == key, m2.reterms)
         # note that re.z is actually the transpose of what we want
-        if !_isnested(re1[key].z', re2[key].z')
+        if !_isnested(_stackedz(re1)', _stackedz(re2)')
             @error "Random effects are not nested."
             return false
         end
-        if !_isnestedcov(re1[key], re2[key])
+        if !covnested(re1, re2)
             @error "Random-effects covariance structures are not nested."
             return false
         end
@@ -501,4 +543,283 @@ end
 
 function _unitcols(z::AbstractMatrix)
     return stack(col -> iszero(col) ? col : normalize(col), eachcol(z))
+end
+
+_stackedz(reterms) = reduce(vcat, [re.z for re in reterms])
+
+# whether the covariance matrix is only restricted by elements fixed at zero; an `rr` term
+# also restricts the rank, and the columns of λ that it drops have no free diagonal element
+_islinearcov(A::ReMat) = A.covstruct isa Unstructured && all(diag(indmat(A)))
+
+# whether the standard deviations of the random effects are constrained to be equal
+_ishomogeneous(::CovarianceStructure) = false
+_ishomogeneous(::Union{ScaledIdentity,HomCS,HomAR1,HomToep,KroneckerHomCS}) = true
+
+_corrtype(re::ReMat) = _corrtype(re.covstruct, re)
+_corrtype(::Unstructured, re::ReMat) = isdiag(_covpattern(re)) ? :none : :unstructured
+_corrtype(::ScaledIdentity, ::ReMat) = :none
+_corrtype(::CompoundSymmetry, ::ReMat) = :cs
+_corrtype(::Autoregressive, ::ReMat) = :ar1
+_corrtype(::Toeplitz, ::ReMat) = :toep
+_corrtype(::KroneckerHomCS, ::ReMat) = :kron
+
+"""
+    _isnestedcov(As::Vector{<:AbstractReMat}, Bs::Vector{<:AbstractReMat})
+
+Test whether the covariance structure of the terms `As` is nested within that of the terms `Bs`.
+
+All terms must have the same grouping factor, and there is more than one only for models
+constructed with `amalgamate=false`.
+
+If `Bs` contains structured or reduced-rank terms, then the types of the structures are compared,
+see [`_isnestedterm`](@ref), and each term in `As` must be nested in a different term in `Bs`.
+There is a warning if the result may be a false positive because the columns differ.
+"""
+function _isnestedcov(
+    As::Vector{<:AbstractReMat{T}}, Bs::Vector{<:AbstractReMat{T}}
+) where {T}
+    if all(_islinearcov, Bs)
+        # the sum of covariance matrices in a linear space is also in that space
+        B = only(amalgamate(Bs))
+        return all(A -> _isnestedcov(A, B), As)
+    end
+    # terms without constraints can also be nested in a single term together
+    linear = filter(_islinearcov, As)
+    combined = if length(linear) > 1
+        AbstractReMat{T}[amalgamate(linear); filter(!_islinearcov, As)]
+    else
+        As
+    end
+    _matchterms(As, Bs) || _matchterms(combined, Bs) || return false
+    if !all(A -> any(B -> _isexactrule(A, B), Bs), As)
+        @warn "The random-effects terms have different columns, so the comparison of their " *
+            "covariance structures is approximate and the models may not be nested. " *
+            "See `isnestedcov` for a stricter check."
+    end
+    return true
+end
+
+# whether each of the terms As is nested in a different one of the terms Bs
+function _matchterms(As, Bs)
+    isempty(As) && return true
+    A, rest = Iterators.peel(As)
+    return any(eachindex(Bs)) do i
+        return _isnestedterm(A, Bs[i]) &&
+               _matchterms(collect(rest), Bs[setdiff(eachindex(Bs), i)])
+    end
+end
+
+"""
+    _isnestedterm(A::ReMat, B::ReMat)
+
+Test whether the covariance structure of `A` is nested within that of `B` based on their types.
+
+This is exact for terms with the same columns. Otherwise, only the column span is considered.
+"""
+function _isnestedterm(A::ReMat, B::ReMat)
+    _isnested(A.z', B.z') || return false
+    _islinearcov(B) && return _isnestedcov(A, B)
+    # a `homdiag` term with more than one random effect is never equivalent to a scalar term
+    isone(vsize(A)) && return !(B.covstruct isa ScaledIdentity)
+    B.covstruct isa Unstructured && return _isnestedrank(A, B)
+    _ishomogeneous(B.covstruct) && !_ishomogeneous(A.covstruct) && return false
+    a, b = _corrtype(A), _corrtype(B)
+    a == :none && return true
+    if a == b
+        # the numbers of levels of the factors can differ
+        return a != :kron || A.covstruct.n₁ == B.covstruct.n₁
+    end
+    # two random effects have only one correlation
+    vsize(A) == 2 && return b ∉ (:none, :kron)
+    return b == :toep && a in (:cs, :ar1)
+end
+
+# `B` has a reduced-rank block: the rank of each block of `A` can be at most that of `B`
+function _isnestedrank(A::ReMat, B::ReMat)
+    indA, indB = indmat(A), indmat(B)
+    ncols(ind) = count(any, eachcol(ind))
+    size(indA) == size(indB) || return ncols(indA) ≤ ncols(indB)
+    patB = _covpattern(B)
+    all(_covpattern(A) .≤ patB) || return false
+    return all(unique(eachcol(patB))) do block
+        return ncols(view(indA, block, :)) ≤ ncols(view(indB, block, :))
+    end
+end
+
+# whether the result of `_isnestedterm` cannot be a false positive
+function _isexactrule(A::ReMat, B::ReMat)
+    A.z == B.z && return true
+    # only the rank is constrained
+    B.covstruct isa Unstructured && all(_covpattern(B)) && return true
+    _islinearcov(B) && return true
+    # standard deviations and correlations of zero for the other random effects
+    return !_ishomogeneous(B.covstruct) && _corrtype(A) == :none &&
+           all(in(eachrow(B.z)), eachrow(A.z))
+end
+
+"""
+    _samplenestedcov(
+        rng::AbstractRNG, As::Vector{<:AbstractReMat}, Bs::Vector{<:AbstractReMat},
+        nsamples::Integer; tol=1e-6,
+    )
+
+Test numerically whether the covariance structure of `As` is nested within that of `Bs`.
+
+The random effects of `As` are expressed as linear combinations, `C`, of those of `Bs`.
+`As` is nested if `C * Σ * C'` is allowed by `Bs` for each covariance matrix `Σ` allowed by `As`.
+This is tested for `nsamples` random `Σ`, some of which have correlation parameters on their bounds.
+
+!!! note
+    If the model matrix of `Bs` is rank deficient, then `C` is not unique and only one choice is
+    tested, so some nested structures may be rejected.
+"""
+function _samplenestedcov(
+    rng::AbstractRNG, As::Vector{<:AbstractReMat{T}}, Bs::Vector{<:AbstractReMat{T}},
+    nsamples::Integer; tol=1e-6,
+) where {T}
+    zB = _stackedz(Bs)
+    C = _colcoefs(_stackedz(As), zB)
+    scale = map(norm, eachrow(zB))
+    return all(1:nsamples) do i
+        # every other sample has no parameters on the bounds, where the rank can be lower
+        Σ = C * _randcov(rng, As, iseven(i)) * C'
+        return _allowscov(Bs, Σ, scale, tol)
+    end
+end
+
+# coefficients that express the rows of zA as linear combinations of those of zB
+function _colcoefs(zA::AbstractMatrix{T}, zB::AbstractMatrix{T}) where {T}
+    C = zeros(T, size(zB, 1), size(zA, 1))
+    normB = map(norm, eachrow(zB))
+    local fact = nothing
+    for (j, a) in enumerate(eachrow(zA))
+        # prefer the identical column, because the coefficients are not unique if zB is rank deficient
+        i = findfirst(==(a), eachrow(zB))
+        if isnothing(i)
+            isnothing(fact) && (fact = pivoted_qr(zB'))
+            c = view(C, :, j)
+            copyto!(c, fact \ Vector(a))
+            c[abs.(c) .* normB .≤ 1e-8 * norm(a)] .= zero(T)
+        else
+            C[i, j] = one(T)
+        end
+    end
+    return C
+end
+
+# block-diagonal covariance matrix of the terms, relative to σ², for random parameter values
+function _randcov(
+    rng::AbstractRNG, reterms::Vector{<:AbstractReMat{T}}, bounds::Bool
+) where {T}
+    k = sum(vsize, reterms)
+    Σ = zeros(T, k, k)
+    offset = 0
+    for re in reterms
+        θ = map(lowerbd(re), upperbd(re)) do lb, ub
+            isfinite(lb) || return randn(rng, T)
+            u = bounds ? rand(rng, T) : T(0.5)
+            # no standard deviations of zero, which would hide the correlations
+            !iszero(lb) && u < 0.25 && return lb
+            isfinite(ub) || return lb + rand(rng, T)
+            u > 0.75 && return ub
+            return lb + (ub - lb) * rand(rng, T)
+        end
+        λ = copy(re.λ)
+        _bootstrap_setθ!(λ, re.inds, re.covstruct, θ, 0)
+        rng_re = offset .+ (1:vsize(re))
+        Σ[rng_re, rng_re] = λ * λ'
+        offset += vsize(re)
+    end
+    return Σ
+end
+
+# whether Σ is a covariance matrix allowed by the terms, up to rounding errors relative to
+# the contributions of the random effects to the variance of the response
+function _allowscov(reterms::Vector{<:AbstractReMat}, Σ::Matrix, scale, tol)
+    s = [sqrt(max(Σ[i, i], 0)) for i in axes(Σ, 1)]
+    contrib = s .* scale
+    s[contrib .≤ tol * maximum(contrib)] .= 0     # these random effects are zero
+    R = [iszero(s[i] * s[j]) ? zero(eltype(Σ)) : Σ[i, j] / (s[i] * s[j])
+         for i in axes(Σ, 1), j in axes(Σ, 2)]
+    offset = 0
+    for re in reterms
+        idx = offset .+ (1:vsize(re))
+        rest = (last(idx) + 1):size(R, 1)
+        all(r -> abs(r) ≤ tol, view(R, idx, rest)) || return false
+        _allowscov(re.covstruct, re, s[idx], R[idx, idx], tol) || return false
+        offset += vsize(re)
+    end
+    return true
+end
+
+_allconst(x, tol) = all(v -> isapprox(v, first(x); rtol=tol), x)
+
+# The methods below check the standard deviations, `s`, and the correlations, `R`, of the random
+# effects of one term. The correlations of a random effect with s[i] = 0 are arbitrary.
+# The bounds of the correlations need no check when all s[i] > 0, because `R` is
+# positive semidefinite.
+function _allowscov(::Unstructured, re::ReMat, s, R, tol)
+    ind = indmat(re)
+    pat = _covpattern(re)
+    all(pat[i, j] || abs(R[i, j]) ≤ tol for i in axes(R, 1), j in axes(R, 2)) || return false
+    # the rank of each diagonal block is at most the number of free columns of λ
+    return all(unique(eachcol(pat))) do block
+        idx = findall(block)
+        k = count(any, eachcol(view(ind, idx, idx)))
+        return k == length(idx) || rank(R[idx, idx]; atol=tol) ≤ k
+    end
+end
+
+function _allowscov(::ScaledIdentity, ::ReMat, s, R, tol)
+    return _allconst(s, tol) &&
+           all(abs(R[i, j]) ≤ tol for j in axes(R, 2) for i in 1:(j - 1))
+end
+
+function _allowscov(::CompoundSymmetry{<:Any,Het}, ::ReMat, s, R, tol) where {Het}
+    Het || _allconst(s, tol) || return false
+    idx = findall(!iszero, s)
+    length(idx) ≤ 1 && return true
+    ρ = R[idx[1], idx[2]]
+    # the bound for all the random effects is stricter than that for those with s[i] > 0
+    ρ ≥ -inv(length(s) - 1) - tol || return false
+    return all(abs(R[i, j] - ρ) ≤ tol for j in idx for i in idx if i < j)
+end
+
+function _allowscov(::Autoregressive{<:Any,Het}, ::ReMat, s, R, tol) where {Het}
+    Het || _allconst(s, tol) || return false
+    idx = findall(!iszero, s)
+    length(idx) ≤ 1 && return true
+    lag, k = findmin(diff(idx))
+    ρ = abs(R[idx[k], idx[k + 1]])^inv(lag)
+    return any((ρ, -ρ)) do r
+        return all(abs(R[i, j] - r^(j - i)) ≤ tol for j in idx for i in idx if i < j)
+    end
+end
+
+function _allowscov(::Toeplitz{<:Any,Het}, ::ReMat, s, R, tol) where {Het}
+    Het || _allconst(s, tol) || return false
+    idx = findall(!iszero, s)
+    length(idx) ≤ 1 && return true
+    # Correlations for consecutive random effects can always be extended to the others.
+    # This is not checked for gaps between them, except for uncorrelated random effects.
+    if last(idx) - first(idx) ≥ length(idx)
+        return all(abs(R[i, j]) ≤ tol for j in idx for i in idx if i < j)
+    end
+    i₁ = first(idx)
+    return all(abs(R[i, j] - R[i₁, i₁ + j - i]) ≤ tol for j in idx for i in idx if i < j)
+end
+
+function _allowscov(cs::KroneckerHomCS, ::ReMat, s, R, tol)
+    _allconst(s, tol) || return false
+    iszero(first(s)) && return true
+    (; n₁, n₂) = cs
+    ρ₁, ρ₂ = R[1, 2], R[1, n₁ + 1]
+    return all(CartesianIndices((n₁, n₂))) do a
+        i = a[1] + (a[2] - 1) * n₁
+        return all(CartesianIndices((n₁, n₂))) do b
+            j = b[1] + (b[2] - 1) * n₁
+            ρ = (a[1] == b[1] ? 1 : ρ₁) * (a[2] == b[2] ? 1 : ρ₂)
+            return abs(R[i, j] - ρ) ≤ tol
+        end
+    end
 end

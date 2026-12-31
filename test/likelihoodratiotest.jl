@@ -102,6 +102,7 @@ include("modelcache.jl")
         ]
         for (m1, m2) in nested
             @test isnested(m1, m2)
+            @test isnestedcov(m1, m2)
         end
         notnested = [
             corr => zc, corr => split, corr => zc3, block => zc3,
@@ -111,6 +112,7 @@ include("modelcache.jl")
         ]
         for (m1, m2) in notnested
             @test @suppress !isnested(m1, m2)
+            @test @suppress !isnestedcov(m1, m2)
         end
 
         # rank-deficient random effects
@@ -127,6 +129,8 @@ include("modelcache.jl")
         corr2 = LinearMixedModel(@formula(rt_trunc ~ 1 + (1 + spkr | subj)), kb07)
         @test_broken @suppress !isnested(corr2, fd)
         @test_logs fdwarning isnested(corr2, fd)
+        @test isnestedcov(int, fd)
+        @test @suppress !isnestedcov(corr2, fd)
 
         # more parameters, but not nested
         m1 = fit!(corr; progress=false)
