@@ -15,7 +15,11 @@ function profilevc(m::LinearMixedModel{T}, val::T, rowj::AbstractVector{T}) wher
     function obj(x, g=T[])
         isempty(g) || throw(ArgumentError("g must be empty"))
         setθ!(m, x)                     # rowj is a view of a row of λ
-        optsum.sigma = val / norm(rowj)
+        σ = optsum.sigma = val / norm(rowj)
+        # A row of zeros is incompatible with a non-zero variance component and gives an
+        # infinite σ. Non-finite values derail the optimizers, so treat this in the same way
+        # as a failed factorization.
+        isfinite(σ) || return optsum.finitial
         return _profileobjective!(m, x)
     end
 
@@ -116,6 +120,7 @@ function profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T
             optsum.sigma = nothing            # re-initialize the model
             objective!(m, θ̂)
             copyto!(initial, θ̂)              # start each component from the estimates
+            σ̂ = σstart = m.σ
             ind += 1
             sym = vcnms[ind]
             gpsym = getproperty(sym)          # extractor function
@@ -125,9 +130,27 @@ function profileσs!(val::NamedTuple, tc::TableColumns{T}; threshold=4) where {T
             xtrms = extrema(gpsym, val.tbl)
             lub = log(last(xtrms))
             llb = log(max(first(xtrms), T(0.01) * last(xtrms)))
-            # add the profile at x to tbl, starting the optimization from initial
+            row = _vczeroθ(m, ti, k)
+            # for an unstructured λ, this is the last nonzero element of the row
+            start = t.covstruct isa Unstructured ? row[end:end] : row
+            # Add the profile at x to tbl, starting the optimization from initial. For an
+            # estimate of zero, the kth row of λ is first set to give the same σ at x as at the
+            # previous point: σ would be infinite for a row of zeros, and very small elements
+            # of θ are otherwise hard for the optimizer to adjust.
             function vcpoint!(x)
+                if iszero(estimate)
+                    setθ!(m, initial)
+                    nrm = norm(r)      # r is a view of the kth row of λ
+                    if iszero(nrm)     # start from the estimated σ
+                        initial[start] .= one(T)
+                        setθ!(m, initial)
+                        initial[start] .*= x / (σ̂ * norm(r))
+                    else
+                        initial[row] .*= x / (σstart * nrm)
+                    end
+                end
                 obj, xmin = profilevc(m, x, r)
+                σstart = m.σ
                 copyto!(initial, xmin)
                 zeta = _ζ(obj, fmin, x < estimate, sym, x)
                 push!(tbl, merge(pnm, mkrow!(tc, m, zeta)))

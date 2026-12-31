@@ -337,6 +337,48 @@ end
     @test lowerbd(m)[3] ≤ lower < θ3
 end
 
+@testset "profile of a variance component estimated as zero" begin
+    sl = dataset(:sleepstudy)
+    days = sl.days .- 4.5
+    for (f, seed) in (
+        (@formula(y ~ 1 + homdiag(1 + days | subj)), 1),
+        (@formula(y ~ 1 + homcs(1 + days | subj)), 6),
+        (@formula(y ~ 1 + cs(1 + days | subj)), 6),
+        (@formula(y ~ 1 + rr(1 + days | subj, 1)), 6),
+    )
+        y = randn(StableRNG(seed), length(days))
+        m = fit(LMM, f, (; y, days, sl.subj); progress=false)
+        @test all(iszero, only(m.σs))
+        pr = profile(m)
+        for p in (:σ1, :σ2)
+            ζ = pr.tbl.ζ[pr.tbl.p .== p]
+            @test all(isfinite, ζ)
+            # without rescaled initial values, the fits do not converge and give a huge ζ
+            @test 4 ≤ maximum(ζ) < 6
+        end
+    end
+end
+
+@testset "new data keep the covariance structure" begin
+    sl = dataset(:sleepstudy)
+    for f in (
+        @formula(reaction ~ 1 + days + homdiag(1 + days | subj)),
+        @formula(reaction ~ 1 + days + homcs(1 + days | subj)),
+        @formula(reaction ~ 1 + days + cs(1 + days | subj)),
+        @formula(reaction ~ 1 + days + ar1(1 + days | subj)),
+        @formula(reaction ~ 1 + days + toep(1 + days | subj)),
+        @formula(reaction ~ 1 + days + rr(1 + days | subj, 1)),
+    )
+        m = fit(LMM, f, sl; progress=false)
+        @test predict(m, sl) ≈ fitted(m)
+        @test length(simulate(StableRNG(1), m, sl)) == nobs(m)
+        fnew, contrasts = MixedModels._abstractify_grouping(m.formula)
+        mnew = LMM(fnew, sl; contrasts)
+        @test typeof(only(mnew.reterms).covstruct) == typeof(only(m.reterms).covstruct)
+        @test only(setθ!(mnew, m.θ).reterms).λ ≈ only(m.reterms).λ
+    end
+end
+
 @testset "saturated profile points are left out of the splines" begin
     using MixedModels: _monotonespline_length
     # ζ saturating at 3 while θ grows geometrically

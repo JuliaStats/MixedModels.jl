@@ -435,7 +435,8 @@ function StatsAPI.coeftable(
 end
 
 """
-    condVar(m::LinearMixedModel)
+    condVar(m::MixedModel)
+    condVar(m::MixedModel, fname)
 
 Return the conditional variances matrices of the random effects.
 
@@ -450,20 +451,41 @@ This function returns an array of `k` three dimensional arrays,
 where the `i`th array is of size `vᵢ × vᵢ × ℓᵢ`.  These are the
 diagonal blocks from the conditional variance-covariance matrix,
 
-    s² Λ(Λ'Z'ZΛ + I)⁻¹Λ'
+    s² Λ(Λ'Z'WZΛ + I)⁻¹Λ'
+
+where `s` is `dispersion(m)` and `W` is the diagonal matrix of weights.
+If `fname`, the name of a grouping factor as a `Symbol`, is given, then only the array for
+the corresponding term is returned.
+For models constructed with `amalgamate=false`, the second and later terms for a grouping
+factor are named as in [`raneftables`](@ref), e.g. `Symbol("subj.2")`.
+
+For a `GeneralizedLinearMixedModel`, `W` contains the working weights at the conditional
+modes, and `s` is 1 for distribution families without a dispersion parameter, e.g.
+`Bernoulli`, `Binomial` and `Poisson`.  The conditional distribution of the random effects
+is not Gaussian in this case and the result is the covariance of its Gaussian (Laplace)
+approximation at the conditional modes.
+
+!!! note
+    The conditional variances are evaluated at the parameter estimates and do not take
+    the uncertainty in these estimates into account.
 """
-function condVar(m::LinearMixedModel{T}) where {T}
-    return [condVar(m, fnm) for fnm in fnames(m)]
+function condVar(m::MixedModel{T}) where {T}
+    return [_condVar(m, blk) for blk in eachindex(m.reterms)]
 end
 
-function condVar(m::LinearMixedModel{T}, fname) where {T}
-    blk = findfirst(isequal(fname), fnames(m))
+function condVar(m::MixedModel{T}, fname) where {T}
+    blk = findfirst(isequal(fname), _unique_fnames(m))
     if isnothing(blk)
         throw(ArgumentError("fname = $fname is not the name of a grouping factor"))
     end
+    return _condVar(m, blk)
+end
+
+# conditional variances for the term `m.reterms[blk]`
+function _condVar(m::MixedModel{T}, blk::Integer) where {T}
     L = m.L
     k = length(m.reterms)
-    λt = Array(m.λ[blk]') .* sdest(m)
+    λt = Array(m.λ[blk]') .* dispersion(m)
     vsz = size(λt, 2)
     ℓ = length(m.reterms[blk].levels)
     val = Array{T}(undef, (vsz, vsz, ℓ))
@@ -548,7 +570,7 @@ function _cvtbl(arr::Array{T,3}, trm) where {T}
 end
 
 """
-    condVartables(m::LinearMixedModel)
+    condVartables(m::MixedModel)
 
 Return the conditional covariance matrices of the random effects as a `NamedTuple` of columntables
 """
@@ -1302,7 +1324,7 @@ function rectify!(λ::Diagonal)
 end
 
 """
-    rePCA(m::LinearMixedModel; corr::Bool=true)
+    rePCA(m::MixedModel; corr::Bool=true)
 
 Return a named tuple of the normalized cumulative variance of a principal components
 analysis of the random effects covariance matrices or correlation
@@ -1318,7 +1340,7 @@ function rePCA(m::LinearMixedModel; corr::Bool=true)
 end
 
 """
-    PCA(m::LinearMixedModel; corr::Bool=true)
+    PCA(m::MixedModel; corr::Bool=true)
 
 Return a named tuple of the principal components analysis of the random effects
 covariance matrices or correlation matrices when `corr` is `true`.
