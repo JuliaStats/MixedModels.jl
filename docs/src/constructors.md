@@ -390,6 +390,14 @@ vcov(fm2)
 vcov(gm1)
 ```
 
+Its inverse, the information matrix of the fixed-effects coefficients, is returned by
+```@docs
+informationmatrix
+```
+```@example Constructors
+informationmatrix(fm2)
+```
+
 The standard errors are the square roots of the diagonal elements of the estimated variance-covariance matrix of the fixed-effects coefficient estimators.
 ```@docs
 stderror

@@ -1,3 +1,8 @@
+MixedModels v5.17.0 Release Notes
+================================
+- New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.
+  For a `LinearMixedModel`, the expected and observed information of the fixed effects are the same; for a `GeneralizedLinearMixedModel`, `expected=false` throws an `ArgumentError`.[#981]
+
 MixedModels v5.16.1 Release Notes
 ================================
 - `==` and `isapprox` for a `MixedModelFitCollection` no longer throw a `TypeError` for the bootstrap replicates of a `GeneralizedLinearMixedModel` without a dispersion parameter, e.g. with a `Bernoulli`, `Binomial` or `Poisson` response.
@@ -1098,6 +1103,7 @@ Package dependencies
 [#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
 [#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
 [#980]: https://github.com/JuliaStats/MixedModels.jl/issues/980
+[#981]: https://github.com/JuliaStats/MixedModels.jl/issues/981
 [#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
 [#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
 [#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
