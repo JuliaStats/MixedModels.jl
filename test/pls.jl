@@ -447,6 +447,41 @@ end
     @test objective(updateL!(setθ!(mv1, θv))) ≈ objective(updateL!(setθ!(mv0, θv)))
 end
 
+@testset "profile keeps the level and term order" begin
+    rng = StableRNG(9)
+    n = 600
+    g = string.("g", rand(rng, 1:60, n))
+    h = string.("h", min.(rand(rng, 1:15, n), rand(rng, 1:15, n)))   # unequal frequencies
+    x = randn(rng, n)
+    bg = Dict(unique(g) .=> randn(rng, 60))
+    bh = Dict(unique(h) .=> 2 .* randn(rng, 15))
+    y = x .+ getindex.(Ref(bg), g) .+ getindex.(Ref(bh), h) .+ randn(rng, n)
+    data = (; y, x, g, h)
+
+    # FeProfile shares refs and levels with the original model and must not reorder them
+    m = fit(MixedModel, @formula(y ~ 1 + x + (1 | g) + (1 | h)), data;
+        sortlevels=false, progress=false)
+    ŷ = fitted(m)
+    refs = [copy(rt.refs) for rt in m.reterms]
+    levels = [copy(rt.levels) for rt in m.reterms]
+    profile(m)
+    @test [rt.refs for rt in m.reterms] == refs
+    @test [rt.levels for rt in m.reterms] == levels
+    @test fitted(m) ≈ ŷ
+    @test predict(m, data) ≈ ŷ
+
+    # The reduced model must have the same terms, and hence order of θ, as the original.
+    # Amalgamating the terms for k (2 × 40 random effects) would move them before g (60).
+    k = string.("k", rand(rng, 1:40, n))
+    bk = Dict(unique(k) .=> 3 .* randn(rng, 40))
+    data = (; y=y .+ getindex.(Ref(bk), k), x, g, k)
+    m = fit(MixedModel, @formula(y ~ 1 + x + (1 | g) + (1 | k) + (0 + x | k)), data;
+        amalgamate=false, progress=false)
+    pr = MixedModels.FeProfile(m, MixedModels.TableColumns(m), 2)
+    @test fnames(pr.m) == fnames(m)
+    @test pr.m.θ ≈ m.θ atol = 1.e-3
+end
+
 @testset "sortlevels" begin
     insteval = dataset(:insteval)
     form = @formula(y ~ 1 + service + (1 | s) + (1 | d))
@@ -613,6 +648,14 @@ end
         @test fmnc.rePCA.subj ≈ [0.5, 1.0]
         @test any(Ref(fmnc.PCA.subj.loadings) .≈ (I(2), I(2)[:, [2, 1]]))
         @test show(IOBuffer(), MixedModels.PCA(fmnc)) === nothing
+        # `variances` does not depend on `stddevs`, see #965
+        for stddevs in (true, false), variances in (true, false)
+            str = sprint(only(fmnc.PCA)) do io, pca
+                return show(io, MIME("text/plain"), pca; stddevs, variances)
+            end
+            @test occursin("Standard deviations:", str) == stddevs
+            @test occursin("\nVariances:", str) == variances
+        end
     end
 
     @test deviance(fmnc) ≈ 1752.003255140962 atol = 0.001
@@ -688,6 +731,35 @@ end
     # amalgamate should set these to -0.0 to indicate structural zeros
     @test all(ρs_intercept .=== -0.0)
 
+    # see #963
+    @testset "zerocorr with a single column" begin
+        slp = dataset(:sleepstudy)
+        for (f, fzc) in (
+            (
+                @formula(reaction ~ 1 + days + (0 + days | subj)),
+                @formula(reaction ~ 1 + days + zerocorr(0 + days | subj)),
+            ),
+            (
+                @formula(reaction ~ 1 + days + (1 | subj)),
+                @formula(reaction ~ 1 + days + zerocorr(1 | subj)),
+            ),
+            # amalgamated with another term
+            (
+                @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+                @formula(reaction ~ 1 + days + (1 | subj) + zerocorr(0 + days | subj)),
+            ),
+        )
+            m = fit(MixedModel, f, slp; progress=false)
+            mzc = fit(MixedModel, fzc, slp; progress=false)
+            @test objective(mzc) ≈ objective(m)
+            @test mzc.θ ≈ m.θ
+            @test only(mzc.σs) == only(m.σs)
+            @test only(ranef(mzc)) ≈ only(ranef(m))
+            @test predict(mzc, slp) ≈ fitted(mzc)
+            @test sprint(show, VarCorr(mzc)) == sprint(show, VarCorr(m))
+        end
+    end
+
     @testset "diagonal λ in zerocorr" begin
         # explicit zerocorr
         fmzc = models(:sleepstudy)[2]
@@ -708,6 +780,19 @@ end
         @test length(fm_chunky.reterms) == 2
         vc = sprint(show, VarCorr(fm_chunky))
         @test all(occursin(vc), ["subj", "subj.2"])
+
+        # see #961
+        cv = condVar(fm_chunky)
+        cvref = only(condVar(models(:sleepstudy)[2]))
+        @test size.(cv) == [(1, 1, 18), (1, 1, 18)]
+        @test cv[1][1, 1, :] ≈ cvref[1, 1, :] rtol = 1e-4
+        @test cv[2][1, 1, :] ≈ cvref[2, 2, :] rtol = 1e-4
+        @test condVar(fm_chunky, :subj) == cv[1]
+        @test condVar(fm_chunky, Symbol("subj.2")) == cv[2]
+        @test_throws ArgumentError condVar(fm_chunky, Symbol("subj.3"))
+        cvt = condVartables(fm_chunky)
+        @test keys(cvt) == (:subj, Symbol("subj.2"))
+        @test only.(cvt[2].σ) ≈ sqrt.(vec(cv[2]))
     end
 
     show(io, BlockDescription(first(models(:sleepstudy))))
@@ -897,6 +982,55 @@ end
             @test m.optsum.pirls_ftol_abs ≈ 1.0e-6
             @test m.optsum.pirls_maxhalfstep == 5
         end
+
+        # see #962
+        @testset "all settings are restored" begin
+            newmodel() = LinearMixedModel(
+                @formula(reaction ~ 1 + days + (1 + days | subj)), dataset(:sleepstudy)
+            )
+            m = fit!(newmodel(); progress=false)
+            settings = (;
+                xtol_zero_abs=0.002,
+                ftol_zero_abs=2.0e-5,
+                maxfeval=1000,
+                pirls_maxiter=20,
+                pirls_ftol_rel=1.0e-6,
+                pirls_ftol_abs=1.0e-6,
+                pirls_maxhalfstep=5,
+                optimizer=:LN_COBYLA,
+                backend=:notloaded,
+                gradient=:forwarddiff,
+                gradient_sparse_density=0.05,
+                ftol_rel=1.0e-11,
+                ftol_abs=1.0e-7,
+                xtol_rel=1.0e-9,
+                xtol_abs=[1.0e-9, 2.0e-9, 3.0e-9],
+                initial_step=[0.5, 0.6, 0.7],
+                maxtime=5.0,
+                rhobeg=0.5,
+                rhoend=1.0e-7,
+                nAGQ=3,
+                fast=true,
+            )
+            # make sure that everything is not default in our test case
+            for (k, v) in pairs(settings)
+                @test getfield(m.optsum, k) != v
+                setproperty!(m.optsum, k, v)
+            end
+            io = IOBuffer()
+            saveoptsum(io, m)
+            restored = newmodel()
+            @test_logs(
+                (:warn, r"backend :notloaded is not available"),
+                restoreoptsum!(restored, seekstart(io)))
+            # all fields, so that this fails if a new field is not restored
+            for k in fieldnames(typeof(m.optsum))
+                @test getfield(restored.optsum, k) == getfield(m.optsum, k)
+                # results of the fit and settings that change the objective
+                k in (:initial, :finitial, :final, :fmin, :feval, :returnvalue, :fitlog,
+                    :REML, :sigma) || @test haskey(settings, k)
+            end
+        end
     end
 
     @testset "profile" begin
@@ -1058,6 +1192,37 @@ end
                     @test maximum(ζ) ≥ 4
                     @test minimum(ζ) ≤ -4 || any(iszero, getproperty.(t, s))
                 end
+            end
+        end
+
+        @testset "variance component estimated as zero" begin
+            rng = StableRNG(1)
+            x = randn(rng, 400)
+            u = 2 .* randn(rng, 20)
+            y = x .+ repeat(u; inner=20) .+ randn(rng, 400)
+            sim = (; y, x, g=repeat(string.("g", 1:20); inner=20),
+                h=repeat(string.("h", 1:10), 40))
+            for f in (@formula(y ~ 1 + x + zerocorr(1 + x | g)),
+                @formula(y ~ 1 + x + (1 | g) + (1 | h)))
+                m = fit(MixedModel, f, sim; progress=false)
+                @test iszero(last(m.θ))
+                pr = @suppress profile(m)
+                @test all(r -> isfinite(r.ζ), pr.tbl)
+                t = filter(r -> r.p == :σ2, pr.tbl)
+                @test maximum(r -> r.ζ, t) ≥ 4
+                ci = confint(pr)
+                @test iszero(ci.lower[:σ2])
+                @test 0 < ci.upper[:σ2] < Inf
+                # compare ζ to a grid search over σ with θ₂ = σ₂ / σ
+                row = argmin(r -> abs(r.ζ - 2), t)
+                obj = minimum(LinRange(0.9, 1.1, 41)) do s
+                    m2 = deepcopy(m)
+                    m2.optsum.sigma = s * row.σ
+                    return minimum(LinRange(0.9, 1.1, 41)) do c
+                        return objective!(m2, [c * row.θ1, row.σ2 / m2.optsum.sigma])
+                    end
+                end
+                @test sqrt(obj - m.optsum.fmin) ≈ row.ζ atol = 1.e-3
             end
         end
 
@@ -1429,6 +1594,12 @@ end
         @test pr2.m.objective ≈ shifted.objective rtol = 1.e-6
         # profiling must not modify the weighted model matrices of the original model
         @test first(m.reterms).wtz == wtz
+    end
+
+    @testset "splines are skipped for non-finite values" begin
+        @test MixedModels._splineable([0.0, 1.0, 2.0, 3.0])
+        @test !MixedModels._splineable([0.0, NaN, NaN, NaN])
+        @test !MixedModels._splineable([0.0, 1.0, 2.0, Inf])
     end
 
     @testset "fixed-effects profile with non-monotone ζ" begin

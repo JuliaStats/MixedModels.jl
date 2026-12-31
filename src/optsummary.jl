@@ -55,7 +55,10 @@ Similarly, the list of applicable optimization parameters can be inspected with 
    objective per observation.
 * `xtol_rel`: as in NLopt, not used in PRIMA
 * `xtol_abs`: as in NLopt, not used in PRIMA
-* `initial_step`: as in NLopt, not used in PRIMA
+* `initial_step`: as in NLopt, not used in PRIMA.
+   If it is empty, a default is filled in when the model is fitted. This is NLopt's default,
+   except for GLMMs fitted with `fast=false`, where it is 0.1 for `θ` and 0.1 divided by the
+   root mean square of the corresponding column of the model matrix for `β`.
 * `maxtime`: as in NLopt, not used in PRIMA
 * `rhobeg`: as in PRIMA, not used in NLopt
 * `rhoend`: as in PRIMA, not used in NLopt
@@ -69,6 +72,9 @@ Similarly, the list of applicable optimization parameters can be inspected with 
   before `status` was introduced; see [`restoreoptsum!`](@ref).
   Further values may be added in the future.
 * `nAGQ`: number of adaptive Gauss-Hermite quadrature points in deviance evaluation for GLMMs
+* `fast`: whether a GLMM is fit with `fast=true`, i.e. with the fixed effects optimized by PIRLS
+   instead of by the nonlinear optimizer; see [`fit!`](@ref). This is set by `fit!`, used as the
+   default by [`refit!`](@ref) and ignored for LMMs.
 * `REML`: use the REML criterion for LMM fits
 * `sigma`: a priori value for the residual standard deviation for LMM
 
@@ -119,6 +125,7 @@ Base.@kwdef mutable struct OptSummary{T<:AbstractFloat}
     # and not isbits, so I don't think we're going to see any real advantage
     fitlog::Table = Table(; θ=Vector{Vector{T}}(), objective=T[], status=Symbol[])
     nAGQ::Int = 1
+    fast::Bool = false
     REML::Bool = false
     sigma::Union{T,Nothing} = nothing
 end

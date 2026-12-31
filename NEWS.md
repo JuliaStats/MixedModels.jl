@@ -1,9 +1,91 @@
-MixedModels v5.16.0 Release Notes
+MixedModels v5.18.0 Release Notes
 ================================
 - `profile` for a `LinearMixedModel` now also profiles the correlations of the random effects and `confint` for a `MixedModelProfile` has rows for them.
   A limit is -1 or 1 if the profile ends there before it reaches the confidence level.
   If one of the two variance components is estimated as zero, the correlation is undefined, and the estimate and both limits are `NaN`. [#993]
   Profiling a model with vector-valued random effects takes correspondingly longer.
+  
+MixedModels v5.17.0 Release Notes
+================================
+- New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.
+  For a `LinearMixedModel`, the expected and observed information of the fixed effects are the same; for a `GeneralizedLinearMixedModel`, `expected=false` throws an `ArgumentError`.[#981]
+- `shortestcovint` now returns the correct interval when the values include `-Inf`.
+  Previously, the interval was shifted by the number of such values.[#988]
+- `islinear` for a `GeneralizedLinearMixedModel` now returns `true` for models with an `IdentityLink`.
+  Previously, it always returned `false`.[#988]
+- Showing a `PCA` with `variances=true` no longer throws an error when `stddevs=false`, the default.[#988]
+- `MixedModels.PCA` and `MixedModels.rePCA` now accept the keyword argument `corr` for a `GeneralizedLinearMixedModel`, as they do for a `LinearMixedModel`.[#988]
+
+MixedModels v5.16.1 Release Notes
+================================
+- `==` and `isapprox` for a `MixedModelFitCollection` no longer throw a `TypeError` for the bootstrap replicates of a `GeneralizedLinearMixedModel` without a dispersion parameter, e.g. with a `Bernoulli`, `Binomial` or `Poisson` response.
+  The replicates of such models have `σ = missing`, and two such replicates are now compared as equal when their other values are equal.[#942]
+- `isapprox` for a `MixedModelFitCollection` now returns `false` for collections with different numbers of replicates or fixed-effects coefficients.
+  Previously, only the replicates and coefficients present in both collections were compared, so that e.g. a collection was approximately equal to a collection of its first replicates.
+  Likewise, `isapprox` now returns `false` instead of throwing a `DimensionMismatch` for collections from models with different random-effects structures.[#942]
+- The properties `σs` and `allpars` of a `MixedModelFitCollection` no longer modify its `λ`.
+  Previously, a collection was no longer equal to a copy of itself, or to the restored replicates, after one of these properties was used.[#942]
+- `isnested`, and hence `lrtest` and `likelihoodratiotest`, now consider the correlations of the random effects.
+  Previously, e.g. a model with `(1 + x | g)` was accepted as nested in a model with `zerocorr(1 + x | g)` if the latter had more parameters elsewhere.
+  Similarly, `zerocorr(1 + x | g)` is not nested in a model in which `x` is centered differently, unless that model estimates the correlation.[#982]
+- `isnested` now supports models constructed with `amalgamate=false`.
+  Previously, only one of the terms for a grouping factor was considered.[#982]
+- `fit!` for a `GeneralizedLinearMixedModel` with `fast=false` no longer treats the fixed-effects coefficients as bounded below by zero when it checks whether very small elements of `θ` can be set to zero. [#983]
+- `zerocorr` terms with a single column, e.g. `zerocorr(0 + x | g)`, are now supported and equivalent to the term without `zerocorr`.[#984]
+- The standard deviations of the random effects in `tbl` of a bootstrap are no longer `missing` for `zerocorr` terms in models without a dispersion parameter, e.g. `Bernoulli` models. [#984]
+- `restoreoptsum!` now also restores `backend`, `maxtime`, `xtol_abs`, `rhobeg` and `rhoend`.
+  Previously, these settings silently kept their current values, and refitting a restored model that was fit with PRIMA threw an error.
+  There is now a warning if the restored backend is not available, e.g. because PRIMA.jl is not loaded.[#987]
+- Several functions now support models constructed with `amalgamate=false` that have more than one term for a grouping factor.[#985]
+  - `condVar` and `condVartables` no longer return the values of the first term for all terms with the same grouping factor.
+    `condVar(m, fname)` accepts the names used by `raneftables` for the additional terms, e.g. `Symbol("subj.2")`.
+  - `parametricbootstrap` and `restorereplicates` no longer throw an error about duplicate field names.
+    The bootstrap uses the same names for the additional terms.
+  - Constructing a `GeneralizedLinearMixedModel` with two scalar terms for the same grouping factor, or changing the weights of such a `LinearMixedModel`, no longer throws an `AssertionError`.
+
+MixedModels v5.16.0 Release Notes
+================================
+- `condVar` and `condVartables` now support `GeneralizedLinearMixedModel`.
+  The conditional variances are those of the Gaussian (Laplace) approximation to the conditional distribution of the random effects at the conditional modes, same as `ranef(model, condVar = TRUE)` in lme4. [#977]
+- `refit!` for a `GeneralizedLinearMixedModel` now uses the `fast` option of the previous fit also after `simulate!` or `unfit!`.
+  Previously, `fast=true` was used in this case, even for models fit with `fast=false`, the default.
+  In particular, `parametricbootstrap` always fit the replicates with `fast=true` and hence with a different estimator than the original model.[#971]
+- **The parametric bootstrap of models fit with `fast=false` therefore takes much longer than before.**
+  Use `parametricbootstrap(...; optsum_overrides=(; fast=true))` to fit the replicates with `fast=true`, as before.[#971]
+- The `fast` option is stored in the new field `fast` of `OptSummary`, which is also saved by `saveoptsum`.
+  `restoreoptsum!` infers it for files saved by earlier versions.
+  For a model that has never been fit, `refit!` now uses the same default as `fit!`, `fast=false`.[#971]
+- `predict` with `newdata` now supports models in which a grouping factor occurs in more than one random-effects term, e.g. `(1 | g) + (0 + x | g)`.
+  Previously, it threw a `DimensionMismatch`, for models constructed with `amalgamate=false` only if the terms had different numbers of columns.[#980]
+- Update permissible version of `Arrow.jl` dependency.  Replace obsolete `wts` keyword argument name with the now-preferred `weights`. [#1002]
+
+MixedModels v5.15.6 Release Notes
+================================
+- Models with three or more random-effects terms, in which at least two grouping factors are nested and at least one of the second or later terms is vector-valued, e.g. `(1 | a) + (1 + x | b) + (1 | c)` with `a` nested in `b` nested in `c`, no longer throw a `MethodError` or `CanonicalIndexError` when the corresponding block of `L` is stored sparsely.[#970]
+- `updateL!` no longer uses a generic elementwise matrix product for sparsely stored blocks of `L` that are updated from the blocks of an earlier term.
+  This makes models with three or more random-effects terms and nested grouping factors much faster.
+  For example, the Poisson model for the `grouseticks` data with `fast=false` takes 0.7 s instead of 27 s to fit, and `updateL!` for a `LinearMixedModel` with scalar terms for nested grouping factors with 3000, 1000 and 200 levels takes 0.19 ms instead of 484 ms.[#970]
+- `profile` no longer reorders the levels of the grouping factors of a `LinearMixedModel` constructed with `sortlevels=false`.
+  Previously, `fitted` and `predict` returned wrong values for such a model after it was profiled.[#974]
+- `profile` now keeps separate random-effects terms for the same grouping factor separate for a `LinearMixedModel` constructed with `amalgamate=false`.
+  Previously, the terms were combined when profiling the fixed-effects coefficients, so that the values of `θ` and `σ` in those rows of the profile table could be assigned to the wrong terms.[#959] [#974]
+- With `fast=false`, the default, the derivative-free NLopt optimizers for `GeneralizedLinearMixedModel`s now work on internally scaled fixed-effects parameters, with an initial step of 0.1 on that scale instead of NLopt's default.
+  For models with several fixed effects, `:LN_NEWUOA`, the default optimizer, often needs several times fewer evaluations of the objective, and it stops closer to the optimum.
+  Estimates can change slightly as a result.
+  Values of `optsum.initial_step` set by the user still refer to the unscaled parameters. [#1001]
+- `profile` no longer throws an `AssertionError` for models with more than one covariance parameter in which a variance component is estimated as zero.
+  Previously, the optimization for the profile of that variance component started from an infinite residual standard deviation, which led to `NaN`s in the profile. [#976]
+- `simulate` and `simulate!` with `newdata` now apply `θ` to the correct random-effects terms when the terms are sorted differently for `newdata`, e.g. because the original data have more subjects than items and `newdata` has more items than subjects.
+  Previously, `θ` was assigned to the wrong grouping factors in this case, without an error if the terms had the same number of parameters.[#973]
+- `simulate` and `simulate!` with `newdata` now support models with `zerocorr` terms and models constructed with `amalgamate=false`.
+  Previously, `zerocorr` was dropped, which led to a `DimensionMismatch`.[#973]
+- `simulate(m; θ)` and `simulate!(y, m; θ)` no longer change the covariance parameters of `m`.
+  Previously, `m.θ` was overwritten without updating the rest of the model, so that e.g. `fitted(m)` was wrong afterwards.
+  For a `GeneralizedLinearMixedModel` fit with `fast=false`, `β` was overwritten as well.[#978]
+- These methods now throw a `DimensionMismatch` if `θ` has the wrong length for a `GeneralizedLinearMixedModel`, as they already did for a `LinearMixedModel`.[#978]
+- `simulate` and `simulate!` with `newdata` now use the correct fixed effects when `newdata` is rank deficient, e.g. because a covariate is constant.
+  Previously, the coefficients of columns that are redundant only in `newdata` were ignored.
+  If the original data were rank deficient as well, coefficients could also be applied to the wrong columns or an `ArgumentError` was thrown.[#979]
 
 MixedModels v5.15.5 Release Notes
 ================================
@@ -1016,14 +1098,34 @@ Package dependencies
 [#937]: https://github.com/JuliaStats/MixedModels.jl/issues/937
 [#939]: https://github.com/JuliaStats/MixedModels.jl/issues/939
 [#940]: https://github.com/JuliaStats/MixedModels.jl/issues/940
+[#942]: https://github.com/JuliaStats/MixedModels.jl/issues/942
 [#945]: https://github.com/JuliaStats/MixedModels.jl/issues/945
 [#946]: https://github.com/JuliaStats/MixedModels.jl/issues/946
 [#947]: https://github.com/JuliaStats/MixedModels.jl/issues/947
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
+[#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#993]: https://github.com/JuliaStats/MixedModels.jl/issues/993
+[#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
+[#971]: https://github.com/JuliaStats/MixedModels.jl/issues/971
+[#973]: https://github.com/JuliaStats/MixedModels.jl/issues/973
+[#974]: https://github.com/JuliaStats/MixedModels.jl/issues/974
+[#976]: https://github.com/JuliaStats/MixedModels.jl/issues/976
+[#977]: https://github.com/JuliaStats/MixedModels.jl/issues/977
+[#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
+[#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
+[#980]: https://github.com/JuliaStats/MixedModels.jl/issues/980
+[#981]: https://github.com/JuliaStats/MixedModels.jl/issues/981
+[#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
+[#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
+[#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
+[#985]: https://github.com/JuliaStats/MixedModels.jl/issues/985
+[#987]: https://github.com/JuliaStats/MixedModels.jl/issues/987
+[#988]: https://github.com/JuliaStats/MixedModels.jl/issues/988
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
+[#1001]: https://github.com/JuliaStats/MixedModels.jl/issues/1001
+[#1002]: https://github.com/JuliaStats/MixedModels.jl/issues/1002

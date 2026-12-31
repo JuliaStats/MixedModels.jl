@@ -294,4 +294,39 @@ function StatsAPI.stderror(m::MixedModel, est::CovarianceEstimator)
     return sqrt.(diag(vcov(m, est)))
 end
 
+"""
+    informationmatrix(m::MixedModel; expected::Bool=true)
+
+Return the information matrix of the fixed effects.
+
+Only the fixed effects are included, so that the rows and columns correspond to those of
+[`vcov`](@ref) and the elements of [`coef`](@ref). The variance parameters are treated as
+known: their information and the cross terms with the fixed effects are not returned.
+For full-rank models, `informationmatrix(m)` is the inverse of `vcov(m)`.
+For rank-deficient models, the rows and columns of the pivoted-out coefficients are `NaN`.
+
+For a [`LinearMixedModel`](@ref), the expected (Fisher) and the observed information of the
+fixed effects are both `X'V⁻¹X`, where `V` is the marginal covariance matrix of the response.
+The value of `expected` therefore does not change the result.
+
+For a [`GeneralizedLinearMixedModel`](@ref), the result is based on the same approximation
+as `vcov`, i.e. on the working weights at the conditional modes of the random effects.
+The observed information is not available and `expected=false` throws an `ArgumentError`.
+"""
+function StatsAPI.informationmatrix(m::MixedModel; expected::Bool=true)
+    _check_information(m, expected)
+    piv = pivot(m)
+    p = length(piv)
+    L = feL(m)
+    T = eltype(L)
+    # NaN for pivoted-out (rank-deficient) columns
+    info = fill(zero(T) / zero(T), (p, p))
+    # the first rank(m) entries of piv are the original indices of the retained columns
+    kept = view(piv, 1:rank(m))
+    info[kept, kept] = (L * L') / dispersion(m, true)
+    return info
+end
+
+_check_information(::MixedModel, ::Bool) = nothing
+
 StatsModels.formula(m::MixedModel) = m.formula
