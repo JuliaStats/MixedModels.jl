@@ -21,7 +21,7 @@ All Julia code runs in the environment defined here (`Project.toml`), which uses
 | `gradient-writeup.md` | The derivation of the analytic gradient as implemented: the objective as a function of $\log \ell_{jj}$, the trace form, the shared matrix $\mathbf{S}$, block-sparse contractions, efficient computation of $\mathbf{K}$ and $\mathbf{S}$, use in optimization, when the gradient pays off, and validation. Start here. |
 | `GradientEvaluation.qmd` | Earlier derivation of the gradient via the derivative of the Cholesky factor, with worked examples (Dyestuff onward) checked against finite differences and ForwardDiff. |
 | `Gradient_based_optimization.qmd` | Earlier feasibility study: does `LD_LBFGS` with a ForwardDiff or prototype gradient need sufficiently fewer evaluations than `LN_NEWUOA`? |
-| `optimizer_convergence.qmd` | Convergence of every optimizer as a function of the number of parameters $n_\theta$ and the number of observations $n$: per-model traces of the scaled objective against iteration, power-law fits of iterations to tolerance, estimated cost, and sortable summary tables. It reads the results of `optimizer_convergence.jl`. |
+| `optimizer_convergence.qmd` | Convergence of every optimizer as a function of the number of parameters $n_\theta$ and the size of the data (the number of observations $n$ and the sizes of the blocks of `L`): per-model traces of the scaled objective against iteration, power-law fits of iterations to tolerance, estimated cost, and sortable summary tables. It reads the results of `optimizer_convergence.jl`. |
 | `bibliography.bib` | References for the `.qmd` files. |
 
 The two earlier `.qmd` files call prototype functions (`grad_blocks`, `eval_grad_p!`, `initialize_blocks!`, `blks2dense`, `gradient!`) that are no longer in `src/`, so they do not render against the current package.
@@ -49,6 +49,7 @@ quarto render gradients/optimizer_convergence.qmd
 ```
 
 The script writes one `<optimizer>.trace.arrow` and one `<optimizer>.summary.arrow` per model into `optimizer_convergence/<model>/`.
+It also writes a `structure.arrow` per model with the sizes of the blocks of `L`; to add that file to existing results without refitting, run the script with `--optimizers= --storages=`.
 It also times `LD_LBFGS` with several vector storage sizes and writes `lbfgs_storage.arrow` there (`--storages=` skips this), which the report summarizes in its section on the fixed cost of an LBFGS fit.
 It skips results that already exist (pass `--force` to redo them), so an interrupted run can be resumed.
 The report reads whatever results are present, so it also renders after a partial run.

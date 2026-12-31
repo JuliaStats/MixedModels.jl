@@ -1,6 +1,6 @@
 # Convergence traces of every optimizer available for a `LinearMixedModel`, over a
-# suite of models chosen to vary the number of parameters (nθ) and the number of
-# observations (n) independently.
+# suite of models chosen to vary the number of parameters (nθ), the number of
+# observations (n) and the sizes of the blocks of L.
 #
 # For every (model, optimizer) pair the complete `optsum.fitlog` (the objective at
 # every evaluation) is stored, together with a one-row summary (evaluations, time,
@@ -11,8 +11,8 @@
 #
 # * real data: every LMM-appropriate dataset in MixedModelsDatasets, each with a
 #   ladder of models of increasing complexity (intercepts only → zerocorr →
-#   maximal), plus subject subsamples of the largest datasets so that n varies at
-#   (nearly) fixed structure;
+#   maximal), plus subject subsamples of the largest datasets, along which both n
+#   and the number of subjects grow;
 # * simulated data: crossed subject × item designs with k-dimensional random
 #   effects on both factors, on a grid in k (nθ = k(k+1)), in the number of levels
 #   (n and q grow together), and in the replications per cell (n grows at fixed q).
@@ -58,6 +58,10 @@
 # approximate the Hessian.  A further process per model therefore times complete
 # fits with each of `--storages` and, for comparison, with `LN_NEWUOA` and `LN_BOBYQA`,
 # and writes `<model>/lbfgs_storage.arrow` with one row per configuration.
+#
+# The cost of an evaluation depends on the sizes of the blocks of L, so these are written
+# to `<model>/structure.arrow`.  That only requires constructing the model; to add the
+# files to existing results without fitting anything, use `--optimizers= --storages=`.
 
 using MixedModels
 using MixedModels: FormulaTerm, GradientWorkspace
@@ -634,6 +638,34 @@ function storageworker(name::AbstractString, opts)
     return nothing
 end
 
+#####
+##### worker: block structure
+#####
+
+"""
+    structureworker(names)
+
+Write the sizes of the random-effects terms and of `L` for each of the models `names`.
+The terms are in the order used by the model, i.e. by decreasing number of random effects:
+`q1` is the number of random effects of the first term and `q2` that of all the others.
+"""
+function structureworker(names)
+    for name in names
+        m = buildmodel(getconvmodel(name))
+        sizes = [size(re, 2) for re in m.reterms]
+        tbl = (;
+            model=[name], levels=[join((length(re.levels) for re in m.reterms), " / ")],
+            q1=[first(sizes)], q2=[sum(sizes) - first(sizes)],
+            Lbytes=[sum(Base.summarysize, m.L)])
+        mkpath(dirname(structurefile(name)))
+        Arrow.write(structurefile(name), tbl)
+        println(@sprintf("%-22s levels=%s q1=%d q2=%d", name, only(tbl.levels),
+            only(tbl.q1), only(tbl.q2)))
+        flush(stdout)
+    end
+    return nothing
+end
+
 function gitcommit()
     return try
         strip(read(`git -C $(dirname(@__DIR__)) rev-parse --short HEAD`, String))
@@ -646,6 +678,7 @@ end
 const OUTDIR = joinpath(@__DIR__, "optimizer_convergence")
 
 storagefile(model) = joinpath(OUTDIR, model, "lbfgs_storage.arrow")
+structurefile(model) = joinpath(OUTDIR, model, "structure.arrow")
 configstem(model, optimizer) = joinpath(OUTDIR, model, replace(optimizer, ':' => '_'))
 
 #####
@@ -748,6 +781,11 @@ function driver(args)
         length(optimizers), " optimizers → ", OUTDIR)
     println("# julia ", VERSION, ", MixedModels at ", gitcommit(), ", ", Sys.CPU_NAME)
     failures = String[]
+    nostructure = [cm.name for cm in models if force || !isfile(structurefile(cm.name))]
+    if !isempty(nostructure)
+        runsubprocess(["structure", join(nostructure, ',')], opts,
+            parse(Float64, opts["killafter"])) || push!(failures, "structure")
+    end
     for cm in models
         todo = filter(optimizers) do o
             return force || !isfile(configstem(cm.name, o) * ".summary.arrow")
@@ -772,6 +810,8 @@ if !isempty(ARGS) && first(ARGS) == "worker"
     worker(ARGS[2], split_list(ARGS[3]), parseoptions(ARGS[4:end]))
 elseif !isempty(ARGS) && first(ARGS) == "storage"
     storageworker(ARGS[2], parseoptions(ARGS[3:end]))
+elseif !isempty(ARGS) && first(ARGS) == "structure"
+    structureworker(split_list(ARGS[2]))
 else
     driver(ARGS)
 end
