@@ -1,3 +1,10 @@
+MixedModels v5.18.0 Release Notes
+================================
+- `profile` for a `LinearMixedModel` now also profiles the correlations of the random effects and `confint` for a `MixedModelProfile` has rows for them.
+  A limit is -1 or 1 if the profile ends there before it reaches the confidence level.
+  If one of the two variance components is estimated as zero, the correlation is undefined, and the estimate and both limits are `NaN`. [#993]
+  Profiling a model with vector-valued random effects takes correspondingly longer.
+  
 MixedModels v5.17.0 Release Notes
 ================================
 - New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.
@@ -1116,6 +1123,7 @@ Package dependencies
 [#985]: https://github.com/JuliaStats/MixedModels.jl/issues/985
 [#987]: https://github.com/JuliaStats/MixedModels.jl/issues/987
 [#988]: https://github.com/JuliaStats/MixedModels.jl/issues/988
+[#993]: https://github.com/JuliaStats/MixedModels.jl/issues/993
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
