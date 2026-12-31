@@ -648,6 +648,14 @@ end
         @test fmnc.rePCA.subj ≈ [0.5, 1.0]
         @test any(Ref(fmnc.PCA.subj.loadings) .≈ (I(2), I(2)[:, [2, 1]]))
         @test show(IOBuffer(), MixedModels.PCA(fmnc)) === nothing
+        # `variances` does not depend on `stddevs`, see #965
+        for stddevs in (true, false), variances in (true, false)
+            str = sprint(only(fmnc.PCA)) do io, pca
+                return show(io, MIME("text/plain"), pca; stddevs, variances)
+            end
+            @test occursin("Standard deviations:", str) == stddevs
+            @test occursin("\nVariances:", str) == variances
+        end
     end
 
     @test deviance(fmnc) ≈ 1752.003255140962 atol = 0.001
@@ -723,6 +731,35 @@ end
     # amalgamate should set these to -0.0 to indicate structural zeros
     @test all(ρs_intercept .=== -0.0)
 
+    # see #963
+    @testset "zerocorr with a single column" begin
+        slp = dataset(:sleepstudy)
+        for (f, fzc) in (
+            (
+                @formula(reaction ~ 1 + days + (0 + days | subj)),
+                @formula(reaction ~ 1 + days + zerocorr(0 + days | subj)),
+            ),
+            (
+                @formula(reaction ~ 1 + days + (1 | subj)),
+                @formula(reaction ~ 1 + days + zerocorr(1 | subj)),
+            ),
+            # amalgamated with another term
+            (
+                @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+                @formula(reaction ~ 1 + days + (1 | subj) + zerocorr(0 + days | subj)),
+            ),
+        )
+            m = fit(MixedModel, f, slp; progress=false)
+            mzc = fit(MixedModel, fzc, slp; progress=false)
+            @test objective(mzc) ≈ objective(m)
+            @test mzc.θ ≈ m.θ
+            @test only(mzc.σs) == only(m.σs)
+            @test only(ranef(mzc)) ≈ only(ranef(m))
+            @test predict(mzc, slp) ≈ fitted(mzc)
+            @test sprint(show, VarCorr(mzc)) == sprint(show, VarCorr(m))
+        end
+    end
+
     @testset "diagonal λ in zerocorr" begin
         # explicit zerocorr
         fmzc = models(:sleepstudy)[2]
@@ -743,6 +780,19 @@ end
         @test length(fm_chunky.reterms) == 2
         vc = sprint(show, VarCorr(fm_chunky))
         @test all(occursin(vc), ["subj", "subj.2"])
+
+        # see #961
+        cv = condVar(fm_chunky)
+        cvref = only(condVar(models(:sleepstudy)[2]))
+        @test size.(cv) == [(1, 1, 18), (1, 1, 18)]
+        @test cv[1][1, 1, :] ≈ cvref[1, 1, :] rtol = 1e-4
+        @test cv[2][1, 1, :] ≈ cvref[2, 2, :] rtol = 1e-4
+        @test condVar(fm_chunky, :subj) == cv[1]
+        @test condVar(fm_chunky, Symbol("subj.2")) == cv[2]
+        @test_throws ArgumentError condVar(fm_chunky, Symbol("subj.3"))
+        cvt = condVartables(fm_chunky)
+        @test keys(cvt) == (:subj, Symbol("subj.2"))
+        @test only.(cvt[2].σ) ≈ sqrt.(vec(cv[2]))
     end
 
     show(io, BlockDescription(first(models(:sleepstudy))))
@@ -931,6 +981,55 @@ end
             @test m.optsum.pirls_ftol_rel ≈ 1.0e-6
             @test m.optsum.pirls_ftol_abs ≈ 1.0e-6
             @test m.optsum.pirls_maxhalfstep == 5
+        end
+
+        # see #962
+        @testset "all settings are restored" begin
+            newmodel() = LinearMixedModel(
+                @formula(reaction ~ 1 + days + (1 + days | subj)), dataset(:sleepstudy)
+            )
+            m = fit!(newmodel(); progress=false)
+            settings = (;
+                xtol_zero_abs=0.002,
+                ftol_zero_abs=2.0e-5,
+                maxfeval=1000,
+                pirls_maxiter=20,
+                pirls_ftol_rel=1.0e-6,
+                pirls_ftol_abs=1.0e-6,
+                pirls_maxhalfstep=5,
+                optimizer=:LN_COBYLA,
+                backend=:notloaded,
+                gradient=:forwarddiff,
+                gradient_sparse_density=0.05,
+                ftol_rel=1.0e-11,
+                ftol_abs=1.0e-7,
+                xtol_rel=1.0e-9,
+                xtol_abs=[1.0e-9, 2.0e-9, 3.0e-9],
+                initial_step=[0.5, 0.6, 0.7],
+                maxtime=5.0,
+                rhobeg=0.5,
+                rhoend=1.0e-7,
+                nAGQ=3,
+                fast=true,
+            )
+            # make sure that everything is not default in our test case
+            for (k, v) in pairs(settings)
+                @test getfield(m.optsum, k) != v
+                setproperty!(m.optsum, k, v)
+            end
+            io = IOBuffer()
+            saveoptsum(io, m)
+            restored = newmodel()
+            @test_logs(
+                (:warn, r"backend :notloaded is not available"),
+                restoreoptsum!(restored, seekstart(io)))
+            # all fields, so that this fails if a new field is not restored
+            for k in fieldnames(typeof(m.optsum))
+                @test getfield(restored.optsum, k) == getfield(m.optsum, k)
+                # results of the fit and settings that change the objective
+                k in (:initial, :finitial, :final, :fmin, :feval, :returnvalue, :fitlog,
+                    :REML, :sigma) || @test haskey(settings, k)
+            end
         end
     end
 

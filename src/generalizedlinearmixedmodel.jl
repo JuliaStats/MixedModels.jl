@@ -604,7 +604,7 @@ end
 getθ(m::GeneralizedLinearMixedModel) = copy(m.θ)
 getθ!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T} = copyto!(v, m.θ)
 
-StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link, GLM.IdentityLink)
+StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link(m), GLM.IdentityLink)
 
 GLM.Link(m::GeneralizedLinearMixedModel) = GLM.Link(m.resp)
 
@@ -937,6 +937,15 @@ function Base.show(
     return show(io, MIME("text/plain"), m, est)
 end
 
+function _check_information(::GeneralizedLinearMixedModel, expected::Bool)
+    expected || throw(
+        ArgumentError(
+            "the observed information is not available for generalized linear mixed models"
+        ),
+    )
+    return nothing
+end
+
 function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T}
     # initialize to appropriate NaN for rank-deficient case
     fill!(v, zero(T) / zero(T))
@@ -1031,8 +1040,13 @@ function StatsAPI.weights(m::GeneralizedLinearMixedModel{T}) where {T}
 end
 
 # delegate GLMM method to LMM field
-for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet), :PCA, :rePCA)
+for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet))
     @eval begin
         $f(m::GeneralizedLinearMixedModel) = $f(m.LMM)
+    end
+end
+for f in (:PCA, :rePCA)
+    @eval begin
+        $f(m::GeneralizedLinearMixedModel; corr::Bool=true) = $f(m.LMM; corr)
     end
 end

@@ -121,6 +121,11 @@ end
     # we'll have to change the test
     @test first(cov) == 1.0
     @test last(cov) == 95.0
+    # nonfinite values at either end are skipped, see #965
+    vals = [1.0, 2.0, 3.0, 10.0, 11.0, 11.5, 12.0]
+    @test shortestcovint([-Inf; vals], 0.5) == (10.0, 12.0)
+    @test shortestcovint([vals; Inf], 0.5) == (10.0, 12.0)
+    @test shortestcovint([-Inf; -Inf; vals; Inf], 0.4) == (10.0, 12.0)
 
     coefp = DataFrame(bsamp.coefpvalues)
 
@@ -335,6 +340,54 @@ end
         @test_throws ArgumentError parametricbootstrap(StableRNG(42), 100, gm0;
             σ=2, progress=false)
         @test sum(issingular(bs)) == 0
+    end
+
+    # see #961
+    @testset "amalgamate = false" begin
+        m = fit(
+            MixedModel,
+            @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+            dataset(:sleepstudy);
+            amalgamate=false,
+            progress=false,
+        )
+        bs = parametricbootstrap(StableRNG(1), 5, m; progress=false)
+        nms = (:subj, Symbol("subj.2"))
+        @test keys(bs.fcnames) == nms
+        tidy = DataFrame(bs.σs)
+        @test unique(tidy.group) == collect(nms)
+        @test bs.tbl.σ1 ≈ filter(:group => ==(:subj), tidy).σ
+        @test bs.tbl.σ2 ≈ filter(:group => ==(Symbol("subj.2")), tidy).σ
+        @test issubset(string.(nms), skipmissing(bs.allpars.group))
+        @test all(isfinite, confint(bs).lower)
+
+        io = IOBuffer()
+        savereplicates(io, bs)
+        for args in ((), (m,))
+            restored = restorereplicates(seekstart(io), args...)
+            @test restored.fcnames == bs.fcnames
+            @test DataFrame(restored.σs) == tidy
+        end
+    end
+
+    # see #963
+    @testset "GLMM bootstrap with zerocorr" begin
+        gm = fit(
+            MixedModel,
+            @formula(use ~ 1 + age + urban + zerocorr(1 + urban | dist)),
+            dataset(:contra),
+            Bernoulli();
+            fast=true,
+            progress=false,
+        )
+        bs = parametricbootstrap(StableRNG(1), 5, gm; progress=false)
+        # σ is treated as 1 for models without a dispersion parameter
+        tidy = DataFrame(bs.σs)
+        @test bs.tbl.σ1 ≈ filter(:column => ==(Symbol("(Intercept)")), tidy).σ
+        @test bs.tbl.σ2 ≈ filter(:column => !=(Symbol("(Intercept)")), tidy).σ
+        ci = confint(bs)
+        @test all(isfinite, ci.lower)
+        @test all(isfinite, ci.upper)
     end
 
     @testset "GLMM replicates keep fast = $fast" for fast in (true, false)

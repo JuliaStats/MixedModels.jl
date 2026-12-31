@@ -9,8 +9,8 @@ using Suppressor
 using Tables
 using Test
 
-using GLM: Link
-using LinearAlgebra: LowerTriangular, rank
+using GLM: IdentityLink, Link
+using LinearAlgebra: Diagonal, LowerTriangular, mul!, rank
 using MixedModelsDatasets: dataset
 using RectangularFullPacked: TriangularRFP
 
@@ -119,6 +119,19 @@ end
         @test length(MixedModels.PCA(gm0)) == 1
         @test length(MixedModels.rePCA(gm0)) == 1
         @test length(gm0.rePCA) == 1
+        # see #965
+        for corr in (true, false)
+            @test MixedModels.rePCA(gm0; corr) == MixedModels.rePCA(gm0.LMM; corr)
+            @test only(MixedModels.PCA(gm0; corr)).corr == corr
+        end
+    end
+
+    @testset "islinear" begin
+        # see #965
+        data = (; y=repeat([3, 5, 8, 6], 10), g=repeat(string.('a':'e'); inner=8))
+        form = @formula(y ~ 1 + (1 | g))
+        @test islinear(GeneralizedLinearMixedModel(form, data, Poisson(), IdentityLink()))
+        @test !islinear(GeneralizedLinearMixedModel(form, data, Poisson()))
     end
     # the next three values are not well defined in the optimization
     #@test isapprox(logdet(gm1), 75.7217, atol=0.1)
@@ -491,6 +504,40 @@ end
     @test isapprox(first(gm5.θ), 0.4121684550775567, atol=1.e-3)
     @test isapprox(first(gm5.β), -0.13860166843315044, atol=1.e-3)
     @test isapprox(last(gm5.β), -0.034414458364713504, atol=1.e-3)
+end
+
+# see #961
+@testset "amalgamate = false with two scalar terms" begin
+    contra = dataset(:contra)
+    form = @formula(use ~ 1 + age + (1 | dist) + (0 + age | dist))
+    gm = fit(MixedModel, form, contra, Bernoulli(); fast=true, progress=false)
+    gmsep = fit(
+        MixedModel, form, contra, Bernoulli(); amalgamate=false, fast=true, progress=false
+    )
+    @test length(gmsep.reterms) == 2
+    @test objective(gmsep) ≈ objective(gm)
+    @test gmsep.θ ≈ gm.θ rtol = 1e-2
+    @test gmsep.β ≈ gm.β rtol = 1e-3
+
+    # the off-diagonal block is updated when the weights change
+    lm = LinearMixedModel(
+        @formula(reaction ~ 1 + days + (1 | subj) + (0 + days | subj)),
+        dataset(:sleepstudy);
+        amalgamate=false,
+        wts=ones(180),
+    )
+    @test lm.A[2] isa Diagonal
+    wts = range(1, 2; length=180)
+    MixedModels.reweight!(lm, wts)
+    a, b = lm.reterms
+    @test lm.A[2] ≈ Diagonal([sum((wts .* a.z' .* b.z')[a.refs .== i]) for i in 1:18])
+
+    # the product for different grouping factors is not diagonal
+    re = MixedModel(@formula(yield ~ 1 + (1 | batch)), dataset(:dyestuff)).reterms[1]
+    other = deepcopy(re)
+    reverse!(other.refs)
+    @test_throws ArgumentError mul!(Diagonal(zeros(6)), re', other)
+    @test_throws DimensionMismatch mul!(copy(lm.A[2]), re', other)
 end
 
 # see #958

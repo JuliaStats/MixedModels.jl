@@ -9,6 +9,17 @@ Unreleased
 - The FiniteDiff.jl extension now supports `GeneralizedLinearMixedModel`s: `FiniteDiff.finite_difference_gradient` and `FiniteDiff.finite_difference_hessian` evaluate the gradient and the Hessian of the objective with respect to `[β; θ]` (`fast=false`, the default) or `θ` (`fast=true`).
   Both also support adaptive Gauss-Hermite quadrature. [#986]
 
+MixedModels v5.17.0 Release Notes
+================================
+- New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.
+  For a `LinearMixedModel`, the expected and observed information of the fixed effects are the same; for a `GeneralizedLinearMixedModel`, `expected=false` throws an `ArgumentError`.[#981]
+- `shortestcovint` now returns the correct interval when the values include `-Inf`.
+  Previously, the interval was shifted by the number of such values.[#988]
+- `islinear` for a `GeneralizedLinearMixedModel` now returns `true` for models with an `IdentityLink`.
+  Previously, it always returned `false`.[#988]
+- Showing a `PCA` with `variances=true` no longer throws an error when `stddevs=false`, the default.[#988]
+- `MixedModels.PCA` and `MixedModels.rePCA` now accept the keyword argument `corr` for a `GeneralizedLinearMixedModel`, as they do for a `LinearMixedModel`.[#988]
+
 MixedModels v5.16.1 Release Notes
 ================================
 - `==` and `isapprox` for a `MixedModelFitCollection` no longer throw a `TypeError` for the bootstrap replicates of a `GeneralizedLinearMixedModel` without a dispersion parameter, e.g. with a `Bernoulli`, `Binomial` or `Poisson` response.
@@ -23,9 +34,18 @@ MixedModels v5.16.1 Release Notes
   Similarly, `zerocorr(1 + x | g)` is not nested in a model in which `x` is centered differently, unless that model estimates the correlation.[#982]
 - `isnested` now supports models constructed with `amalgamate=false`.
   Previously, only one of the terms for a grouping factor was considered.[#982]
-- `fit!` for a `GeneralizedLinearMixedModel` with `fast=false` no longer treats the fixed-effects coefficients as bounded below by zero when it checks whether very small elements of `θ` can be set to zero.
-  Previously, small positive coefficients, e.g. of a covariate with large values, were set to zero together with `θ`.
-  This usually increased the objective, so that the change was rejected and `θ` kept a tiny nonzero value; `issingular` then returned `false` for a singular fit.[#958]
+- `fit!` for a `GeneralizedLinearMixedModel` with `fast=false` no longer treats the fixed-effects coefficients as bounded below by zero when it checks whether very small elements of `θ` can be set to zero. [#983]
+- `zerocorr` terms with a single column, e.g. `zerocorr(0 + x | g)`, are now supported and equivalent to the term without `zerocorr`.[#984]
+- The standard deviations of the random effects in `tbl` of a bootstrap are no longer `missing` for `zerocorr` terms in models without a dispersion parameter, e.g. `Bernoulli` models. [#984]
+- `restoreoptsum!` now also restores `backend`, `maxtime`, `xtol_abs`, `rhobeg` and `rhoend`.
+  Previously, these settings silently kept their current values, and refitting a restored model that was fit with PRIMA threw an error.
+  There is now a warning if the restored backend is not available, e.g. because PRIMA.jl is not loaded.[#987]
+- Several functions now support models constructed with `amalgamate=false` that have more than one term for a grouping factor.[#985]
+  - `condVar` and `condVartables` no longer return the values of the first term for all terms with the same grouping factor.
+    `condVar(m, fname)` accepts the names used by `raneftables` for the additional terms, e.g. `Symbol("subj.2")`.
+  - `parametricbootstrap` and `restorereplicates` no longer throw an error about duplicate field names.
+    The bootstrap uses the same names for the additional terms.
+  - Constructing a `GeneralizedLinearMixedModel` with two scalar terms for the same grouping factor, or changing the weights of such a `LinearMixedModel`, no longer throws an `AssertionError`.
 
 MixedModels v5.16.0 Release Notes
 ================================
@@ -1089,7 +1109,6 @@ Package dependencies
 [#948]: https://github.com/JuliaStats/MixedModels.jl/issues/948
 [#949]: https://github.com/JuliaStats/MixedModels.jl/issues/949
 [#950]: https://github.com/JuliaStats/MixedModels.jl/issues/950
-[#958]: https://github.com/JuliaStats/MixedModels.jl/issues/958
 [#959]: https://github.com/JuliaStats/MixedModels.jl/issues/959
 [#969]: https://github.com/JuliaStats/MixedModels.jl/issues/969
 [#970]: https://github.com/JuliaStats/MixedModels.jl/issues/970
@@ -1101,8 +1120,14 @@ Package dependencies
 [#978]: https://github.com/JuliaStats/MixedModels.jl/issues/978
 [#979]: https://github.com/JuliaStats/MixedModels.jl/issues/979
 [#980]: https://github.com/JuliaStats/MixedModels.jl/issues/980
+[#981]: https://github.com/JuliaStats/MixedModels.jl/issues/981
 [#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
+[#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
+[#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
+[#985]: https://github.com/JuliaStats/MixedModels.jl/issues/985
 [#986]: https://github.com/JuliaStats/MixedModels.jl/issues/986
+[#987]: https://github.com/JuliaStats/MixedModels.jl/issues/987
+[#988]: https://github.com/JuliaStats/MixedModels.jl/issues/988
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999

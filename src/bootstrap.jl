@@ -142,7 +142,7 @@ function restorereplicates(
         map(vv -> T.(vv), m.λ), # also does a deepcopy if no type conversion is necessary
         getfield.(m.reterms, :inds),
         T.(lowerbd(m)),
-        NamedTuple{Symbol.(fnames(m))}(map(t -> Tuple(t.cnames), m.reterms)),
+        NamedTuple{_unique_fnames(m)}(map(t -> Tuple(t.cnames), m.reterms)),
     )
 end
 
@@ -411,7 +411,7 @@ function parametricbootstrap(
         map(vv -> ftype.(vv), morig.λ), # also does a deepcopy if no type conversion is necessary
         getfield.(morig.reterms, :inds),
         ftype.(lowerbd(morig)),
-        NamedTuple{Symbol.(fnames(morig))}(map(t -> Tuple(t.cnames), morig.reterms)),
+        NamedTuple{_unique_fnames(morig)}(map(t -> Tuple(t.cnames), morig.reterms)),
     )
 end
 
@@ -649,7 +649,8 @@ function shortestcovint(v, level=0.95)
     if stop < (start + ilen - 1)
         return (vv[1], vv[end])
     end
-    len, i = findmin([vv[i + ilen - 1] - vv[i] for i in start:(stop + 1 - ilen)])
+    _, i = findmin(i -> vv[i + ilen - 1] - vv[i], start:(stop + 1 - ilen))
+    i += start - 1      # `findmin` returns the position within the range
     return (vv[i], vv[i + ilen - 1])
 end
 
@@ -797,7 +798,9 @@ function _syms(bsamp::MixedModelBootstrap)
     return append!(syms, _generatesyms('θ', length(θ)))
 end
 
-function σρ!(v::AbstractVector, d::Diagonal, σ)
+function σρ!(v::AbstractVector, d::Diagonal{T}, σ) where {T}
+    # see the method for LowerTriangular
+    σ = coalesce(σ, one(T))
     return append!(v, σ .* d.diag)
 end
 
