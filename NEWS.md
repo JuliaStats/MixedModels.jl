@@ -15,6 +15,9 @@ MixedModels v5.16.1 Release Notes
 - `fit!` for a `GeneralizedLinearMixedModel` with `fast=false` no longer treats the fixed-effects coefficients as bounded below by zero when it checks whether very small elements of `θ` can be set to zero. [#983]
 - `zerocorr` terms with a single column, e.g. `zerocorr(0 + x | g)`, are now supported and equivalent to the term without `zerocorr`.[#984]
 - The standard deviations of the random effects in `tbl` of a bootstrap are no longer `missing` for `zerocorr` terms in models without a dispersion parameter, e.g. `Bernoulli` models. [#984]
+- `restoreoptsum!` now also restores `backend`, `maxtime`, `xtol_abs`, `rhobeg` and `rhoend`.
+  Previously, these settings silently kept their current values, and refitting a restored model that was fit with PRIMA threw an error.
+  There is now a warning if the restored backend is not available, e.g. because PRIMA.jl is not loaded.[#987]
 
 MixedModels v5.16.0 Release Notes
 ================================
@@ -1092,6 +1095,7 @@ Package dependencies
 [#982]: https://github.com/JuliaStats/MixedModels.jl/issues/982
 [#983]: https://github.com/JuliaStats/MixedModels.jl/issues/983
 [#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
+[#987]: https://github.com/JuliaStats/MixedModels.jl/issues/987
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
