@@ -242,6 +242,7 @@ The canonical link, which is `LogitLink` for the `Bernoulli` distribution, is us
 
 Note that, in keeping with convention in the [`GLM` package](https://github.com/JuliaStats/GLM.jl), the distribution family for a binary (i.e. 0/1) response is the `Bernoulli` distribution.
 The `Binomial` distribution is only used when the response is the fraction of trials returning a positive, in which case the number of trials must be specified as the case weights.
+See [Weights](@ref) for details.
 
 ### Optional arguments to fit
 

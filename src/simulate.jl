@@ -38,7 +38,6 @@ corresponding to redundant columns will be ignored.
 function simulate!(
     rng::AbstractRNG, m::LinearMixedModel{T}; β=fixef(m), σ=m.σ, θ=T[]
 ) where {T}
-    # XXX should we add support for doing something with weights?
     isempty(θ) || setθ!(m, θ)
     simulate!(rng, m.y, m; β, σ, θ=T[])
     return unfit!(m)
@@ -81,19 +80,39 @@ possible to avoid creating multiple `Distribution` objects.
 Note that `n` is the `n` parameter for the Binomial distribution,
 *not* the number of draws from the RNG. It is then used to change the
 random draw (an integer in [0, n]) into a probability (a float in [0,1]).
+It is ignored for all other distributions.
+
+`scale` is the standard deviation σ, so the dispersion parameter is `ϕ = σ²`.
+It is `missing` exactly for those families that have no dispersion parameter,
+where the location determines the variance on its own.
 """
-function _rand(rng::AbstractRNG, d::Distribution, location, scale=NaN, n=1)
-    if !ismissing(scale)
-        throw(ArgumentError("Families with a dispersion parameter not yet supported"))
-    end
+function _rand(rng::AbstractRNG, d::Distribution, location, scale=missing, n=1)
+    # only for the binomial is the response a proportion, i.e. a draw divided by n
+    d isa Binomial && return rand(rng, Binomial(Int(n), location)) / n
+    return float(rand(rng, _rand_dist(d, location, scale)))
+end
 
-    if d isa Binomial
-        dist = Binomial(Int(n), location)
-    else
-        dist = typeof(d)(location)
-    end
+"""
+    _rand_dist(d::Distribution, location, scale)
 
-    return rand(rng, dist) / n
+The distribution to draw a simulated response from, given the mean `location`
+and the standard deviation `scale` (`missing` for families without a dispersion
+parameter).
+
+The parameterizations below are those for which `var(dist)` matches the variance
+function GLM.jl uses for the family, with `ϕ = scale²`: `ϕ` for `Normal`, `ϕμ²`
+for `Gamma`, and `ϕμ³` for `InverseGaussian`.
+"""
+_rand_dist(d::Distribution, location, ::Missing) = typeof(d)(location)
+# these are not parameterized by their mean; cf. GLM.loglik_obs
+_rand_dist(::Geometric, location, ::Missing) = Geometric(inv(1 + location))
+function _rand_dist(d::NegativeBinomial, location, ::Missing)
+    return NegativeBinomial(d.r, d.r / (d.r + location))
+end
+_rand_dist(::Normal, location, scale) = Normal(location, scale)
+_rand_dist(::Gamma, location, scale) = Gamma(inv(abs2(scale)), location * abs2(scale))
+function _rand_dist(::InverseGaussian, location, scale)
+    return InverseGaussian(location, inv(abs2(scale)))
 end
 
 function simulate!(m::MixedModel{T}; β=fixef(m), σ=m.σ, θ=T[]) where {T}
@@ -102,9 +121,9 @@ end
 
 """
     simulate!([rng::AbstractRNG,] y::AbstractVector, m::MixedModel{T}[, newdata];
-                    β = coef(m), σ = m.σ, θ = T[], wts=m.wts)
+                    β = coef(m), σ = m.σ, θ = T[])
     simulate([rng::AbstractRNG,] m::MixedModel{T}[, newdata];
-                    β = coef(m), σ = m.σ, θ = T[], wts=m.wts)
+                    β = coef(m), σ = m.σ, θ = T[])
 
 Simulate a new response vector, optionally overwriting a pre-allocated vector.
 
@@ -123,8 +142,12 @@ Unlike `predict`, there is no `type` parameter for `GeneralizedLinearMixedModel`
 because the noise term in the model and simulation is always on the response
 scale.
 
-The `wts` argument is currently ignored except for `GeneralizedLinearMixedModel`
-models with a `Binomial` distribution.
+The simulation takes precision weights, i.e. those of a `LinearMixedModel` or of a
+`GeneralizedLinearMixedModel` with `weighttype=:precision`, and the number of trials in a
+`Binomial` model into account. Other weights are frequency weights and do not affect the
+simulated values. The weights of `m` do not apply to `newdata`; instead, the weights for
+`newdata` can be specified with the keyword argument `weights`. They are required for a
+`Binomial` model.
 
 The offset of a `GeneralizedLinearMixedModel` is included in the simulation.
 Offsets are not supported for new data.
@@ -145,6 +168,7 @@ function simulate!(
     β=fixef(m),
     σ=m.σ,
     θ=m.θ,
+    weights=[],
 )
     # the easiest thing here is to just assemble a new model and
     # pass that to the other simulate methods....
@@ -154,7 +178,9 @@ function simulate!(
     # (as part of the applied schema)
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
-    mnew = LinearMixedModel(f, newdata; contrasts=contr, amalgamate=_isamalgamated(m))
+    mnew = LinearMixedModel(
+        f, newdata; contrasts=contr, amalgamate=_isamalgamated(m), weights
+    )
     θ = _permuteθ(θ, m, mnew)
     # XXX why not simulate into y instead of simulating into mnew.y and then copying?
     # Well, it turns out that the call to randn!(rng, y)
@@ -189,6 +215,9 @@ function _simulate!(
     # initialize y to standard normal
     randn!(rng, y)
 
+    # the variance of an observation with weight w is σ²/w
+    isempty(m.sqrtwts) || (y ./= m.sqrtwts)
+
     # add the unscaled random effects
     for trm in m.reterms
         unscaledre!(rng, y, trm)
@@ -206,7 +235,17 @@ function simulate!(
     β=fixef(m),
     σ=m.σ,
     θ=m.θ,
+    weights=[],
 )
+    # without weights, the new model would be Bernoulli
+    if m.resp.d isa Binomial && isempty(weights)
+        throw(
+            ArgumentError(
+                "simulating new data from a Binomial model requires the number of trials, " *
+                "specified with the keyword argument `weights`",
+            ),
+        )
+    end
     # the easiest thing here is to just assemble a new model and
     # pass that to the other simulate methods....
     # this can probably be made much more efficient
@@ -216,7 +255,8 @@ function simulate!(
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
     mnew = GeneralizedLinearMixedModel(
-        f, newdata, m.resp.d, Link(m.resp); contrasts=contr, amalgamate=_isamalgamated(m)
+        f, newdata, m.resp.d, Link(m.resp);
+        contrasts=contr, amalgamate=_isamalgamated(m), weights, weighttype=m.weighttype,
     )
     θ = _permuteθ(θ, m, mnew)
     # XXX why not simulate into y instead of simulating into mnew.y and then copying?
@@ -278,16 +318,17 @@ function _simulate!(
     # assemble the linear predictor
 
     # add the unscaled random effects
-    # note that unit scaling may not be correct for
-    # families with a dispersion parameter
     @inbounds for trm in m.reterms
         unscaledre!(rng, η, trm)
     end
 
-    # add fixed-effects contribution
-    # note that unit scaling may not be correct for
-    # families with a dispersion parameter
-    mul!(η, X, β, one(T), one(T))
+    # scale the random effects by σ and add the fixed-effects contribution.
+    # θ is relative to the scale parameter -- b = σΛu with u ~ N(0, I), i.e.
+    # Var(b) = ϕΛΛ' -- so the random effects have to be scaled by σ here just
+    # as they are on the LinearMixedModel path.  σ is 1 for families without a
+    # dispersion parameter, where `σ` itself is `missing`.
+    resc = dispersion_parameter(m) ? σ : one(T)
+    mul!(η, X, β, one(T), resc)
 
     if resp === nothing
         isempty(m.resp.offset) || (η .+= m.resp.offset)
@@ -299,7 +340,9 @@ function _simulate!(
     # convert to the distribution / add in noise
     @inbounds for (idx, val) in enumerate(μ)
         n = isempty(m.wt) ? 1 : m.wt[idx]
-        y[idx] = _rand(rng, d, val, σ, n)
+        # with precision weights, the dispersion of an observation is ϕ / w
+        scale = m.weighttype == :precision ? σ / sqrt(T(n)) : σ
+        y[idx] = _rand(rng, d, val, scale, n)
     end
 
     return y
