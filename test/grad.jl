@@ -11,7 +11,8 @@ using Test
 using MixedModels:
     GradientWorkspace, GRAD_PANEL, _crossacc_blas3!, _trimulsp!, _trmulT!,
     _mulsub!, _ldivL!, _patternmirror, _productcontained, _blockaligned,
-    GRAD_STATIC_K, GRAD_STATIC_ROWS, ReMat, TriangularRFP, UniformBlockDiagonal,
+    GRAD_SPARSE_DENSITY, GRAD_STATIC_K, GRAD_STATIC_ROWS, ReMat, TriangularRFP,
+    UniformBlockDiagonal,
     _facecontract!, _facecontract_rows!, _gramfaces_acc!, _selcontract!,
     dataset
 
@@ -427,6 +428,20 @@ perturb(θ::AbstractVector) = θ .* 0.75 .+ 0.125
         # comparison above covers both paths
         @test !wb.sparserhs[1]
         @test ws.sparserhs[1]
+
+        # storing the entries of S changes neither the path nor the gradient, and both
+        # paths store the same entries
+        S21 = map((GRAD_SPARSE_DENSITY, 1.0)) do sparse_density
+            w = GradientWorkspace(m; sparse_density, store_scalar=true)
+            @test w.path[2, 1] === (isone(sparse_density) ? :scalar : :scalar3)
+            g = zeros(2)
+            objective_gradient!(w, g, m)
+            @test g ≈ gb rtol = 1e-10
+            return w.S[2, 1]
+        end
+        @test first(S21) isa SparseMatrixCSC
+        @test first(S21) ≈ last(S21) rtol = 1e-10
+        @test isempty(wb.S[2, 1])
     end
 
     @testset "triangular kernels n=$n" for n in (7, 8)
