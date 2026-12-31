@@ -21,6 +21,7 @@ makedocs(;
         "index.md",
         "for_r_users.md",
         "constructors.md", #
+        "covariance_structures.md",
         "optimization.md", #
         "GaussHermite.md",
         "prediction.md",

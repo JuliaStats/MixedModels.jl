@@ -133,7 +133,7 @@ function MixedModels.fd_deviance(model::LinearMixedModel, θ::AbstractVector{T})
 end
 
 function _fd_objective(model::LinearMixedModel, AA::Vector, LL::Vector, RR::Vector, θ)
-    setθ!(RR, model.parmap, θ)
+    setθ!(RR, θ)
     updateL!(AA, LL, RR)
 
     r² = pwrss(LL)
