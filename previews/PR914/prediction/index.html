@@ -25,26 +25,26 @@ days          10.4673    0.801735  13.06    &lt;1e-38
 ──────────────────────────────────────────────────
 </code></pre><h2 id="Prediction"><a class="docs-heading-anchor" href="#Prediction">Prediction</a><a id="Prediction-1"></a><a class="docs-heading-anchor-permalink" href="#Prediction" title="Permalink"></a></h2><p>The simplest form of prediction are the fitted values from the model: they are indeed the model&#39;s predictions for the observed data.</p><pre><code class="language-julia hljs">predict(slpm) ≈ fitted(slpm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><p>When generalizing to new data, we need to consider what happens if there are new, previously unobserved levels of the grouping variable(s). MixedModels.jl provides three options:</p><ol><li><code>:error</code>: error on encountering unobserved levels</li><li><code>:population</code>: use population values (i.e. only the fixed effects) for observations with unobserved levels</li><li><code>:missing</code>: return <code>missing</code> for observations with unobserved levels.</li></ol><p>Providing either no prediction (<code>:error</code>, <code>:missing</code>) or providing the population-level values seem to be the most reasonable ways for <em>predicting</em> new values. For <em>simulating</em> new values based on previous estimates of the variance components, use <code>simulate</code>.</p><p>In the case where there are no new levels of the grouping variable, all three of these methods provide the same results:</p><pre><code class="language-julia hljs">predict(slpm, slp; new_re_levels=:population) ≈ fitted(slpm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><pre><code class="language-julia hljs">predict(slpm, slp; new_re_levels=:missing) ≈ fitted(slpm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><pre><code class="language-julia hljs">predict(slpm, slp; new_re_levels=:error) ≈ fitted(slpm)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><p>In the case where there are new levels of the grouping variable, these methods differ.</p><pre><code class="language-julia hljs"># create a new level
 slp2 = transform(slp, :subj =&gt; ByRow(x -&gt; (x == &quot;S308&quot; ? &quot;NEW&quot; : x)) =&gt; :subj)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"><span class="sgr1">180×3 DataFrame</span>
-<span class="sgr1"> Row </span>│<span class="sgr1"> subj    days  reaction </span>
-<span class="sgr1">     </span>│<span class="sgr90"> String  Int8  Float32  </span>
-─────┼────────────────────────
-   1 │ NEW        0   249.56
-   2 │ NEW        1   258.705
-   3 │ NEW        2   250.801
-   4 │ NEW        3   321.44
-   5 │ NEW        4   356.852
-   6 │ NEW        5   414.69
-   7 │ NEW        6   382.204
-   8 │ NEW        7   290.149
-  ⋮  │   ⋮      ⋮       ⋮
- 174 │ S372       3   310.632
- 175 │ S372       4   287.173
- 176 │ S372       5   329.608
- 177 │ S372       6   334.482
- 178 │ S372       7   343.22
- 179 │ S372       8   369.142
- 180 │ S372       9   364.124
-<span class="sgr36">              165 rows omitted</span></code></pre><pre><code class="language-julia hljs">try
+<span class="sgr1"> Row </span>│<span class="sgr1"> subj       days  reaction </span>
+<span class="sgr1">     </span>│<span class="sgr90"> Abstract…  Int8  Float32  </span>
+─────┼───────────────────────────
+   1 │ NEW           0   249.56
+   2 │ NEW           1   258.705
+   3 │ NEW           2   250.801
+   4 │ NEW           3   321.44
+   5 │ NEW           4   356.852
+   6 │ NEW           5   414.69
+   7 │ NEW           6   382.204
+   8 │ NEW           7   290.149
+  ⋮  │     ⋮       ⋮       ⋮
+ 174 │ S372          3   310.632
+ 175 │ S372          4   287.173
+ 176 │ S372          5   329.608
+ 177 │ S372          6   334.482
+ 178 │ S372          7   343.22
+ 179 │ S372          8   369.142
+ 180 │ S372          9   364.124
+<span class="sgr36">                 165 rows omitted</span></code></pre><pre><code class="language-julia hljs">try
   predict(slpm, slp2; new_re_levels=:error)
 catch e
   show(e)
@@ -158,8 +158,8 @@ df</code></pre><pre class="documenter-example-output"><code class="nohighlight h
  199 │     9  S20            0
  200 │    10  S20            0
 <span class="sgr36">               185 rows omitted</span></code></pre><pre><code class="language-julia hljs">ysim = simulate(MersenneTwister(42), slpm, df)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">200-element Vector{Float64}:
- 255.00430735858197
- 225.63870874332235
+ 255.004307358582
+ 225.63870874332233
  251.01336269094054
  257.9721414217453
  257.4099625048173
@@ -169,14 +169,14 @@ df</code></pre><pre class="documenter-example-output"><code class="nohighlight h
  283.7280423524264
  285.31753981873834
    ⋮
- 197.40285825914594
+ 197.40285825914592
  138.22163884565128
  187.1902823282869
- 215.8707972155377
+ 215.87079721553772
  220.45576284379194
  267.60326412226425
  245.39797355447934
- 304.043678899248
+ 304.04367889924805
  253.6561328566359</code></pre><p>Note that this is a convenience method for creating a new model and then using the parameters from the old model to call <code>simulate</code> on that model. In other words, this method incurs the cost of constructing a new model and then discarding it. If you could re-use that model (e.g., fitting that model as part of a simulation study), it often makes sense to do these steps to perform these steps explicitly and avoid the unnecessary construction and discarding of an intermediate model:</p><pre><code class="language-julia hljs">msim = LinearMixedModel(@formula(reaction ~ 1 + days + (1|subj)), df)
 simulate!(MersenneTwister(42), msim; θ=slpm.θ, β=slpm.β, σ=slpm.σ)
 response(msim) ≈ ysim</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">true</code></pre><pre><code class="language-julia hljs">fit!(msim)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Linear mixed model fit by maximum likelihood
@@ -197,4 +197,4 @@ Fixed-effects parameters:
 (Intercept)  250.284      9.32369   26.84    &lt;1e-99
 days           8.08794    0.761227  10.62    &lt;1e-25
 ───────────────────────────────────────────────────
-</code></pre><p>For simulating from generalized linear mixed models, there is no <code>type</code> option because the observation-level always occurs at the level of the response and not of the linear predictor.</p><div class="admonition is-warning" id="Warning-36cda989837ea7b5"><header class="admonition-header">Warning<a class="admonition-anchor" href="#Warning-36cda989837ea7b5" title="Permalink"></a></header><div class="admonition-body"><p>Simulating the model response in place may not yield the same result as simulating into a pre-allocated or new vector, depending on choice of pseudorandom number generator. Random number generation in Julia allows optimization based on type, and the internal storage type of the model response (currently a view into a matrix storing the concatenated fixed-effects model matrix and the response) may not match the type of a pre-allocated or new vector. See also <a href="https://discourse.julialang.org/t/weird-prng-behavior/63186">discussion here</a>.</p></div></div><div class="admonition is-info" id="Note-b2ac2eee9e6ddf2e"><header class="admonition-header">Note<a class="admonition-anchor" href="#Note-b2ac2eee9e6ddf2e" title="Permalink"></a></header><div class="admonition-body"><p>All the methods that take new data as a table construct an additional <code>MixedModel</code> behind the scenes, even when the new data is exactly the same as the data that the model was fitted to. For the simulation methods in particular, these thus form a convenience wrapper for constructing a new model and calling <code>simulate</code> without new data on that model with the parameters from the original model.</p></div></div></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../GaussHermite/">« Normalized Gauss-Hermite Quadrature</a><a class="docs-footer-nextpage" href="../weights/">Weights »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Sunday 27 December 2026 20:34">Sunday 27 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body><div data-docstringscollapsed="true"></div></html>
+</code></pre><p>For simulating from generalized linear mixed models, there is no <code>type</code> option because the observation-level always occurs at the level of the response and not of the linear predictor.</p><div class="admonition is-warning" id="Warning-36cda989837ea7b5"><header class="admonition-header">Warning<a class="admonition-anchor" href="#Warning-36cda989837ea7b5" title="Permalink"></a></header><div class="admonition-body"><p>Simulating the model response in place may not yield the same result as simulating into a pre-allocated or new vector, depending on choice of pseudorandom number generator. Random number generation in Julia allows optimization based on type, and the internal storage type of the model response (currently a view into a matrix storing the concatenated fixed-effects model matrix and the response) may not match the type of a pre-allocated or new vector. See also <a href="https://discourse.julialang.org/t/weird-prng-behavior/63186">discussion here</a>.</p></div></div><div class="admonition is-info" id="Note-b2ac2eee9e6ddf2e"><header class="admonition-header">Note<a class="admonition-anchor" href="#Note-b2ac2eee9e6ddf2e" title="Permalink"></a></header><div class="admonition-body"><p>All the methods that take new data as a table construct an additional <code>MixedModel</code> behind the scenes, even when the new data is exactly the same as the data that the model was fitted to. For the simulation methods in particular, these thus form a convenience wrapper for constructing a new model and calling <code>simulate</code> without new data on that model with the parameters from the original model.</p></div></div></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../GaussHermite/">« Normalized Gauss-Hermite Quadrature</a><a class="docs-footer-nextpage" href="../weights/">Weights »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Thursday 31 December 2026 16:54">Thursday 31 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body><div data-docstringscollapsed="true"></div></html>
