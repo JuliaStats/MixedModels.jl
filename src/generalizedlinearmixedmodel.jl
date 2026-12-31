@@ -598,6 +598,7 @@ function StatsAPI.fit!(
     end
     optsum.final = copy(optsum.initial)
 
+    optsum.fast = fast
     optsum.backend = backend
     optsum.optimizer = optimizer
 
@@ -613,9 +614,9 @@ function StatsAPI.fit!(
 
     ## check if very small parameter values bounded below by zero can be set to zero
     xmin_ = copy(xmin)
-    # log ϕ is unbounded, so a lower bound of -Inf keeps it out of the
-    # zero-snapping loop below -- snapping it would send ϕ to 1, not to 0
-    lb = fast ? lowerbd(m) : vcat(zero(β), lowerbd(m))
+    # neither β nor log ϕ is bounded, so small values must not be set to zero;
+    # for log ϕ, this would set ϕ to 1, not to 0
+    lb = fast ? lowerbd(m) : vcat(fill(T(-Inf), length(β)), lowerbd(m))
     isnothing(m.ϕ[]) || (lb = vcat(lb, T(-Inf)))
     for i in eachindex(xmin_)
         if iszero(lb[i]) && zero(T) < xmin_[i] < optsum.xtol_zero_abs
@@ -890,7 +891,7 @@ end
 getθ(m::GeneralizedLinearMixedModel) = copy(m.θ)
 getθ!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T} = copyto!(v, m.θ)
 
-StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link, GLM.IdentityLink)
+StatsAPI.islinear(m::GeneralizedLinearMixedModel) = isa(GLM.Link(m), GLM.IdentityLink)
 
 GLM.Link(m::GeneralizedLinearMixedModel) = GLM.Link(m.resp)
 
@@ -1117,7 +1118,7 @@ LinearAlgebra.rank(m::GeneralizedLinearMixedModel) = m.LMM.feterm.rank
 
 """
     refit!(m::GeneralizedLinearMixedModel[, y::Vector];
-           fast::Bool = (length(m.θ) == length(m.optsum.final) && isnothing(m.ϕ[])),
+           fast::Bool = m.optsum.fast,
            nAGQ::Integer = m.optsum.nAGQ,
            kwargs...)
 
@@ -1130,7 +1131,7 @@ If not specified, the `fast` and `nAGQ` options from the previous fit are used.
 """
 function refit!(
     m::GeneralizedLinearMixedModel;
-    fast::Bool=(length(m.θ) == length(m.optsum.final) && isnothing(m.ϕ[])),
+    fast::Bool=m.optsum.fast,
     nAGQ::Integer=m.optsum.nAGQ,
     kwargs...,
 )
@@ -1299,6 +1300,15 @@ function Base.show(
     return show(io, MIME("text/plain"), m, est)
 end
 
+function _check_information(::GeneralizedLinearMixedModel, expected::Bool)
+    expected || throw(
+        ArgumentError(
+            "the observed information is not available for generalized linear mixed models"
+        ),
+    )
+    return nothing
+end
+
 function stderror!(v::AbstractVector{T}, m::GeneralizedLinearMixedModel{T}) where {T}
     # initialize to appropriate NaN for rank-deficient case
     fill!(v, zero(T) / zero(T))
@@ -1398,8 +1408,13 @@ function StatsAPI.weights(m::GeneralizedLinearMixedModel{T}) where {T}
 end
 
 # delegate GLMM method to LMM field
-for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet), :PCA, :rePCA)
+for f in (:feL, :fetrm, :fixefnames, :(LinearAlgebra.logdet))
     @eval begin
         $f(m::GeneralizedLinearMixedModel) = $f(m.LMM)
+    end
+end
+for f in (:PCA, :rePCA)
+    @eval begin
+        $f(m::GeneralizedLinearMixedModel; corr::Bool=true) = $f(m.LMM; corr)
     end
 end

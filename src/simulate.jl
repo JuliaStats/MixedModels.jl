@@ -38,7 +38,8 @@ corresponding to redundant columns will be ignored.
 function simulate!(
     rng::AbstractRNG, m::LinearMixedModel{T}; β=fixef(m), σ=m.σ, θ=T[]
 ) where {T}
-    simulate!(rng, m.y, m; β, σ, θ)
+    isempty(θ) || setθ!(m, θ)
+    simulate!(rng, m.y, m; β, σ, θ=T[])
     return unfit!(m)
 end
 
@@ -54,17 +55,15 @@ function simulate!(
     # A better approach is to change the signature for updateμ!
     y = m.resp.y
 
-    _simulate!(rng, y, η, m, β, σ, θ, m.resp)
+    # unlike LMM, GLMM stores the truncated, pivoted vector directly
+    β = _pivotbeta(m, β; truncate=true)
+    isempty(θ) || setθ!(m, θ)
+    m.optsum.fast || setβ!(m, β)
 
-    # `_unfit_optsum!` discards everything that says how the model was fit, but a non-`nothing`
-    # ϕ tells `refit!` that ϕ is to be estimated jointly with β and θ (`fast=false`).
-    # Otherwise, `refit!(simulate!(m))` and hence `parametricbootstrap` would use a
-    # different estimator of ϕ than the original fit did.
-    ϕ = m.ϕ[]
+    _simulate!(rng, y, η, m, fullrankx(m), β, σ, m.resp)
+
     # the check of the initial values in `unfit!` is left to `refit!`
-    _unfit_optsum!(m)
-    m.ϕ[] = ϕ
-    return m
+    return _unfit_optsum!(m)
 end
 
 """
@@ -129,6 +128,11 @@ end
 Simulate a new response vector, optionally overwriting a pre-allocated vector.
 
 New data can be optionally provided in tabular format.
+`θ` is always specified in the order used by `m`, even if the random-effects terms are
+sorted differently for `newdata` because the relative numbers of levels differ.
+
+As for [`predict`](@ref), coefficients that were not estimable in the original fit are
+treated as zero, while all other coefficients are used even if `newdata` is rank deficient.
 
 This simulation includes sampling new values for the random effects. Thus in
 contrast to `predict`, there is no distinction in between "new" and
@@ -153,6 +157,8 @@ Offsets are not supported for new data.
     (besides the RNG) and `simulate` methods return the simulated response. This is
     in contrast to `simulate!` methods with a `m::MixedModel` as the first argument,
     which modify the model's response and return the entire modified model.
+    The methods that return the simulated response do not change the parameters of the
+    model, even if different values are specified via `β`, `σ` or `θ`.
 """
 function simulate!(
     rng::AbstractRNG,
@@ -172,16 +178,19 @@ function simulate!(
     # (as part of the applied schema)
     # contr here are the fast Grouping contrasts
     f, contr = _abstractify_grouping(m.formula)
-    mnew = LinearMixedModel(f, newdata; contrasts=contr, weights)
-    # XXX why not do simulate!(rng, y, mnew; β=β, σ=σ, θ=θ)
-    # instead of simulating the model and then copying?
+    mnew = LinearMixedModel(
+        f, newdata; contrasts=contr, amalgamate=_isamalgamated(m), weights
+    )
+    θ = _permuteθ(θ, m, mnew)
+    # XXX why not simulate into y instead of simulating into mnew.y and then copying?
     # Well, it turns out that the call to randn!(rng, y)
     # gives different results at the tail end of the array
     # for y <: view(::Matrix{Float64}, :, 3) than y <: Vector{Float64}
     # I don't know why, but this doesn't actually incur an
     # extra computation and gives consistent results at the price
     # of an allocationless copy
-    simulate!(rng, mnew; β, σ, θ)
+    setθ!(mnew, θ)
+    _simulate!(rng, mnew.y, mnew, mnew.feterm.x, _repivotβ(β, m, mnew), σ)
     return copy!(y, mnew.y)
 end
 
@@ -189,10 +198,20 @@ function simulate!(
     rng::AbstractRNG, y::AbstractVector, m::LinearMixedModel{T}; β=fixef(m), σ=m.σ, θ=m.θ
 ) where {T}
     β = _pivotbeta(m, β; truncate=true)
-    σ = T(σ)
-    θ = convert(Vector{T}, θ)
-    isempty(θ) || setθ!(m, θ)
+    return _withθ(m, θ) do
+        return _simulate!(rng, y, m, fullrankx(m), β, σ)
+    end
+end
 
+# simulate from `m` with its current θ and the fixed-effects contribution `X * β`
+function _simulate!(
+    rng::AbstractRNG,
+    y::AbstractVector,
+    m::LinearMixedModel{T},
+    X::AbstractMatrix,
+    β::AbstractVector,
+    σ,
+) where {T}
     # initialize y to standard normal
     randn!(rng, y)
 
@@ -205,7 +224,7 @@ function simulate!(
     end
 
     # scale by σ and add fixed-effects contribution
-    return mul!(y, fullrankx(m), β, one(T), σ)
+    return mul!(y, X, β, one(T), T(σ))
 end
 
 function simulate!(
@@ -237,18 +256,21 @@ function simulate!(
     f, contr = _abstractify_grouping(m.formula)
     mnew = GeneralizedLinearMixedModel(
         f, newdata, m.resp.d, Link(m.resp);
-        contrasts=contr, weights, weighttype=m.weighttype,
+        contrasts=contr, amalgamate=_isamalgamated(m), weights, weighttype=m.weighttype,
     )
-    # XXX why not do simulate!(rng, y, mnew; β, σ, θ)
-    # instead of simulating the model and then copying?
+    θ = _permuteθ(θ, m, mnew)
+    # XXX why not simulate into y instead of simulating into mnew.y and then copying?
     # Well, it turns out that the call to randn!(rng, y)
     # gives different results at the tail end of the array
     # for y <: view(::Matrix{Float64}, :, 3) than y <: Vector{Float64}
     # I don't know why, but this doesn't actually incur an
     # extra computation and gives consistent results at the price
     # of an allocationless copy
-    simulate!(rng, mnew; β, σ, θ)
-    return copy!(y, mnew.y)
+    setθ!(mnew, θ)
+    ynew = mnew.resp.y
+    η = zero(ynew)
+    _simulate!(rng, ynew, η, mnew, mnew.LMM.feterm.x, _repivotβ(β, m, mnew), σ)
+    return copy!(y, ynew)
 end
 
 function simulate!(
@@ -262,22 +284,23 @@ function simulate!(
     # make sure both scratch arrays are init'd to zero
     η = zeros(T, size(y))
     copyto!(y, η)
-    return _simulate!(rng, y, η, m, β, σ, θ)
+    β = _pivotbeta(m, β; truncate=true)
+    return _withθ(m, θ) do
+        return _simulate!(rng, y, η, m, fullrankx(m), β, σ)
+    end
 end
 
+# simulate from `m` with its current θ and the fixed-effects contribution `X * β`
 function _simulate!(
     rng::AbstractRNG,
     y::AbstractVector,
     η::AbstractVector,
     m::GeneralizedLinearMixedModel{T},
-    β,
+    X::AbstractMatrix,
+    β::AbstractVector,
     σ,
-    θ,
     resp=nothing,
 ) where {T}
-    # unlike LMM, GLMM stores the truncated, pivoted vector directly
-    β = _pivotbeta(m, β; truncate=true)
-
     dispersion_parameter(m) ||
         ismissing(σ) ||
         throw(
@@ -289,19 +312,8 @@ function _simulate!(
     if σ !== missing
         σ = T(σ)
     end
-    θ = convert(Vector{T}, θ)
 
     d = m.resp.d
-
-    # ϕ is supplied here through `σ`, not through the parameter vector; `params`
-    # never carries log ϕ, so `setβθ!` leaves the fitted `m.ϕ[]` alone and the
-    # non-mutating `simulate` does not change the fitted model's ϕ.
-    fast = (length(m.θ) == length(m.optsum.final))
-    setpar! = fast ? setθ! : setβθ!
-    params = fast ? θ : vcat(β, θ)
-    setpar!(m, params)
-
-    lm = m.LMM
 
     # assemble the linear predictor
 
@@ -316,7 +328,7 @@ function _simulate!(
     # as they are on the LinearMixedModel path.  σ is 1 for families without a
     # dispersion parameter, where `σ` itself is `missing`.
     resc = dispersion_parameter(m) ? σ : one(T)
-    mul!(η, fullrankx(lm), β, one(T), resc)
+    mul!(η, X, β, one(T), resc)
 
     if resp === nothing
         isempty(m.resp.offset) || (η .+= m.resp.offset)
@@ -341,6 +353,71 @@ function simulate!(rng::AbstractRNG, y::AbstractVector, m::MixedModel, newdata; 
 end
 function simulate!(y::AbstractVector, m::MixedModel, newdata; kwargs...)
     return simulate!(Random.GLOBAL_RNG, y, m, Tables.columntable(newdata); kwargs...)
+end
+
+"""
+    _repivotβ(β::AbstractVector, m::MixedModel, mnew::MixedModel)
+
+Return the coefficients `β` for `m` in the order of the columns of `mnew.feterm.x`.
+
+The rank and the pivoting of the fixed-effects model matrix depend on the data, so `β`, which
+may be specified as for [`simulate!`](@ref), cannot be used with `fullrankx(mnew)`.
+The result has an element for each column, including those that are redundant in `mnew`.
+The coefficients of the columns that are redundant in `m` are zero.
+"""
+function _repivotβ(β::AbstractVector, m::MixedModel, mnew::MixedModel)
+    βpiv = _pivotbeta(m, β; truncate=false)
+    return βpiv[invperm(pivot(m))[pivot(mnew)]]
+end
+
+"""
+    _withθ(f, m::MixedModel, θ::AbstractVector)
+
+Call `f()` with the covariance parameters of `m` set to `θ` and restore them afterwards.
+
+If `θ` is empty, then the current values are used. Only `θ` and the `λ` of the random-effects
+terms are changed; `m.L` is not updated.
+"""
+function _withθ(f, m::MixedModel, θ::AbstractVector)
+    isempty(θ) && return f()
+    θold = copy(m.θ)
+    length(θ) == length(θold) || throw(
+        DimensionMismatch("length(θ) = $(length(θ)) should be $(length(θold))")
+    )
+    try
+        setθ!(m, θ)
+        return f()
+    finally
+        setθ!(m, θold)
+    end
+end
+
+# whether each grouping factor has only one term, as is always the case for amalgamate=true
+_isamalgamated(m::MixedModel) = allunique(fname.(m.reterms))
+
+# sort key to match the random-effects terms of models with the same formula but different data;
+# the column names distinguish terms with the same grouping factor for amalgamate=false
+_retermkey(trm::AbstractReMat) = (string(fname(trm)), trm.cnames)
+
+"""
+    _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
+
+Return `θ`, given in the order used by `m`, in the order used by `mnew`.
+
+`mnew` must have the same random-effects terms as `m`, but these may be in a different
+order: they are sorted by their number of random effects, which depends on the data.
+The terms are matched by the names of their grouping factor and columns.
+"""
+function _permuteθ(θ::AbstractVector, m::MixedModel, mnew::MixedModel)
+    length(θ) == length(m.θ) || throw(
+        DimensionMismatch("length(θ) = $(length(θ)) should be $(length(m.θ))")
+    )
+    ranks = invperm(sortperm(mnew.reterms; by=_retermkey))
+    perm = sortperm(m.reterms; by=_retermkey)[ranks]
+    stops = cumsum(nθ.(m.reterms))
+    return mapreduce(vcat, perm) do i
+        return θ[(stops[i] - nθ(m.reterms[i]) + 1):stops[i]]
+    end
 end
 
 """

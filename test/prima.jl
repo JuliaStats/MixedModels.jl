@@ -60,6 +60,21 @@ end
     @test prmodel.optsum.fitlog.θ[begin] == [1.0]
 end
 
+# see #962
+@testset "refit after restoreoptsum!" begin
+    m = LinearMixedModel(formula(last(models(:sleepstudy))), dataset(:sleepstudy))
+    m.optsum.rhoend = 1e-7
+    fit!(m; backend=:prima, optimizer=:bobyqa, progress=false)
+    io = IOBuffer()
+    saveoptsum(io, m)
+    restored = LinearMixedModel(formula(m), dataset(:sleepstudy))
+    restoreoptsum!(restored, seekstart(io))
+    @test restored.optsum == m.optsum
+    refit!(restored; progress=false)
+    @test restored.optsum.backend == :prima
+    @test objective(restored) ≈ objective(m)
+end
+
 @testset "optimization starts from initial" begin
     m = LinearMixedModel(@formula(reaction ~ 1 + days + (1 + days | subj)),
         dataset(:sleepstudy))
