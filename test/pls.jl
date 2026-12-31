@@ -648,6 +648,14 @@ end
         @test fmnc.rePCA.subj ≈ [0.5, 1.0]
         @test any(Ref(fmnc.PCA.subj.loadings) .≈ (I(2), I(2)[:, [2, 1]]))
         @test show(IOBuffer(), MixedModels.PCA(fmnc)) === nothing
+        # `variances` does not depend on `stddevs`, see #965
+        for stddevs in (true, false), variances in (true, false)
+            str = sprint(only(fmnc.PCA)) do io, pca
+                return show(io, MIME("text/plain"), pca; stddevs, variances)
+            end
+            @test occursin("Standard deviations:", str) == stddevs
+            @test occursin("\nVariances:", str) == variances
+        end
     end
 
     @test deviance(fmnc) ≈ 1752.003255140962 atol = 0.001

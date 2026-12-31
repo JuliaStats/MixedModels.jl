@@ -2,6 +2,12 @@ MixedModels v5.17.0 Release Notes
 ================================
 - New method `informationmatrix(m::MixedModel; expected=true)` for the information matrix of the fixed effects, i.e. the inverse of `vcov(m)` for full-rank models.
   For a `LinearMixedModel`, the expected and observed information of the fixed effects are the same; for a `GeneralizedLinearMixedModel`, `expected=false` throws an `ArgumentError`.[#981]
+- `shortestcovint` now returns the correct interval when the values include `-Inf`.
+  Previously, the interval was shifted by the number of such values.[#988]
+- `islinear` for a `GeneralizedLinearMixedModel` now returns `true` for models with an `IdentityLink`.
+  Previously, it always returned `false`.[#988]
+- Showing a `PCA` with `variances=true` no longer throws an error when `stddevs=false`, the default.[#988]
+- `MixedModels.PCA` and `MixedModels.rePCA` now accept the keyword argument `corr` for a `GeneralizedLinearMixedModel`, as they do for a `LinearMixedModel`.[#988]
 
 MixedModels v5.16.1 Release Notes
 ================================
@@ -1109,6 +1115,7 @@ Package dependencies
 [#984]: https://github.com/JuliaStats/MixedModels.jl/issues/984
 [#985]: https://github.com/JuliaStats/MixedModels.jl/issues/985
 [#987]: https://github.com/JuliaStats/MixedModels.jl/issues/987
+[#988]: https://github.com/JuliaStats/MixedModels.jl/issues/988
 [#997]: https://github.com/JuliaStats/MixedModels.jl/issues/997
 [#998]: https://github.com/JuliaStats/MixedModels.jl/issues/998
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
