@@ -1,7 +1,7 @@
 MixedModels Unreleased Changes
 ==============================
 - `profile` displays the current parameter and the number of parameters still to start.
-  Set `progress=false` to hide these messages.[#PR]
+  Set `progress=false` to hide these messages.[#1005]
 
 MixedModels v5.17.0 Release Notes
 ================================
@@ -1126,3 +1126,4 @@ Package dependencies
 [#999]: https://github.com/JuliaStats/MixedModels.jl/issues/999
 [#1001]: https://github.com/JuliaStats/MixedModels.jl/issues/1001
 [#1002]: https://github.com/JuliaStats/MixedModels.jl/issues/1002
+[#1005]: https://github.com/JuliaStats/MixedModels.jl/issues/1005
