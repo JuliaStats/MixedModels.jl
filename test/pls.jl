@@ -169,6 +169,24 @@ end
         @test sigma0row.β1 ≈ only(dspr01.m.β)
         @test sigma0row.θ1 ≈ only(dspr01.m.θ)
 
+        @testset "profile progress" begin
+            m = deepcopy(dspr01.m)
+            output = @capture_err profile(m)
+            for (i, sym) in enumerate((:σ, :β1, :θ1, :σ1))
+                @test occursin("Profiling $sym ($(4 - i) left)", output)
+            end
+            @test !occursin("Minimizing", output)
+            quiet = @capture_err profile(m; progress=false)
+            @test !occursin("Profiling", quiet)
+            @test !occursin("Minimizing", quiet)
+
+            refit!(m; REML=true, progress=false)
+            output = @capture_err profile(m)
+            @test !occursin("Profiling β", output)
+            @test occursin("Profiling σ (2 left)", output)
+            @test occursin("Profiling σ1 (0 left)", output)
+        end
+
         @testset "objective below fmin" begin
             m = fit(MixedModel, @formula(yield ~ 1 + (1 | batch)),
                 dataset(:dyestuff);
